@@ -78,12 +78,15 @@ mkdirSync(out, { recursive: true });
 const juliaSkip = (rel) =>
   rel === "include" ||
   rel.startsWith("include/") ||
-  // Static libraries are not needed, except libgcc.a: the first start links the pkgimages of the kernel
-  // with the shipped lld, which asks for -lgcc.
-  (rel.endsWith(".a") && rel !== "lib/julia/libgcc.a") ||
+  // Static libraries are not needed, except lib/julia/*.a: the first start links the pkgimages
+  // of the kernel with the shipped lld, which asks for -lgcc on Linux and the MinGW import
+  // libraries (-lmingw32, -lmsvcrt-os, -lkernel32, ...) on Windows.
+  (rel.endsWith(".a") && !rel.startsWith("lib/julia/")) ||
   rel === "share/man" ||
   rel === "share/doc" ||
-  rel.startsWith("share/julia/test") ||
+  // Keep FakePTYs.jl: Julia 1.13's REPL/src/precompile.jl includes it when precompiling REPL.
+  (rel.startsWith("share/julia/test") &&
+    !["share/julia/test", "share/julia/test/testhelpers", "share/julia/test/testhelpers/FakePTYs.jl"].includes(rel)) ||
   rel.startsWith("share/julia/juliac") ||
   rel.startsWith("share/julia/compiled") || // stdlib pkgimages: rebuilt on demand, the sysimage has what the kernel uses
   (!keepStockSysimage && /^lib\/julia\/sys\.(dll|so|dylib)$/.test(rel)) || // stock system image,
@@ -196,7 +199,13 @@ for (const name of ["EquavelaKernel", "EqRuntime"]) {
   console.log(`depot   ${shipped.size} JLL artifacts shipped with their libraries, ${megabytes(join(scratch, "artifacts"))} MB: ${libraries.join(", ")}`);
   execFileSync(
     julia,
-    ["--startup-file=no", `--sysimage=${sysimage}`, `--project=${join(out, "kernel", "EquavelaKernel")}`, "-e", "using EquavelaKernel"],
+    [
+      "--startup-file=no",
+      `--sysimage=${sysimage}`,
+      `--project=${join(out, "kernel", "EquavelaKernel")}`,
+      "-e",
+      "using EquavelaKernel; Base.require(Base.PkgId(Base.UUID(\"3fa0cd96-eef1-5676-8a61-b3b8758bbffb\"), \"REPL\"))",
+    ],
     {
       stdio: "inherit",
       // The shipped package sources come second, read-only, exactly as on the user's machine.
@@ -208,6 +217,16 @@ for (const name of ["EquavelaKernel", "EqRuntime"]) {
       },
     },
   );
+  // Verify that lld linked the precompiled pkgimages (not silently skipped on missing import libs).
+  const compiledDir = join(scratch, "compiled");
+  const hasPkgimage = (dir) =>
+    existsSync(dir) &&
+    readdirSync(dir, { withFileTypes: true }).some((entry) =>
+      entry.isDirectory() ? hasPkgimage(join(dir, entry.name)) : entry.name.endsWith(".ji"),
+    );
+  if (!hasPkgimage(compiledDir)) {
+    throw new Error(`staged Julia failed to produce compiled pkgimages in ${compiledDir}`);
+  }
   const target = join(out, "depot", "artifacts");
   makeWritable(join(out, "depot"));
   mkdirSync(dirname(target), { recursive: true });
