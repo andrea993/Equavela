@@ -813,9 +813,17 @@ export default function PageView({
     (state: DragState) => {
       if (!state.moved) return;
       const moves: RegionMove[] = [];
+      // Members of a dragged area move purely vertically with their area, even if also selected.
+      const draggedAreas = state.ids.filter((id) => view.regions.some((r) => r.id === id && isArea(r)));
+      const carriedMembers = new Set(
+        draggedAreas.length > 0
+          ? withMembers(view.regions, draggedAreas, setup).filter((id) => !draggedAreas.includes(id))
+          : [],
+      );
       // The members of a dragged area move with it by the area's own displacement, whether they are
       // drawn or hidden; they are not placed one by one.
       for (const id of state.ids) {
+        if (carriedMembers.has(id)) continue;
         const region = view.regions.find((r) => r.id === id);
         if (!region) continue;
         const drawn = placedOf(region);
@@ -842,7 +850,7 @@ export default function PageView({
             const distance = flowOf(frame, stored.page, stored.y) - flowOf(frame, region.page, region.y);
             for (const memberId of withMembers(view.regions, [id], setup)) {
               const member = view.regions.find((r) => r.id === memberId);
-              if (!member || memberId === id || state.ids.includes(memberId)) continue;
+              if (!member || memberId === id) continue;
               const offset = Math.max(0, flowOf(frame, member.page, member.y) + distance);
               const page = Math.floor(offset / frame.step) + 1;
               const y = snapToGrid(frame.top + offset - (page - 1) * frame.step);
@@ -1684,10 +1692,17 @@ export default function PageView({
   // The regions that follow the pointer during a drag: the members of a dragged area move with it
   //, and the region being edited is moved from the border of its active frame while it stays
   // unselected, so the drag's own ids say what moves, not the selection.
+  const activeDragIds = drag ? drag.ids : settling ? settling.ids : doc.selection;
   const dragged = useMemo(
-    () => new Set(withMembers(view.regions, drag ? drag.ids : settling ? settling.ids : doc.selection, setup)),
-    [view.regions, doc.selection, drag?.ids, settling?.ids, setup],
+    () => new Set(withMembers(view.regions, activeDragIds, setup)),
+    [view.regions, activeDragIds, setup],
   );
+  // Members carried by a dragged area move purely vertically during the drag, matching the drop.
+  const draggedAreaMembers = useMemo(() => {
+    const areas = activeDragIds.filter((id) => view.regions.some((r) => r.id === id && isArea(r)));
+    if (areas.length === 0) return new Set<string>();
+    return new Set(withMembers(view.regions, areas, setup).filter((id) => !areas.includes(id)));
+  }, [view.regions, activeDragIds, setup]);
   // Likewise a resize keeps its dropped size until the stored size changes, so the region never
   // flashes back to its old size in between.
   const sizeSettling =
@@ -1848,7 +1863,7 @@ export default function PageView({
           top={at.y}
           dragOffset={
             dragged.has(region.id) && dragOffset && (!part || part.header)
-              ? (region.kind === "text" && region.full_width) || region.kind === "area"
+              ? (region.kind === "text" && region.full_width) || region.kind === "area" || draggedAreaMembers.has(region.id)
                 ? verticalDragOffset
                 : dragOffset
               : null

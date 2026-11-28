@@ -986,4 +986,64 @@ describe("TextEditor", () => {
     expect(onFormat.mock.calls.at(-1)?.[0]).toMatchObject({ style: "heading2", align: "right" });
   });
 
+  it("toggles the letter before the caret between Latin and Greek on Ctrl+G, keeping formatting", async () => {
+    const { container, state } = openEditor([{ runs: [{ kind: "text", text: "angle p", bold: true }] }]);
+    const box = container.querySelector<HTMLElement>("[contenteditable='true']")!;
+    const editor = getNearestEditorFromDOMNode(box)!;
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    await act(async () => {
+      editor.update(() => {
+        const paragraph = $getRoot().getFirstChildOrThrow();
+        const text = $isElementNode(paragraph) ? paragraph.getFirstChild() : null;
+        if ($isTextNode(text)) text.select(7, 7);
+      });
+    });
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "g", code: "KeyG", ctrlKey: true });
+    });
+    await waitFor(() => expect(state.value[0].runs).toEqual([{ kind: "text", text: "angle π", bold: true }]));
+    await act(async () => {
+      fireEvent.keyDown(box, { key: "g", code: "KeyG", ctrlKey: true });
+    });
+    await waitFor(() => expect(state.value[0].runs).toEqual([{ kind: "text", text: "angle p", bold: true }]));
+  });
+
+  it("editing an existing inline math creates a Lexical undo step and empty Ctrl+Z falls through to text undo", async () => {
+    const { container, state } = openEditor([{ runs: [{ kind: "text", text: "val " }, { kind: "math", text: "x", statement: { type: "ExprRegion", expr: id("x") } }] }]);
+    const box = container.querySelector<HTMLElement>("[contenteditable='true']")!;
+    const editor = getNearestEditorFromDOMNode(box)!;
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+    const math = container.querySelector<HTMLElement>('[data-testid="inline-math"]')!;
+    await act(async () => {
+      math.focus();
+      fireEvent.keyDown(math, { key: "y", code: "KeyY" });
+    });
+    await waitFor(() => expect(state.value[0].runs[1]).toMatchObject({ kind: "math", statement: { type: "ExprRegion", expr: id("xy") } }));
+    // Leave inline math and undo in Lexical: the inline math edit reverts cleanly as one step.
+    await act(async () => {
+      fireEvent.keyDown(math, { key: "Escape", code: "Escape" });
+    });
+    await act(async () => {
+      editor.dispatchCommand(UNDO_COMMAND, undefined);
+    });
+    await waitFor(() => expect(state.value[0].runs[1]).toMatchObject({ kind: "math", statement: { type: "ExprRegion", expr: id("x") } }));
+  });
+
+  it("lets global shortcuts like Ctrl+S bubble out of inline math instead of swallowing them", async () => {
+    const onSave = vi.fn();
+    window.addEventListener("keydown", onSave);
+    try {
+      const { container } = openEditor([{ runs: [{ kind: "math", text: "x", statement: { type: "ExprRegion", expr: id("x") } }] }]);
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
+      const math = container.querySelector<HTMLElement>('[data-testid="inline-math"]')!;
+      await act(async () => {
+        math.focus();
+        fireEvent.keyDown(math, { key: "s", code: "KeyS", ctrlKey: true });
+      });
+      expect(onSave).toHaveBeenCalled();
+    } finally {
+      window.removeEventListener("keydown", onSave);
+    }
+  });
+
 });

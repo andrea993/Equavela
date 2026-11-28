@@ -507,3 +507,30 @@ it("does not pull a displaced plot upward when an area moves away", async () => 
   fireEvent.click(screen.getByRole("button", { name: S.quickAccess.redo }));
   await waitFor(() => expect(top("outside-plot")).toBeCloseTo(before, 1));
 });
+
+it("keeps area members purely vertical during diagonal drag and supports Ctrl+G in area titles", async () => {
+  const area: ViewRegion = { id: "a1", page: 1, x: 54, y: 90, enabled: true, kind: "area", title: "Section", height: 120, collapsed: false };
+  const member: ViewRegion = { id: "m-in", page: 1, x: 90, y: 130, enabled: true, kind: "text", text: "inside", width: null, paragraphs: [{ runs: [{ kind: "text", text: "inside" }] }] };
+  const backend = createMockBackend({ fast: true, extraRegions: [area, member] });
+  render(<App backend={backend} />);
+  await waitFor(() => expect(region("a1")).not.toBeNull());
+  const memberEl = region("m-in")!;
+  const beforeLeft = memberEl.style.left;
+
+  // Drag the area diagonally: during preview, the member must NOT shift horizontally.
+  await clickHeaderOn("a1");
+  const header = region("a1")!.querySelector<HTMLElement>(".area-header")!;
+  fireEvent.pointerDown(header, { button: 0, clientX: 200, clientY: 200 });
+  await act(async () => void fireEvent.pointerMove(window, { clientX: 320, clientY: 240 }));
+  expect(memberEl.style.left).toBe(beforeLeft);
+  expect(memberEl.style.transform).not.toContain("translate(120px");
+  await act(async () => void fireEvent.pointerUp(window, { button: 0, clientX: 320, clientY: 240 }));
+
+  // Double-click title and use Ctrl+G to toggle a Latin letter to Greek.
+  fireEvent.doubleClick(region("a1")!.querySelector<HTMLElement>('[data-testid="area-title"]')!);
+  const input = await screen.findByLabelText(S.page.areaTitle) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: "Angle p" } });
+  input.setSelectionRange(7, 7);
+  fireEvent.keyDown(input, { key: "g", code: "KeyG", ctrlKey: true });
+  expect(input.value).toBe("Angle π");
+});

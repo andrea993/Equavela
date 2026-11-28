@@ -97,8 +97,20 @@ export function JuliaView({
   const running = useRegionRunning(regionKey?.region_id, regionKey?.document, regionKey?.instance);
   const complete = useContext(JuliaCompleteContext);
 
-  /** Puts an edit in the editor: the code, then the caret once the field has it. */
-  const apply = (edit: Edit) => {
+  const history = useRef<{ undo: Edit[]; redo: Edit[]; last: number }>({ undo: [], redo: [], last: 0 });
+  const current = (): Edit => {
+    const target = field.current;
+    const text = draft ?? "";
+    return { text, start: target?.selectionStart ?? text.length, end: target?.selectionEnd ?? text.length };
+  };
+  const pushHistory = (before: Edit, typing = false) => {
+    const now = Date.now();
+    const steps = history.current;
+    if (!typing || now - steps.last > 500 || steps.undo.length === 0) steps.undo.push(before);
+    steps.last = typing ? now : 0;
+    steps.redo = [];
+  };
+  const restoreEdit = (edit: Edit) => {
     setDraft(edit.text);
     requestAnimationFrame(() => {
       const target = field.current;
@@ -108,11 +120,25 @@ export function JuliaView({
       followCaret(target);
     });
   };
+  /** Puts an edit in the editor: records an undo step, updates the code, then places the caret. */
+  const apply = (edit: Edit, typing = false) => {
+    if (edit.text !== (draft ?? "")) pushHistory(current(), typing);
+    restoreEdit(edit);
+  };
+  const stepHistory = (from: "undo" | "redo") => {
+    const steps = history.current;
+    const target = steps[from].pop();
+    if (!target) return;
+    steps[from === "undo" ? "redo" : "undo"].push(current());
+    steps.last = 0;
+    restoreEdit(target);
+  };
   // the completion list of `.jl` tabs.
   const completion = useCodeCompletion({ area: field, text: draft ?? "", enabled: draft !== null, complete: complete ?? undefined, apply });
 
   useEffect(() => {
     if (editing) field.current?.focus({ preventScroll: true });
+    else history.current = { undo: [], redo: [], last: 0 };
   }, [editing]);
 
   // in a box of a stored size the code scrolls inside it, and the line of the caret stays in
@@ -150,6 +176,18 @@ export function JuliaView({
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     event.stopPropagation();
+    const mod = (event.ctrlKey || event.metaKey) && !event.altKey;
+    const key = event.key.toLowerCase();
+    if (mod && !event.shiftKey && key === "z") {
+      event.preventDefault();
+      stepHistory("undo");
+      return;
+    }
+    if (mod && (key === "y" || (event.shiftKey && key === "z"))) {
+      event.preventDefault();
+      stepHistory("redo");
+      return;
+    }
     if (completion.keyDown(event)) return;
     if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
       // the new line is indented for what the line before it opens.
@@ -169,8 +207,7 @@ export function JuliaView({
       const target = event.currentTarget;
       const { selectionStart, selectionEnd, value } = target;
       if (selectionStart === selectionEnd && !event.shiftKey) {
-        setDraft(`${value.slice(0, selectionStart)}    ${value.slice(selectionEnd)}`);
-        requestAnimationFrame(() => target.setSelectionRange(selectionStart + 4, selectionStart + 4));
+        apply({ text: `${value.slice(0, selectionStart)}    ${value.slice(selectionEnd)}`, start: selectionStart + 4, end: selectionStart + 4 });
       } else {
         const start = selectionStart === 0 ? 0 : value.lastIndexOf("\n", selectionStart - 1) + 1;
         const end = selectionEnd > selectionStart && value[selectionEnd - 1] === "\n" ? selectionEnd - 1 : selectionEnd;
@@ -179,11 +216,10 @@ export function JuliaView({
         const lines = value.slice(start, stop).split("\n");
         const changes = lines.map((line) => event.shiftKey ? (line.match(/^(?: {1,4}|\t)/)?.[0].length ?? 0) : -4);
         const updated = lines.map((line, i) => changes[i] < 0 ? `    ${line}` : line.slice(changes[i])).join("\n");
-        setDraft(value.slice(0, start) + updated + value.slice(stop));
         const first = changes[0];
         const newStart = first < 0 ? selectionStart - first : Math.max(start, selectionStart - first);
         const newEnd = Math.max(newStart, selectionEnd - changes.reduce((a, b) => a + b, 0));
-        requestAnimationFrame(() => target.setSelectionRange(newStart, newEnd));
+        apply({ text: value.slice(0, start) + updated + value.slice(stop), start: newStart, end: newEnd });
       }
     }
   };
@@ -322,9 +358,11 @@ export function JuliaView({
                 onChange={(event) => {
                   const { value, selectionStart, selectionEnd } = event.target;
                   const before = draft ?? "";
+                  const prevCaret = Math.max(0, Math.min(before.length, selectionStart - (value.length - before.length)));
+                  if (value !== before) pushHistory({ text: before, start: prevCaret, end: prevCaret }, true);
                   // `end`, `else` or a closer typed at the start of a line goes back to its opener.
                   const typed = value.length > before.length ? dedentTyped({ text: value, start: selectionStart, end: selectionEnd }) : null;
-                  if (typed && typed.text !== value) apply(typed);
+                  if (typed && typed.text !== value) restoreEdit(typed);
                   else setDraft(value);
                   followCaret(event.target);
                   completion.changed(value, selectionStart, selectionEnd, before);

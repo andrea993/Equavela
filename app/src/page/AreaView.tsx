@@ -11,6 +11,7 @@
 // is a section and not a box.
 
 import { useEffect, useRef, useState } from "react";
+import { handleInputChord } from "../components/inputChords";
 import { AREA_HEADER_PT } from "../layout/areas";
 import { ptToPx } from "../layout/geometry";
 import { S } from "../strings";
@@ -82,6 +83,7 @@ export function AreaView({ title, collapsed, height, width, header, end, onTitle
               // Keys and presses inside the field belong to it: no drag, no sheet shortcut.
               onPointerDown={(event) => event.stopPropagation()}
               onKeyDown={(event) => {
+                if (handleInputChord(event)) return;
                 event.stopPropagation();
                 if (event.key === "Enter") commit();
                 else if (event.key === "Escape") {

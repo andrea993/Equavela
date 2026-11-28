@@ -50,6 +50,15 @@
 use equavela_core::kernel_manager::KernelConfig;
 use std::path::{Path, PathBuf};
 
+/// Removes a Windows `\\?\` or `\\?\UNC\` verbatim prefix. Tauri's `resource_dir()` returns a
+/// canonical verbatim path on Windows, which breaks Julia (`--sysimage`, `JULIA_DEPOT_PATH`, `lld`)
+/// and `portable_pty` when passed to child processes.
+fn plain_path(path: &Path) -> PathBuf {
+    PathBuf::from(equavela_core::project::strip_verbatim_prefix(
+        &path.to_string_lossy(),
+    ))
+}
+
 /// Everything the lookup depends on, so it can be tested without touching the real
 /// environment.
 #[derive(Debug, Clone, Default)]
@@ -96,16 +105,16 @@ impl LocationInputs {
             depot_override: std::env::var_os("JULIA_DEPOT_PATH").filter(|value| !value.is_empty()),
             python_exe_override: std::env::var_os("JULIA_PYTHONCALL_EXE")
                 .filter(|value| !value.is_empty()),
-            data_dir: user_data_dir(),
-            resource_dir,
+            data_dir: user_data_dir().map(|p| plain_path(&p)),
+            resource_dir: resource_dir.map(|p| plain_path(&p)),
             executable_dir: std::env::current_exe()
                 .ok()
-                .and_then(|exe| exe.parent().map(Path::to_path_buf)),
+                .and_then(|exe| exe.parent().map(plain_path)),
             // `app/src-tauri` is two levels below the repository root.
             dev_repository: Path::new(env!("CARGO_MANIFEST_DIR"))
                 .parent()
                 .and_then(Path::parent)
-                .map(Path::to_path_buf),
+                .map(plain_path),
         }
     }
 }
@@ -420,9 +429,9 @@ pub fn kernel_env(inputs: &LocationInputs) -> Vec<(std::ffi::OsString, std::ffi:
 
 /// The kernel configuration for this machine.
 pub fn resolve_kernel_config(inputs: &LocationInputs) -> Result<KernelConfig, String> {
-    let project = find_kernel_project(inputs)?;
-    let julia = find_julia(inputs, &project);
-    let sysimage = find_sysimage(inputs, &project);
+    let project = plain_path(&find_kernel_project(inputs)?);
+    let julia = plain_path(&find_julia(inputs, &project));
+    let sysimage = find_sysimage(inputs, &project).map(|p| plain_path(&p));
     let mut config = KernelConfig::new(project).with_julia(julia);
     config.terminal = true;
     config.sysimage = sysimage;
@@ -440,13 +449,10 @@ pub fn resolve_kernel_config(inputs: &LocationInputs) -> Result<KernelConfig, St
         }
         let root = config.project.parent().and_then(Path::parent);
         let shipped_depot = root
-            .map(|root| root.join("depot"))
+            .map(|root| plain_path(&root.join("depot")))
             .filter(|dir| dir.is_dir());
-        installed_env(
-            inputs,
-            find_bundled_python(&config.project).as_deref(),
-            shipped_depot.as_deref(),
-        )
+        let bundled_python = find_bundled_python(&config.project).map(|p| plain_path(&p));
+        installed_env(inputs, bundled_python.as_deref(), shipped_depot.as_deref())
     } else {
         kernel_env(inputs)
     };
@@ -776,5 +782,17 @@ mod tests {
         assert!(is_kernel_project(&project));
         let config = resolve_kernel_config(&inputs).unwrap();
         assert_eq!(config.project, project);
+    }
+
+    #[test]
+    fn verbatim_windows_paths_are_stripped() {
+        assert_eq!(
+            plain_path(Path::new(r"\\?\C:\Users\user\AppData\Local\Equavela")),
+            PathBuf::from(r"C:\Users\user\AppData\Local\Equavela")
+        );
+        assert_eq!(
+            plain_path(Path::new(r"\\?\UNC\server\share\Equavela")),
+            PathBuf::from(r"\\server\share\Equavela")
+        );
     }
 }

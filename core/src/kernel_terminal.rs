@@ -159,6 +159,74 @@ impl Terminal {
             })
             .map_err(error)
     }
+
+    /// Trailing printable output captured from the terminal, with ANSI escapes removed.
+    /// Waits briefly for the PTY reader thread to finish draining after the child exits.
+    pub(crate) fn recent_text(&self, max_chars: usize) -> String {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(150);
+        loop {
+            let closed = {
+                let history = self.history.lock().unwrap_or_else(|e| e.into_inner());
+                history.closed
+            };
+            if closed || std::time::Instant::now() >= deadline {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let raw = {
+            let history = self.history.lock().unwrap_or_else(|e| e.into_inner());
+            let bytes: Vec<u8> = history.bytes.iter().copied().collect();
+            String::from_utf8_lossy(&bytes).into_owned()
+        };
+        let cleaned = strip_ansi(&raw)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .collect::<Vec<_>>()
+            .join(" | ");
+        let chars: Vec<char> = cleaned.chars().collect();
+        if chars.len() <= max_chars {
+            cleaned
+        } else {
+            chars[chars.len() - max_chars..].iter().collect()
+        }
+    }
+}
+
+pub(crate) fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' {
+            continue;
+        }
+        if c != '\x1b' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            Some('[') => {
+                for c in chars.by_ref() {
+                    if ('@'..='~').contains(&c) {
+                        break;
+                    }
+                }
+            }
+            Some(']') => {
+                while let Some(c) = chars.next() {
+                    if c == '\x07' || (c == '\x1b' && chars.peek() == Some(&'\\')) {
+                        if c == '\x1b' {
+                            chars.next();
+                        }
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 #[cfg(test)]

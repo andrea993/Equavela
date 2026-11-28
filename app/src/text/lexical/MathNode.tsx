@@ -6,7 +6,10 @@ import {
   $getNodeByKey,
   DecoratorNode,
   HISTORY_MERGE_TAG,
+  HISTORY_PUSH_TAG,
+  REDO_COMMAND,
   SKIP_DOM_SELECTION_TAG,
+  UNDO_COMMAND,
   type EditorConfig,
   type LexicalEditor,
   type NodeKey,
@@ -107,7 +110,7 @@ export class MathNode extends DecoratorNode<ReactNode> {
     if (change.format !== undefined) writable.__format = change.format ?? {};
   }
   setFresh(fresh: boolean) {
-    this.getWritable().__fresh = fresh;
+    if (this.__fresh !== fresh) this.getWritable().__fresh = fresh;
   }
 
   decorate(editor: LexicalEditor): ReactNode {
@@ -138,8 +141,33 @@ export class MathNode extends DecoratorNode<ReactNode> {
         keepOnChromeFocus
         deleteOnEmpty
         onFocused={() => withNode((node) => node.setFresh(false), HISTORY_MERGE_TAG)}
-        // Keep the edit in the insertion's history step and leave selection to the math editor.
-        onTree={(tree) => withNode((node) => node.setTree(tree), [HISTORY_MERGE_TAG, SKIP_DOM_SELECTION_TAG])}
+        // A freshly inserted inline equation merges into its insertion step; editing an existing
+        // equation starts a new Lexical undo step on its first change and merges subsequent keys.
+        onTree={(tree, newStep) =>
+          withNode(
+            (node) => node.setTree(tree),
+            newStep ? [HISTORY_PUSH_TAG, SKIP_DOM_SELECTION_TAG] : [HISTORY_MERGE_TAG, SKIP_DOM_SELECTION_TAG],
+          )
+        }
+        onEmptyHistory={(cmd, empty) => {
+          if (empty) {
+            editor.update(() => {
+              const node = $getNodeByKey(key);
+              if (!(node instanceof MathNode)) return;
+              const prev = node.getPreviousSibling();
+              const next = node.getNextSibling();
+              const parent = node.getParent();
+              node.remove();
+              if (prev) prev.selectEnd();
+              else if (next) next.selectStart();
+              else parent?.selectEnd();
+            });
+            editor.getRootElement()?.focus({ preventScroll: true });
+            return;
+          }
+          editor.getRootElement()?.focus({ preventScroll: true });
+          editor.dispatchCommand(cmd === "undo" ? UNDO_COMMAND : REDO_COMMAND, undefined);
+        }}
         onEmpty={(focusText) => {
           editor.update(() => {
             const node = $getNodeByKey(key);

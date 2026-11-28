@@ -248,4 +248,26 @@ describe("indentation and completion in the editor of a block", () => {
     expect(field.value).toBe("println");
     expect(screen.queryByRole("listbox")).toBeNull();
   });
+
+  it("undoes and redoes programmatic Enter and Tab edits on Ctrl+Z and Ctrl+Y", async () => {
+    render(<JuliaView block={{ ...block, code: "function f(x)" }} selected startEditing />);
+    const field = screen.getByTestId("julia-editor") as HTMLTextAreaElement;
+    field.setSelectionRange(13, 13);
+    fireEvent.keyDown(field, { key: "Enter" });
+    await raf();
+    expect(field.value).toBe("function f(x)\n    ");
+    fireEvent.keyDown(field, { key: "Tab" });
+    await raf();
+    expect(field.value).toBe("function f(x)\n        ");
+
+    fireEvent.keyDown(field, { key: "z", code: "KeyZ", ctrlKey: true });
+    await raf();
+    expect(field.value).toBe("function f(x)\n    ");
+    fireEvent.keyDown(field, { key: "z", code: "KeyZ", ctrlKey: true });
+    await raf();
+    expect(field.value).toBe("function f(x)");
+    fireEvent.keyDown(field, { key: "y", code: "KeyY", ctrlKey: true });
+    await raf();
+    expect(field.value).toBe("function f(x)\n    ");
+  });
 });

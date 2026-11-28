@@ -43,6 +43,7 @@ import {
 } from "lexical";
 import { useEffect, useMemo, useRef, type MutableRefObject } from "react";
 import { fromDom, resolve } from "../../keymap/keymap";
+import { toggleGreek } from "../../editor/greek";
 import { emptyStatement } from "../../editor/tree";
 import { mathOfPaste } from "../../mathPaste";
 import { S } from "../../strings";
@@ -349,6 +350,11 @@ function Behaviour({ props }: { props: TextEditorProps }) {
             event.preventDefault();
             insertMath(editor);
             return true;
+          case "greek":
+            event.preventDefault();
+            event.stopPropagation();
+            toggleGreekAtCaret(editor);
+            return true;
           case "leaveText":
             event.preventDefault();
             live.current.onLeave();
@@ -546,6 +552,50 @@ function Behaviour({ props }: { props: TextEditorProps }) {
   }, [editor]);
 
   return null;
+}
+
+/** Toggles the character immediately before a collapsed caret between Latin and Greek. */
+function toggleGreekAtCaret(editor: LexicalEditor): void {
+  editor.update(() => {
+    const selection = $getSelection();
+    if (!$isRangeSelection(selection) || !selection.isCollapsed()) return;
+    const anchor = selection.anchor;
+    if (anchor.type === "text") {
+      const node = anchor.getNode();
+      if (!$isTextNode(node)) return;
+      if (anchor.offset > 0) {
+        const text = node.getTextContent();
+        const before = [...text.slice(0, anchor.offset)].pop();
+        if (!before) return;
+        const toggled = toggleGreek(before);
+        if (toggled === before) return;
+        node.spliceText(anchor.offset - before.length, before.length, toggled, true);
+        return;
+      }
+      const prev = node.getPreviousSibling();
+      if ($isTextNode(prev)) {
+        const text = prev.getTextContent();
+        const before = [...text].pop();
+        if (!before) return;
+        const toggled = toggleGreek(before);
+        if (toggled === before) return;
+        prev.spliceText(text.length - before.length, before.length, toggled, false);
+      }
+      return;
+    }
+    const parent = anchor.getNode();
+    if ($isElementNode(parent) && anchor.offset > 0) {
+      const prev = parent.getChildAtIndex(anchor.offset - 1);
+      if ($isTextNode(prev)) {
+        const text = prev.getTextContent();
+        const before = [...text].pop();
+        if (!before) return;
+        const toggled = toggleGreek(before);
+        if (toggled === before) return;
+        prev.spliceText(text.length - before.length, before.length, toggled, true);
+      }
+    }
+  });
 }
 
 export default function TextEditor(props: TextEditorProps) {

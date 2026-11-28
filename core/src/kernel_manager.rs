@@ -800,8 +800,15 @@ impl KernelManager {
                     return Ok(running);
                 }
                 Err(error) => {
+                    // An installed runtime removes Julia's stock sysimage (`lib/julia/sys.*`):
+                    // retrying without `--sysimage` would fail immediately and hide the real error.
+                    let julia = self.julia_executable(inner);
+                    if !has_stock_sysimage(&julia) {
+                        return Err(error);
+                    }
                     eprintln!(
-                        "equavela-core: the kernel did not start with the sysimage `{}` ({error});                          starting without it",
+                        "equavela-core: the kernel did not start with the sysimage `{}` ({error}); \
+                         starting without it",
                         image.display()
                     );
                     inner.sysimage_rejected = true;
@@ -1021,9 +1028,13 @@ impl KernelManager {
                 }
                 Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
                     if matches!(child.child.try_wait(), Ok(Some(_)) | Err(_)) {
-                        return Err(KernelError::Handshake(
-                            "terminal kernel exited before RPC connection".into(),
-                        ));
+                        let detail = terminal.recent_text(400);
+                        let message = if detail.is_empty() {
+                            "terminal kernel exited before RPC connection".to_string()
+                        } else {
+                            format!("terminal kernel exited before RPC connection: {detail}")
+                        };
+                        return Err(KernelError::Handshake(message));
                     }
                     thread::sleep(POLL_INTERVAL);
                 }
@@ -1766,6 +1777,18 @@ impl EvaluateResponse {
     pub fn region(&self, id: &str) -> Option<&RegionResult> {
         self.regions.iter().find(|region| region.id == id)
     }
+}
+
+/// True when Julia's own stock sysimage (`lib/julia/sys.*`) is present next to `julia`, or when
+/// `julia` is a bare command resolved on `PATH`. An installed runtime removes the stock sysimage.
+fn has_stock_sysimage(julia: &std::path::Path) -> bool {
+    let Some(root) = julia.parent().and_then(std::path::Path::parent) else {
+        return true;
+    };
+    let lib = root.join("lib").join("julia");
+    ["sys.dll", "sys.so", "sys.dylib"]
+        .iter()
+        .any(|name| lib.join(name).is_file())
 }
 
 #[cfg(test)]
