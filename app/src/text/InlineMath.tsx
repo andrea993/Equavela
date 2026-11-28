@@ -76,6 +76,7 @@ export function InlineMath({
   onTree,
   onLeave,
   onEmpty,
+  onEmptyHistory,
   onFocused,
 }: {
   tree: Node;
@@ -93,19 +94,23 @@ export function InlineMath({
   keepOnChromeFocus?: boolean;
   /** Backspace/Delete while empty removes the inline equation (used in text, not in plot slots). */
   deleteOnEmpty?: boolean;
-  /** The editing tree changed (every keystroke). */
-  onTree: (tree: Node) => void;
+  /** The editing tree changed (every keystroke). `firstChange` is true on the first tree change of an edit session. */
+  onTree: (tree: Node, firstChange: boolean) => void;
   onLeave: (direction: Leave) => void;
   /** Leaving with nothing typed, or deleting while empty: the text editor removes the node. */
   onEmpty: (focusText?: boolean) => void;
+  /** Undo or Redo pressed while this inline editor's local history has no step left. */
+  onEmptyHistory?: (cmd: "undo" | "redo", empty: boolean) => void;
   onFocused: () => void;
 }) {
   const env = useContext(TextEnvContext);
   const ref = useRef<HTMLSpanElement>(null);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const live = useRef<EditorState | null>(null);
-  const props = useRef({ onTree, onLeave, onEmpty, deleteOnEmpty, clipboard: env.clipboard });
-  props.current = { onTree, onLeave, onEmpty, deleteOnEmpty, clipboard: env.clipboard };
+  const sessionChanged = useRef(false);
+  const freshSession = useRef(false);
+  const props = useRef({ onTree, onLeave, onEmpty, onEmptyHistory, deleteOnEmpty, clipboard: env.clipboard });
+  props.current = { onTree, onLeave, onEmpty, onEmptyHistory, deleteOnEmpty, clipboard: env.clipboard };
   // True while a paste is being read through the hidden textarea (the focus is away for a moment).
   const pasting = useRef(false);
   // The press that may become a mouse selection (anchor of the drag).
@@ -114,10 +119,15 @@ export function InlineMath({
   const entering = useRef<Entry | null>(null);
 
   const change = useCallback((next: EditorState) => {
+    const prevRoot = live.current?.root;
     live.current = next;
     setEditor(next);
-    if (next.root !== editor?.root) props.current.onTree(next.root);
-  }, [editor?.root]);
+    if (next.root !== prevRoot) {
+      const newStep = !sessionChanged.current && !freshSession.current;
+      sessionChanged.current = true;
+      props.current.onTree(next.root, newStep);
+    }
+  }, []);
 
   const begin = useCallback(
     (hit: ReturnType<typeof mathHit> = null) => {
@@ -142,6 +152,7 @@ export function InlineMath({
         }
       }
       live.current = next;
+      sessionChanged.current = false;
       setEditor(next);
       onFocused();
     },
@@ -154,10 +165,10 @@ export function InlineMath({
     if (!element) return undefined;
     const stop = (event: Event) => event.stopPropagation();
     const onKey = (event: KeyboardEvent) => {
-      event.stopPropagation();
       const current = live.current;
       if (!current) {
         if (event.key === "Enter" || event.key === " ") {
+          event.stopPropagation();
           event.preventDefault();
           begin();
         }
@@ -174,8 +185,10 @@ export function InlineMath({
         !event.shiftKey &&
         isEmptyStatement(current.root)
       ) {
+        event.stopPropagation();
         event.preventDefault();
         live.current = null;
+        sessionChanged.current = false;
         setEditor(null);
         props.current.onEmpty(true);
         return;
@@ -184,10 +197,36 @@ export function InlineMath({
       // Enter leaves inline math even right after an operator: the equation break of Enter is a math
       // region's, and one-line math has no second line.
       if (result.action?.kind === "command" && result.action.cmd === "exitRegion") {
+        event.stopPropagation();
         event.preventDefault();
         props.current.onLeave("right");
         return;
       }
+      // Undo / Redo: use local inline history while it has steps; once exhausted, hand off to the
+      // host text editor (which in turn falls through to worksheet history when empty).
+      if (result.action?.kind === "command" && (result.action.cmd === "undo" || result.action.cmd === "redo")) {
+        event.stopPropagation();
+        event.preventDefault();
+        const cmd = result.action.cmd;
+        const available = cmd === "undo" ? current.past.length > 0 : current.future.length > 0;
+        if (available) {
+          change(result.state);
+        } else if (props.current.onEmptyHistory) {
+          const empty = isEmptyStatement(current.root);
+          live.current = null;
+          sessionChanged.current = false;
+          setEditor(null);
+          props.current.onEmptyHistory(cmd, empty);
+        }
+        return;
+      }
+      // Global window commands (Save, Print, Calculate, Command Palette, Find, ...) that the
+      // inline editor does not handle bubble up to the workbench instead of being swallowed.
+      const inlineOnly = new Set(["leaveRegion", "exitRegion", "copy", "cut", "paste"]);
+      if (!result.handled && result.action?.kind === "command" && !inlineOnly.has(result.action.cmd)) {
+        return;
+      }
+      event.stopPropagation();
       // The browser's own paste must reach the hidden textarea (see below): no preventDefault for it.
       if (result.action && !(result.action.kind === "command" && result.action.cmd === "paste")) event.preventDefault();
       if (result.handled) {
@@ -267,6 +306,7 @@ export function InlineMath({
     if (!autoFocus) return undefined;
     const timer = setTimeout(() => {
       ref.current?.focus();
+      freshSession.current = true;
       begin();
     }, 0);
     return () => clearTimeout(timer);
@@ -342,6 +382,8 @@ export function InlineMath({
   const finish = useCallback(() => {
     const current = live.current;
     live.current = null;
+    sessionChanged.current = false;
+    freshSession.current = false;
     setEditor(null);
     if (current && isEmptyStatement(current.root)) props.current.onEmpty();
   }, []);

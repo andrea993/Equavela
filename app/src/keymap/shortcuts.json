@@ -9,6 +9,7 @@
   {"key": "u", "ctx": "text", "cmd": "toggleUnderline", "label": "Ctrl+U"},
   {"key": "m", "ctx": "text", "cmd": "insertInlineMath", "label": "Ctrl+M"},
   {"key": "m", "shift": true, "ctx": "text", "cmd": "insertInlineMath", "label": "Ctrl+Shift+M"},
+  {"key": "g", "ctx": "text", "cmd": "greek", "label": "Ctrl+G"},
   {"key": "g", "ctx": "math", "cmd": "greek", "label": "Ctrl+G"},
   {"key": "u", "ctx": "math", "cmd": "unitLabel", "label": "Ctrl+U"},
   {"key": ".", "ctx": "math", "cmd": "symbolic", "label": "Ctrl+."},

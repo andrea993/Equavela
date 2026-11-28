@@ -81,3 +81,27 @@ it("shows local history for a new matrix draft and never undoes worksheet histor
   fireEvent.click(redo);
   await waitFor(() => expect(cells(draft)).toHaveLength(9));
 });
+
+it("Ctrl+Z in a reopened math region undoes local edits first and then falls through to worksheet undo", async () => {
+  await insertNewMatrix(3, 3);
+  await commitEditor();
+  await waitFor(() => expect(document.querySelector('[data-region-id="__new"]')).toBeNull());
+  const region = document.querySelector<HTMLElement>("[data-region-id] .matrix-grid")!.closest<HTMLElement>("[data-region-id]")!;
+  const regionId = region.dataset.regionId!;
+
+  // Open the existing matrix, delete a row, then press Ctrl+Z twice:
+  // first Ctrl+Z undoes the local row deletion; second Ctrl+Z closes the unchanged editor and undoes adding the matrix.
+  fireEvent.pointerDown(region.querySelector(".matrix-grid > .cell")!, { button: 0 });
+  fireEvent.pointerUp(window, { button: 0 });
+  await waitFor(() => expect(region.classList.contains("editing")).toBe(true));
+  fireEvent.click(screen.getByRole("button", { name: S.ribbon.commands.selectMatrixRow }));
+  fireEvent.click(screen.getByRole("button", { name: S.ribbon.commands.deleteMatrixRow }));
+  await waitFor(() => expect(cells(region)).toHaveLength(6));
+
+  await act(async () => fireEvent.keyDown(window, { key: "z", code: "KeyZ", ctrlKey: true }));
+  await waitFor(() => expect(cells(region)).toHaveLength(9));
+  expect(region.classList.contains("editing")).toBe(true);
+
+  await act(async () => fireEvent.keyDown(window, { key: "z", code: "KeyZ", ctrlKey: true }));
+  await waitFor(() => expect(document.querySelector(`[data-region-id="${regionId}"]`)).toBeNull());
+});

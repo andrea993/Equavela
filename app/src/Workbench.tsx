@@ -2217,10 +2217,11 @@ export default function Workbench({ backend }: { backend: Backend }) {
           busy(actions.leaveEditing(arrow));
           return;
         }
-        // Ctrl+Z with nothing to undo in a region the paste opened undoes the paste.
-        if (result.action?.kind === "command" && result.action.cmd === "undo" && editor.past.length === 0 && editing.pasted) {
+        // Undo and Redo go through windowCommand so local math history runs first and,
+        // once exhausted, the unchanged editor closes and falls through to worksheet history.
+        if (result.action?.kind === "command" && (result.action.cmd === "undo" || result.action.cmd === "redo")) {
           event.preventDefault();
-          busy(windowCommand("undo"));
+          busy(windowCommand(result.action.cmd));
           return;
         }
         const isPaste = result.action?.kind === "command" && result.action.cmd === "paste";
