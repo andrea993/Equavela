@@ -122,7 +122,7 @@ const WINDOW_COMMANDS: ReadonlyArray<[string, string, string]> = [
   ["insertInclude", "Insert include", "include worksheet reference library"],
   ["insertJulia", "Insert Julia block", "julia code program script package"],
   ["untrustWorksheet", "Stop trusting this worksheet", "trust julia security untrusted revoke"],
-  ["importMcdx", "Import .mcdx or .xmcd worksheet…", "mcdx xmcd worksheet open convert legacy"],
+  ["importMcdx", "Import .mcdx, .xmcd or .mcd worksheet…", "mcdx xmcd mcd worksheet open convert legacy"],
   ["previousProblem", "Previous problem", "error warning tracing"],
   ["nextProblem", "Next problem", "error warning tracing"],
   ["problemsPanel", "Show problems", "errors warnings side panel"],

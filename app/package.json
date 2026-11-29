@@ -11,6 +11,7 @@
     "tauri": "tauri",
     "package": "node ../scripts/package-runtime.mjs && tauri build --config src-tauri/tauri.package.conf.json",
     "package:bundle": "tauri build --config src-tauri/tauri.package.conf.json",
+    "package:bundle:system": "tauri build --config src-tauri/tauri.package.conf.json --config src-tauri/tauri.windows-system.conf.json",
     "package:linux": "node ../scripts/package-linux.mjs"
   },
   "dependencies": {

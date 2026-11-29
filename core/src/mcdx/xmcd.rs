@@ -330,7 +330,7 @@ fn page_fields(text: &str, which: &str, report: &mut ImportReport) -> String {
 
 /// The plain text of a small RTF document: destinations such as the font and colour tables
 /// are skipped, control words are dropped, `\'hh` is a Windows-1252 byte and `\uN` a character.
-fn rtf_plain_text(rtf: &str) -> String {
+pub(super) fn rtf_plain_text(rtf: &str) -> String {
     let chars: Vec<char> = rtf.chars().collect();
     let mut out = String::new();
     // Per group depth: whether the group is skipped.

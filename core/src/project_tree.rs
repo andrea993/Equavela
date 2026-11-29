@@ -71,7 +71,8 @@ pub fn internal_path(path: &str) -> bool {
             | ".equavela-references"
             | ".equavela-relocation"
             | ".equavela-trash.json"
-    ) || first.starts_with(".equavela-project.yaml.")
+    ) || first.starts_with(".equavela-project.eqprj.")
+        || first.starts_with(".equavela-project.yaml.")
 }
 
 /// Every regular file and folder except project metadata, sorted folders first.
@@ -879,9 +880,7 @@ mod tests {
         assert_eq!(tree[6].kind, EntryKind::Link);
         let shown = list_explorer(&root).unwrap();
         assert!(shown.iter().any(|entry| entry.path == ".git/objects"));
-        assert!(shown
-            .iter()
-            .any(|entry| entry.path == "equavela-project.yaml"));
+        assert!(shown.iter().any(|entry| entry.path == MANIFEST_FILE));
         assert!(shown
             .iter()
             .any(|entry| entry.path == ".equavela/results/cache"));
@@ -910,12 +909,10 @@ mod tests {
             fs::read(root.join("worksheets/.env")).unwrap(),
             b"name=value"
         );
-        assert!(existing(&root, "equavela-project.yaml").is_err());
-        assert!(import_files(&root, "worksheets", &[root.join("equavela-project.yaml")]).is_err());
-        let (_, manifest_version) = read_text_file(&root, "equavela-project.yaml").unwrap();
-        assert!(
-            write_text_file(&root, "equavela-project.yaml", "changed", &manifest_version).is_err()
-        );
+        assert!(existing(&root, MANIFEST_FILE).is_err());
+        assert!(import_files(&root, "worksheets", &[root.join(MANIFEST_FILE)]).is_err());
+        let (_, manifest_version) = read_text_file(&root, MANIFEST_FILE).unwrap();
+        assert!(write_text_file(&root, MANIFEST_FILE, "changed", &manifest_version).is_err());
         assert!(crate::project_transaction::check_path(&root, ".equavela/results/data").is_err());
         assert!(crate::project_transaction::check_path(&root, ".EQUAVELA/results/data").is_err());
         assert!(crate::project_transaction::check_path(&root, "C:\\project\\file").is_err());

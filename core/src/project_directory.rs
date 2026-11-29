@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use thiserror::Error;
 
 /// The manifest file of a folder project.
-pub const MANIFEST_FILE: &str = "equavela-project.yaml";
+pub const MANIFEST_FILE: &str = "equavela-project.eqprj";
 static STAGE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Error)]

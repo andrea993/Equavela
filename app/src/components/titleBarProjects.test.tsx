@@ -10,7 +10,7 @@ afterEach(cleanup);
 
 it("offers New, Open and, for a standalone worksheet, Convert to project apart from the quick access", async () => {
   const backend = createMockBackend({ fast: true });
-  const choose = vi.spyOn(backend, "chooseFolder").mockResolvedValue(null);
+  const choose = vi.spyOn(backend, "chooseProjectFile").mockResolvedValue(null);
   render(<App backend={backend} />);
   await screen.findByRole("button", { name: S.quickAccess.new });
   const group = screen.getByRole("toolbar", { name: S.quickAccess.projectLabel });

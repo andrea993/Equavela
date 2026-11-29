@@ -5,11 +5,14 @@
 //! importer never writes anything.
 
 mod math;
+mod mcd;
+mod mcd_binary;
 mod ole;
 mod text;
 mod xmcd;
 mod xmcd_plot;
 
+pub use mcd::{import_mcd, import_mcd_bytes};
 pub use xmcd::{import_xmcd, import_xmcd_bytes};
 
 use crate::layout::{Margins, PageBreak, PageLine, PageSetup, TextRegion};
@@ -121,20 +124,22 @@ pub enum ImportError {
     NotMcdx { name: String, reason: String },
     #[error("`{name}` is not an .xmcd worksheet ({reason})")]
     NotXmcd { name: String, reason: String },
+    #[error("`{name}` cannot be imported as .mcd ({reason})")]
+    NotMcd { name: String, reason: String },
     #[error("`{name}` has XML that cannot be read: {message}")]
     Xml { name: String, message: String },
     #[error("the imported worksheet cannot be written: {0}")]
     Write(String),
 }
 
-/// Imports the worksheet at `path` by its extension: an `.xmcd` or, for any other
-/// name, an `.mcdx` (read-only).
+/// Imports the worksheet at `path` by its extension: `.xmcd`/`.xmcdz`, `.mcd`, or
+/// `.mcdx` (read-only).
 pub fn import_file(path: &Path) -> Result<Imported, ImportError> {
-    let xmcd = path
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("xmcd") || e.eq_ignore_ascii_case("xmcdz"));
-    if xmcd {
+    let ext = path.extension();
+    if ext.is_some_and(|e| e.eq_ignore_ascii_case("xmcd") || e.eq_ignore_ascii_case("xmcdz")) {
         import_xmcd(path)
+    } else if ext.is_some_and(|e| e.eq_ignore_ascii_case("mcd")) {
+        import_mcd(path)
     } else {
         import_mcdx(path)
     }

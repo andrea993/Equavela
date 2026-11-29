@@ -120,6 +120,7 @@ export interface Backend {
   completeCode(worksheet: string, text: string, position: number): Promise<{ items: string[]; from: number; to: number }>;
   /** the native folder dialog of the project dialogs; `null` when cancelled. */
   chooseFolder(title: string, start?: string): Promise<string | null>;
+  chooseProjectFile(title: string, start?: string): Promise<string | null>;
   /** Load in worksheets for a project `.jl` file. */
   projectSetJuliaModule(root: string, path: string, loaded: boolean): Promise<ReferencesChange>;
   projectSetExport(root: string, path: string, region: string, exported: boolean): Promise<ReferencesChange>;
@@ -449,6 +450,7 @@ export function createTauriBackend(): Backend {
     projectImage: equavelaApi.projectImage,
     projectOpenExternal: equavelaApi.projectOpenExternal,
     chooseFolder: equavelaApi.chooseFolder,
+    chooseProjectFile: equavelaApi.chooseProjectFile,
     revealFile: equavelaApi.revealFile,
     completeCode: equavelaApi.completeCode,
     terminalOpen: equavelaApi.terminalOpen,

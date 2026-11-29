@@ -68,7 +68,7 @@ fn creates_and_loads_project_with_initial_worksheet() {
         fs::read_to_string(destination.join("worksheets/main.eqv")).unwrap(),
         worksheet()
     );
-    assert!(destination.join("equavela-project.yaml").is_file());
+    assert!(destination.join("equavela-project.eqprj").is_file());
     assert!(destination.join("julia/environment").is_dir());
 
     fs::remove_dir_all(parent).unwrap();
@@ -315,7 +315,7 @@ fn extra_files_are_written_before_publication_and_must_be_portable_and_free() {
     for bad in [
         "../outside.toml",
         "worksheets/MAIN.eqv",
-        "equavela-project.yaml",
+        "equavela-project.eqprj",
     ] {
         let target = parent.join("refused");
         let files = BTreeMap::from([(bad.to_owned(), b"x".to_vec())]);

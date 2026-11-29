@@ -93,9 +93,22 @@ jobs:
           julia scripts/build-sysimage.jl --portable --output "build/package/sysimage/equavelakernel.$ext"
       - name: Stage the runtime
         run: node scripts/package-runtime.mjs --python-env "${{ env.JULIA_CONDAPKG_ENV }}"
-      - name: Build the Windows installer
+      - name: Build the Windows installers (user and system)
         if: runner.os == 'Windows'
-        run: pnpm --dir app package:bundle --bundles nsis
+        shell: bash
+        run: |
+          mkdir -p dist
+          pnpm --dir app package:bundle --bundles nsis
+          for f in target/release/bundle/nsis/*-setup.exe; do
+            base=$(basename "$f" -setup.exe)
+            cp "$f" "dist/${base}-user-setup.exe"
+          done
+          rm -f target/release/bundle/nsis/*-setup.exe
+          pnpm --dir app package:bundle:system --bundles nsis
+          for f in target/release/bundle/nsis/*-setup.exe; do
+            base=$(basename "$f" -setup.exe)
+            cp "$f" "dist/${base}-system-setup.exe"
+          done
       # The AppImage stops in linuxdeploy with the JLL libraries the runtime ships: the deb only, for now.
       - name: Build the Linux package
         if: runner.os == 'Linux'
@@ -104,7 +117,9 @@ jobs:
         shell: bash
         run: |
           mkdir -p dist
-          find target/release/bundle \( -path '*/nsis/*.exe' -o -path '*/deb/*.deb' -o -path '*/appimage/*.AppImage' \) -type f -exec cp {} dist/ \;
+          if [ "$RUNNER_OS" != "Windows" ]; then
+            find target/release/bundle \( -path '*/deb/*.deb' -o -path '*/appimage/*.AppImage' \) -type f -exec cp {} dist/ \;
+          fi
           ls -la dist
           test -n "$(ls dist)"
       - uses: actions/upload-artifact@v4

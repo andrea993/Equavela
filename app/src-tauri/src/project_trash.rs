@@ -188,7 +188,8 @@ fn recover_with(root: &Path, recycle: &impl Recycle) -> Result<(), String> {
     }
     if !journal.committed {
         let current_manifest =
-            fs::read_to_string(root.join("equavela-project.yaml")).map_err(|e| e.to_string())?;
+            fs::read_to_string(root.join(equavela_core::project_directory::MANIFEST_FILE))
+                .map_err(|e| e.to_string())?;
         if current_manifest != journal.manifest && current_manifest != journal.manifest_after {
             return Err(
                 "project manifest changed outside the trash transaction; journal retained".into(),
@@ -197,8 +198,11 @@ fn recover_with(root: &Path, recycle: &impl Recycle) -> Result<(), String> {
         if journal.paths.iter().enumerate().all(|(i, entry)| {
             fingerprint(&root.join(entry)).is_ok_and(|stamps| stamps == journal.stamps[i])
         }) {
-            write_file_atomic(&root.join("equavela-project.yaml"), &journal.manifest)
-                .map_err(|e| e.to_string())?;
+            write_file_atomic(
+                &root.join(equavela_core::project_directory::MANIFEST_FILE),
+                &journal.manifest,
+            )
+            .map_err(|e| e.to_string())?;
             return fs::remove_file(path).map_err(|e| e.to_string());
         }
         let items = recycle.list()?;
@@ -236,7 +240,7 @@ fn recover_with(root: &Path, recycle: &impl Recycle) -> Result<(), String> {
                 ));
             }
         }
-        let manifest = root.join("equavela-project.yaml");
+        let manifest = root.join(equavela_core::project_directory::MANIFEST_FILE);
         // The manifest may have been reindexed before the batch failed; restore its saved index.
         write_file_atomic(&manifest, &journal.manifest).map_err(|e| e.to_string())?;
     }
@@ -254,7 +258,10 @@ pub fn recover_for_path(path: &Path) -> Result<(), String> {
         if root.join(JOURNAL).exists() {
             return recover(root);
         }
-        if root.join("equavela-project.yaml").is_file() {
+        if root
+            .join(equavela_core::project_directory::MANIFEST_FILE)
+            .is_file()
+        {
             break;
         }
     }
@@ -274,8 +281,8 @@ fn delete_with(root: &Path, paths: &[String], recycle: &impl Recycle) -> Result<
         .filter(|item| full.iter().any(|path| same_path(path, &item.original)))
         .map(|item| item.id)
         .collect();
-    let manifest =
-        fs::read_to_string(root.join("equavela-project.yaml")).map_err(|e| e.to_string())?;
+    let manifest = fs::read_to_string(root.join(equavela_core::project_directory::MANIFEST_FILE))
+        .map_err(|e| e.to_string())?;
     let mut after = ProjectManifest::from_yaml(&manifest).map_err(|e| e.to_string())?;
     after.worksheets.retain(|sheet| {
         !paths
@@ -400,7 +407,7 @@ mod tests {
         let yaml = "format: equavela-project/1\nproject_id: 11111111-1111-4111-8111-111111111111\nname: Trash\nworksheets:\n  - id: 22222222-2222-4222-8222-222222222222\n    path: main.eqv\n  - id: 33333333-3333-4333-8333-333333333333\n    path: other.eqv\nmain_worksheet: 22222222-2222-4222-8222-222222222222\n";
         let manifest = ProjectManifest::from_yaml(yaml).unwrap();
         fs::write(
-            root.join("equavela-project.yaml"),
+            root.join(equavela_core::project_directory::MANIFEST_FILE),
             manifest.to_yaml().unwrap(),
         )
         .unwrap();
@@ -428,7 +435,8 @@ mod tests {
         assert!(!root.join(JOURNAL).exists());
         assert_eq!(
             ProjectManifest::from_yaml(
-                &fs::read_to_string(root.join("equavela-project.yaml")).unwrap()
+                &fs::read_to_string(root.join(equavela_core::project_directory::MANIFEST_FILE))
+                    .unwrap()
             )
             .unwrap()
             .worksheets
@@ -442,12 +450,12 @@ mod tests {
         let (_temp, root, mut recycle, paths) = fixture();
         recycle.fail_after = Some(1);
         let _guard = project_tree::ProjectGuard::acquire(&root).unwrap();
-        let before = fs::read(root.join("equavela-project.yaml")).unwrap();
+        let before = fs::read(root.join(equavela_core::project_directory::MANIFEST_FILE)).unwrap();
         assert!(delete_with(&root, &paths, &recycle)
             .unwrap_err()
             .contains("rolled back"));
         assert_eq!(
-            fs::read(root.join("equavela-project.yaml")).unwrap(),
+            fs::read(root.join(equavela_core::project_directory::MANIFEST_FILE)).unwrap(),
             before
         );
         assert_eq!(
@@ -507,7 +515,7 @@ mod tests {
         recycle.fail_after = Some(1);
         recycle.crash = true;
         let _guard = project_tree::ProjectGuard::acquire(&root).unwrap();
-        let manifest = root.join("equavela-project.yaml");
+        let manifest = root.join(equavela_core::project_directory::MANIFEST_FILE);
         let before = fs::read(&manifest).unwrap();
         assert!(catch_unwind(AssertUnwindSafe(|| delete_with(&root, &paths, &recycle))).is_err());
         let mut external =
@@ -555,7 +563,7 @@ mod tests {
             }
         }
         let (temp, root, _, _) = fixture();
-        let before = fs::read(root.join("equavela-project.yaml")).unwrap();
+        let before = fs::read(root.join(equavela_core::project_directory::MANIFEST_FILE)).unwrap();
         let guard = project_tree::ProjectGuard::acquire(&root).unwrap();
         let recycle = CrashNative(Native(root.clone()));
         assert!(catch_unwind(AssertUnwindSafe(|| delete_with(
@@ -573,7 +581,7 @@ mod tests {
         service.open_project(&root).unwrap();
         assert!(root.join("main.eqv").exists());
         assert_eq!(
-            fs::read(root.join("equavela-project.yaml")).unwrap(),
+            fs::read(root.join(equavela_core::project_directory::MANIFEST_FILE)).unwrap(),
             before
         );
         assert!(!root.join(JOURNAL).exists());
