@@ -1400,18 +1400,18 @@ export default function Workbench({ backend }: { backend: Backend }) {
     [actions, active, backend],
   );
 
-  // Open project goes straight to the native folder picker; the chosen
-  // folder opens, Cancel does nothing, and a failure goes to the message bar.
+  // Open project goes straight to the native `.eqprj` file picker; the project
+  // folder containing the chosen file opens, Cancel does nothing, and a failure goes to the message bar.
   const openProjectFolder = useCallback(async () => {
     if (!(await actions.commitEdit())) return;
-    let folder: string | null;
+    let projectFile: string | null;
     try {
-      folder = await backend.chooseFolder(S.project.browseProject, project?.root);
+      projectFile = await backend.chooseProjectFile(S.project.browseProject, project?.root);
     } catch (error) {
       actions.notify(S.project.openFailed(String((error as { message?: string })?.message ?? error)), "error");
       return;
     }
-    if (folder) await actions.openRecentProject(folder);
+    if (projectFile) await actions.openRecentProject(projectFile);
   }, [actions, backend, project?.root]);
 
   const windowCommand = useCallback(

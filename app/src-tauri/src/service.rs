@@ -3301,15 +3301,56 @@ impl Service {
         Ok(format!("data:{media};base64,{}", base64_encode(&bytes)))
     }
 
-    /// Opens a validated folder project. It opens no worksheet: the app restores the tabs of the
-    /// project's last session.
-    pub fn open_project(self: &Arc<Self>, root: &Path) -> Result<OpenedProject, CommandError> {
-        if !root.is_absolute() {
+    /// Opens a validated folder project. Accepts either the `.eqprj` project file
+    /// (opening its containing directory) or an existing project directory path.
+    /// It opens no worksheet: the app restores the tabs of the project's last session.
+    pub fn open_project(self: &Arc<Self>, path: &Path) -> Result<OpenedProject, CommandError> {
+        if !path.is_absolute() {
             return Err(CommandError::new(
                 "load",
-                "the project directory must be an absolute path",
+                "the project path must be an absolute path",
             ));
         }
+        let root: PathBuf = if path.is_dir() {
+            path.to_path_buf()
+        } else {
+            let is_eqprj = path
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("eqprj"));
+            if !is_eqprj {
+                return Err(CommandError::new(
+                    "load",
+                    format!("`{}` is not an .eqprj project file", path.display()),
+                ));
+            }
+            if !path.is_file() {
+                return Err(CommandError::new(
+                    "load",
+                    format!("project file `{}` does not exist", path.display()),
+                ));
+            }
+            let file_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            if !file_name.eq_ignore_ascii_case(equavela_core::project_directory::MANIFEST_FILE) {
+                return Err(CommandError::new(
+                    "load",
+                    format!(
+                        "`{}` is not a valid project manifest (expected `{}`)",
+                        path.display(),
+                        equavela_core::project_directory::MANIFEST_FILE
+                    ),
+                ));
+            }
+            path.parent()
+                .filter(|p| p.is_dir())
+                .ok_or_else(|| {
+                    CommandError::new(
+                        "load",
+                        format!("project file `{}` has no containing folder", path.display()),
+                    )
+                })?
+                .to_path_buf()
+        };
+        let root = root.as_path();
         // the manifest follows the tree before anything reads it.
         let _guard = project_tree::ProjectGuard::acquire(root).map_err(Self::project_error)?;
         crate::project_trash::recover(root).map_err(Self::project_error)?;
@@ -6296,7 +6337,10 @@ impl Service {
             return Ok(None);
         }
         for root in path.ancestors().skip(1) {
-            if root.join("equavela-project.yaml").is_file()
+            if root
+                .join(equavela_core::project_directory::MANIFEST_FILE)
+                .is_file()
+                || root.join("equavela-project.yaml").is_file()
                 || root.join(".equavela-trash.json").exists()
             {
                 let guard =
@@ -6820,11 +6864,25 @@ mod tests {
         assert_eq!(created.manifest.worksheets[0].path, "worksheets/main.eqv");
         assert!(created_sheet.view.regions.is_empty());
         assert!(!created_sheet.view.trusted);
-        let reopened = service.open_project(&target).unwrap();
+        let reopened = service
+            .open_project(&target.join(equavela_core::project_directory::MANIFEST_FILE))
+            .unwrap();
         let reopened_sheet = first_sheet(&service, &reopened);
         assert_eq!(reopened.manifest, created.manifest);
         assert_eq!(reopened_sheet.root, created_sheet.root);
         assert_ne!(reopened_sheet.id, created_sheet.id);
+        // Opening a non-.eqprj file or a missing .eqprj file returns a load error.
+        let other_file = target.join("notes.txt");
+        std::fs::write(&other_file, "hi").unwrap();
+        assert_eq!(service.open_project(&other_file).unwrap_err().kind, "load");
+        assert_eq!(
+            service
+                .open_project(&target.join("missing.eqprj"))
+                .unwrap_err()
+                .kind,
+            "load"
+        );
+        std::fs::remove_file(&other_file).unwrap();
         let other_id = "33333333-3333-4333-8333-333333333333";
         let other = target.join("worksheets/other.eqv");
         std::fs::copy(target.join("worksheets/main.eqv"), &other).unwrap();
@@ -6834,7 +6892,7 @@ mod tests {
             path: "worksheets/other.eqv".into(),
         });
         std::fs::write(
-            target.join("equavela-project.yaml"),
+            target.join(equavela_core::project_directory::MANIFEST_FILE),
             manifest.to_yaml().unwrap() + "main_worksheet: 33333333-3333-4333-8333-333333333333\n",
         )
         .unwrap();
@@ -7968,7 +8026,7 @@ mod tests {
             path: "assets/group/owner.eqv".into(),
         });
         std::fs::write(
-            root.join("equavela-project.yaml"),
+            root.join(equavela_core::project_directory::MANIFEST_FILE),
             manifest.to_yaml().unwrap(),
         )
         .unwrap();
@@ -8018,7 +8076,7 @@ mod tests {
             .worksheets
             .retain(|sheet| sheet.path != "worksheets/external.eqv");
         std::fs::write(
-            root.join("equavela-project.yaml"),
+            root.join(equavela_core::project_directory::MANIFEST_FILE),
             manifest.to_yaml().unwrap(),
         )
         .unwrap();
@@ -10254,7 +10312,7 @@ regions:
         std::fs::write(root.join("worksheets/other/sizing.eqv"), sheet("a := 2")).unwrap();
         std::fs::write(root.join("worksheets/verification.eqv"), sheet("a := 3")).unwrap();
         std::fs::write(
-            root.join("equavela-project.yaml"),
+            root.join(equavela_core::project_directory::MANIFEST_FILE),
             "format: equavela-project/1
 project_id: 52f9edb3-d0cc-4c3e-b4a0-2789c29547a5
 name: Heat

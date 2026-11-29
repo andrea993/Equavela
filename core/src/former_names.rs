@@ -10,7 +10,11 @@ pub const WORKSHEET_FORMAT_PREFIX: &str = "mathmaster-worksheet/";
 /// The project manifest identity before the rename.
 pub const PROJECT_FORMAT: &str = "mathmaster-project/1";
 /// The project files and folders before the rename, with their current names.
-pub const PROJECT_ENTRIES: [(&str, &str); 4] = [
+pub const PROJECT_ENTRIES: [(&str, &str); 5] = [
+    (
+        "equavela-project.yaml",
+        crate::project_directory::MANIFEST_FILE,
+    ),
     (
         "mathmaster-project.yaml",
         crate::project_directory::MANIFEST_FILE,
@@ -60,7 +64,7 @@ mod tests {
         fs::create_dir_all(root.join(".mathmaster-references")).unwrap();
         fs::write(root.join("mathmaster-project.yaml"), "x").unwrap();
         adopt_project_folder(&root);
-        assert!(root.join("equavela-project.yaml").is_file());
+        assert!(root.join("equavela-project.eqprj").is_file());
         assert!(root.join(".equavela-references").is_dir());
         assert!(!root.join("mathmaster-project.yaml").exists());
         fs::remove_dir_all(&root).unwrap();
@@ -69,8 +73,12 @@ mod tests {
     #[test]
     fn archive_entries_take_the_current_names() {
         assert_eq!(
+            current_entry_name("equavela-project.yaml").as_deref(),
+            Some("equavela-project.eqprj")
+        );
+        assert_eq!(
             current_entry_name("mathmaster-project.yaml").as_deref(),
-            Some("equavela-project.yaml")
+            Some("equavela-project.eqprj")
         );
         assert_eq!(
             current_entry_name(".mathmaster-references/a/b.eqv").as_deref(),

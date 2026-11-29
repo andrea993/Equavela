@@ -813,6 +813,7 @@ export const equavelaApi = {
   revealFile: (path: string) => invoke<void>("reveal_file", { path }),
   /** the native folder dialog; `null` when cancelled. */
   chooseFolder: (title: string, start?: string) => invoke<string | null>("choose_folder", { title, start: start ?? null }),
+  chooseProjectFile: (title: string, start?: string) => invoke<string | null>("choose_project_file", { title, start: start ?? null }),
   /** Load in worksheets for a project `.jl` file. */
   projectSetJuliaModule: (root: string, path: string, loaded: boolean) =>
     invoke<ReferencesChangeDelta>("project_set_julia_module", { root, path, loaded }),

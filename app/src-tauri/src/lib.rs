@@ -232,6 +232,21 @@ async fn choose_folder(
         .map(|folder| folder.to_string_lossy().into_owned()))
 }
 
+/// Native file dialog for choosing a project manifest (`.eqprj`). `None`: cancelled.
+#[tauri::command]
+async fn choose_project_file(
+    window: tauri::WebviewWindow,
+    title: String,
+    start: Option<String>,
+) -> Result<Option<String>, CommandError> {
+    let spec = dialogs::DialogSpec::new(&title)
+        .filter("Equavela projects (*.eqprj)", &["eqprj"])
+        .directory(start.map(PathBuf::from).filter(|start| start.is_dir()));
+    Ok(dialogs::pick_file(&window, spec)
+        .await?
+        .map(|file| file.to_string_lossy().into_owned()))
+}
+
 #[tauri::command]
 async fn choose_environment_switch(
     window: tauri::WebviewWindow,
@@ -1175,9 +1190,9 @@ async fn open_recovery(
 /// worksheet has no file).
 static LAST_OPEN_DIRECTORY: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
 
-/// The files File > Import reads: `.mcdx` and the older `.xmcd`.
-const IMPORT_FILTER: &str = "Worksheets to import (*.mcdx, *.xmcd, *.xmcdz)";
-const IMPORT_EXTENSIONS: &[&str] = &["mcdx", "xmcd", "xmcdz"];
+/// The files File > Import reads: `.mcdx`, `.xmcd` and legacy `.mcd`.
+const IMPORT_FILTER: &str = "Worksheets to import (*.mcdx, *.xmcd, *.xmcdz, *.mcd)";
+const IMPORT_EXTENSIONS: &[&str] = &["mcdx", "xmcd", "xmcdz", "mcd"];
 
 /// Shows the native Open dialog (filters: Worksheets `*.eqv` and `*.eqvz` first, the reference application `*.mcdx` and `*.xmcd` (first for
 /// `import`), All files;
@@ -2427,6 +2442,7 @@ pub fn run() {
             preview_environment_switch,
             choose_environment_switch,
             choose_folder,
+            choose_project_file,
             commit_environment_switch,
             change_packages,
             revert_environment_change,

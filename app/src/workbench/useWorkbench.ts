@@ -2758,7 +2758,7 @@ export function useWorkbench(backend: Backend) {
 
   const open = useCallback(
     async (path: string): Promise<boolean> => {
-      const isImport = /\.(mcdx|xmcdz?)$/i.test(path);
+      const isImport = /\.(mcdx?|xmcdz?)$/i.test(path);
       try {
         if (isImport) {
           await importFile(path);

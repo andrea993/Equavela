@@ -1350,6 +1350,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     },
     // the mock's folder dialog always picks the same folder.
     chooseFolder: async () => "/work/chosen",
+    chooseProjectFile: async () => "/work/chosen/equavela-project.eqprj",
     projectSetJuliaModule: async (root, path, loaded) => {
       const manifest = mockProject(root).manifest;
       const modules = (manifest.julia_modules ?? []).filter((module) => module !== path);
@@ -1421,7 +1422,17 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       return { ...clone(project), worksheet: projectWorksheet(project) };
     },
     openProject: async (root) => {
-      const project = projects.get(root.replace(/[\\/]+$/, ""));
+      const cleaned = root.replace(/[\\/]+$/, "");
+      let key = cleaned;
+      if (/\.eqprj$/i.test(cleaned)) {
+        const idx = Math.max(cleaned.lastIndexOf("/"), cleaned.lastIndexOf("\\"));
+        const name = idx >= 0 ? cleaned.slice(idx + 1) : cleaned;
+        if (name.toLowerCase() !== "equavela-project.eqprj") {
+          throw { message: `\`${cleaned}\` is not a valid project manifest (expected \`equavela-project.eqprj\`)` };
+        }
+        key = idx > 0 ? cleaned.slice(0, idx) : cleaned;
+      }
+      const project = projects.get(key);
       if (!project) throw { message: "Project not found." };
       return { ...clone(project), worksheet: null };
     },

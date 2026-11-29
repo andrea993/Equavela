@@ -10,9 +10,11 @@ import { initialState, kernelOf, reducer, type DocState } from "../workbench/use
 afterEach(cleanup);
 
 /** a new project opens no worksheet; the tests open its first one from the explorer. */
-/** Open project with the folder the native picker returns (`null`: Cancel). */
+/** Open project with the `.eqprj` file the native picker returns (`null`: Cancel). */
 async function openProjectFolder(backend: Backend, folder: string | null) {
-  vi.spyOn(backend, "chooseFolder").mockResolvedValueOnce(folder);
+  vi.spyOn(backend, "chooseProjectFile").mockResolvedValueOnce(
+    folder ? `${folder.replace(/[\\/]+$/, "")}/equavela-project.eqprj` : null,
+  );
   await command("open project");
 }
 
@@ -167,8 +169,8 @@ it("offers New and Open project on the empty workspace", async () => {
   render(<App backend={backend} />);
   await screen.findByRole("button", { name: S.quickAccess.new });
   fireEvent.click(screen.getByRole("button", { name: `${S.documents.close} demo` }));
-  // the empty workspace's Open project goes straight to the folder picker; Cancel does nothing.
-  const choose = vi.spyOn(backend, "chooseFolder").mockResolvedValueOnce(null);
+  // the empty workspace's Open project goes straight to the `.eqprj` file picker; Cancel does nothing.
+  const choose = vi.spyOn(backend, "chooseProjectFile").mockResolvedValueOnce(null);
   fireEvent.click(await screen.findByRole("button", { name: `${S.project.openTitle}…` }));
   await waitFor(() => expect(choose).toHaveBeenCalledWith(S.project.browseProject, undefined));
   expect(screen.queryByRole("dialog", { name: S.project.openTitle })).toBeNull();
