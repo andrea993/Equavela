@@ -2234,6 +2234,37 @@ mod end_to_end {
     }
 
     #[test]
+    fn equality_compares_whole_values_and_vectorize_compares_elements() {
+        let Some((results, _)) = run(&[
+            "A := [2, 1; 1, 2]",
+            "B := [2, 1; 1, 2]",
+            "C := [3, 0; 0, 3]",
+            "D := [2, 0; 1, 3]",
+            "A == B =",
+            "A == C =",
+            "A != C =",
+            "A == 2 =",
+            "\\vec(A == C) =",
+            "\\vec(A != C) =",
+            "A < C =",
+            "\\vec(A == D) =",
+            "\\vec(A != D) =",
+        ]) else {
+            return;
+        };
+        assert_eq!(results[0].1, "1.0");
+        assert_eq!(results[1].1, "0.0");
+        assert_eq!(results[2].1, "1.0");
+        assert_eq!(results[3].1, "0.0");
+        assert_close(&results[4].1, &[&[0.0, 0.0], &[0.0, 0.0]], 0.0);
+        assert_close(&results[5].1, &[&[1.0, 1.0], &[1.0, 1.0]], 0.0);
+        assert_close(&results[6].1, &[&[1.0, 0.0], &[0.0, 1.0]], 0.0);
+        // A and D agree on the first column only.
+        assert_close(&results[7].1, &[&[1.0, 0.0], &[1.0, 0.0]], 0.0);
+        assert_close(&results[8].1, &[&[0.0, 1.0], &[0.0, 1.0]], 0.0);
+    }
+
+    #[test]
     fn errors_carry_the_statement_location() {
         let Some((results, generated)) = run(&[
             "bad(x) := program\n  y ← 1\n  error(\"boom\")\n  y\n",
