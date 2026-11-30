@@ -555,12 +555,24 @@ function _approx_equal(left::Number, right::Number)
         abs(a - b) <= APPROX_EQUAL_RTOL * max(abs(a), abs(b))
 end
 
-"Comparison, elementwise on arrays; the result is 1 or 0."
+"Ordering comparison, elementwise on arrays; each result is 1 or 0."
 _compare(operation, left, right) =
     _elementwise((l, r) -> _compare_scalars(operation, l, r), left, right)
 
-eq_eq(left, right) = _compare(==, left, right)
-eq_ne(left, right) = _compare(!=, left, right)
+"""
+Equality of two whole values. Arrays are equal when they have the same shape and every pair of
+elements is equal (nested arrays alike); an array never equals a scalar.
+"""
+function _values_equal(left, right)
+    if isarr(left) || isarr(right)
+        isarr(left) && isarr(right) && size(left) == size(right) || return false
+        return all(pair -> _values_equal(pair...), zip(left, right))
+    end
+    _compare_scalars(==, left, right) == 1.0
+end
+
+eq_eq(left, right) = _boolean(_values_equal(left, right))
+eq_ne(left, right) = _boolean(!_values_equal(left, right))
 eq_lt(left, right) = _compare(<, left, right)
 eq_gt(left, right) = _compare(>, left, right)
 eq_le(left, right) = _compare(<=, left, right)

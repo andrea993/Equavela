@@ -193,9 +193,11 @@ end
         @test eq_eq(Inf, Inf) == 1.0
         @test eq_eq(NaN, NaN) == 0.0
         @test eq_eq(ComplexF64(1, 1), ComplexF64(1 + 1e-14, 1)) == 1.0
-        # quantities are compared in SI base units, arrays elementwise, strings exactly
+        # quantities are compared in SI base units, arrays element by element as whole values,
+        # strings exactly
         @test eq_eq(eq_mul(0.1, eq_unit("km")), eq_mul(100.0 + 1e-12, eq_unit("m"))) == 1.0
-        @test eq_eq(eq_vec(1.0, 2.0), eq_vec(near, 3.0)) == reshape([1.0, 0.0], 2, 1)
+        @test eq_eq(eq_vec(1.0, 2.0), eq_vec(near, 3.0)) == 0.0
+        @test eq_eq(eq_vec(1.0, 2.0), eq_vec(near, 2.0)) == 1.0
         @test eq_eq("a", "a") == 1.0 && eq_eq("a", "b") == 0.0
         # ordering stays exact
         @test eq_lt(1.0, near) == 1.0

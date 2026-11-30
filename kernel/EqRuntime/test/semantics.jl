@@ -150,7 +150,24 @@ end
     @test eq_vectorize(eq_mul, eq_vec(1, 2), eq_vec(3, 4)) == eq_vec(3, 8)
 
     @test eq_lt(eq_vec(1, 3), 2) == eq_vec(1, 0)
-    @test eq_eq(eq_vec(1, 2), eq_vec(1, 3)) == eq_vec(1, 0)
+    @test eq_lt(eq_matrix(2, 2, 2, 1, 1, 2), eq_matrix(2, 2, 3, 0, 0, 3)) == eq_matrix(2, 2, 1, 0, 0, 1)
+    @test eq_ge(2, eq_vec(1, 3)) == eq_vec(1, 0)
+
+    # Equality compares whole values: one 1 or 0, whatever the operands.
+    A = eq_matrix(2, 2, 2, 1, 1, 2)
+    @test eq_eq(A, eq_matrix(2, 2, 2, 1, 1, 2)) === 1.0
+    @test eq_eq(A, eq_matrix(2, 2, 3, 0, 0, 3)) === 0.0
+    @test eq_ne(A, eq_matrix(2, 2, 2, 1, 1, 2)) === 0.0
+    @test eq_ne(A, eq_matrix(2, 2, 3, 0, 0, 3)) === 1.0
+    @test eq_eq(eq_vec(1, 2), eq_vec(1, 3)) === 0.0
+    @test eq_eq(eq_vec(1, 2), eq_rowvec(1, 2)) === 0.0
+    @test eq_eq(eq_vec(1, 2), eq_vec(1, 2, 3)) === 0.0
+    @test eq_eq(A, 2) === 0.0 && eq_eq(2, A) === 0.0 && eq_ne(A, 2) === 1.0
+    @test eq_eq(eq_vec(eq_vec(1, 2), 3), eq_vec(eq_vec(1, 2), 3)) === 1.0
+    @test eq_eq(eq_vec(eq_vec(1, 2), 3), eq_vec(eq_vec(1, 4), 3)) === 0.0
+    @test eq_eq(eq_vec(1u"m", 2u"m"), eq_vec(100u"cm", 2u"m")) === 1.0
+    @test_throws EqError eq_eq(eq_vec(1u"m"), eq_vec(1u"s"))
+    @test eq_vectorize(eq_eq, eq_vec(1, 2), eq_vec(1, 3)) == eq_vec(1, 0)
     @test eq_and(1, 2) == 1.0
     @test eq_not(1) == 0.0
 
@@ -313,12 +330,11 @@ end
     @test_throws EqError eq_lt("a", 1)           # same type
     @test_throws EqError eq_eq("a", 1)
     @test eq_eq(1 + 1im, 1 + 1im) === 1.0
-    #  and section 18 item 2: elementwise on arrays
+    # The ordering comparisons are elementwise on arrays; equality compares whole values.
     @test eq_lt(eq_vec(1, 3), 2) == eq_vec(1, 0)
     @test eq_gt(2, eq_vec(1, 3)) == eq_vec(1, 0)
-    @test eq_eq(eq_matrix(2, 2, 1, 2, 3, 4), eq_matrix(2, 2, 1, 0, 3, 0)) ==
-          eq_matrix(2, 2, 1, 0, 1, 0)
-    @test eq_ne(eq_vec(1, 2), eq_vec(1, 3)) == eq_vec(0, 1)
+    @test eq_eq(eq_matrix(2, 2, 1, 2, 3, 4), eq_matrix(2, 2, 1, 0, 3, 0)) === 0.0
+    @test eq_ne(eq_vec(1, 2), eq_vec(1, 3)) === 1.0
     @test_throws EqError eq_lt(eq_vec(1, 2), eq_vec(1, 2, 3))
 
     # a < b < c is a < b and b < c
