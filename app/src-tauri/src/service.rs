@@ -10391,7 +10391,10 @@ mod tests {
             .find(|entry| entry.key.region_id == "v")
             .map(|entry| entry.state.clone());
         assert!(
-            matches!(value, Some(equavela_core::session::RegionState::Value { value: Some(_), .. })),
+            matches!(
+                value,
+                Some(equavela_core::session::RegionState::Value { value: Some(_), .. })
+            ),
             "{value:?}"
         );
     }

@@ -345,13 +345,16 @@ mod tests {
     fn other_files_are_refused() {
         let root = DocumentId::new("/w/sheet.eqv").unwrap();
         assert!(decode(b"format: equavela-worksheet/3", &root).is_err());
-        let mut bytes = encode(&[entry(
-            "a",
-            StoredState::Value {
-                value: Some(KernelValue::real(1.0)),
-                display_unit: None,
-            },
-        )], &root);
+        let mut bytes = encode(
+            &[entry(
+                "a",
+                StoredState::Value {
+                    value: Some(KernelValue::real(1.0)),
+                    display_unit: None,
+                },
+            )],
+            &root,
+        );
         bytes.truncate(bytes.len() - 3);
         assert!(decode(&bytes, &root).is_err());
     }
@@ -373,7 +376,10 @@ mod tests {
         // The worksheet and an include beside it in another folder: the file names them relatively.
         let original = DocumentId::new("E:/Users/me/project/worksheets/notes.eqv").unwrap();
         let bytes = encode(
-            &[at("E:/Users/me/project/worksheets/notes.eqv"), at("E:/Users/me/project/lib/x.eqv")],
+            &[
+                at("E:/Users/me/project/worksheets/notes.eqv"),
+                at("E:/Users/me/project/lib/x.eqv"),
+            ],
             &original,
         );
         let text = String::from_utf8_lossy(&bytes);
@@ -381,7 +387,10 @@ mod tests {
         // Opened from a copy elsewhere, the keys are the copy's documents.
         let copy = DocumentId::new("/home/me/copy/worksheets/notes.eqv").unwrap();
         let read = decode(&bytes, &copy).unwrap();
-        assert_eq!(read[0].key.document.as_str(), "/home/me/copy/worksheets/notes.eqv");
+        assert_eq!(
+            read[0].key.document.as_str(),
+            "/home/me/copy/worksheets/notes.eqv"
+        );
         assert_eq!(read[1].key.document.as_str(), "/home/me/copy/lib/x.eqv");
     }
 
@@ -405,11 +414,15 @@ mod tests {
         }
         let unc = DocumentId::new("//server/share/p/sheet.eqv").unwrap();
         assert_eq!(
-            DocumentId::new("//server/share/q/x.eqv").unwrap().relative_to(&unc),
+            DocumentId::new("//server/share/q/x.eqv")
+                .unwrap()
+                .relative_to(&unc),
             "../q/x.eqv"
         );
         assert_eq!(
-            DocumentId::new("//other/share/q/x.eqv").unwrap().relative_to(&unc),
+            DocumentId::new("//other/share/q/x.eqv")
+                .unwrap()
+                .relative_to(&unc),
             "//other/share/q/x.eqv"
         );
     }

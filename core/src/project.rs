@@ -54,7 +54,10 @@ impl DocumentId {
             return self.0.clone();
         }
         let directory = base.0.rsplit_once('/').map_or("", |(parent, _)| parent);
-        let from: Vec<&str> = directory.split('/').filter(|part| !part.is_empty()).collect();
+        let from: Vec<&str> = directory
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect();
         let to: Vec<&str> = self.0.split('/').filter(|part| !part.is_empty()).collect();
         // The root a relative path cannot leave: the drive, or the server and share of a UNC path.
         let root = if self.0.starts_with("//") {
