@@ -425,7 +425,7 @@ fn top_level_regions(bytes: &[u8]) -> usize {
     let mut package = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
     let mut xml = String::new();
     std::io::Read::read_to_string(
-        &mut package.by_name("mathcad/worksheet.xml").unwrap(),
+        &mut package.by_name("sheet/worksheet.xml").unwrap(),
         &mut xml,
     )
     .unwrap();
@@ -685,7 +685,7 @@ fn an_mcdx_page_break_becomes_a_page_break_entry() {
 fn a_page_break_nested_in_a_container_ends_no_page() {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     writer
-        .start_file("mathcad/worksheet.xml", SimpleFileOptions::default())
+        .start_file("sheet/worksheet.xml", SimpleFileOptions::default())
         .unwrap();
     writer
         .write_all(
@@ -1385,7 +1385,7 @@ fn an_imported_svd_keeps_its_order() {
 fn a_name_with_apostrophes_is_imported_as_a_name() {
     let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
     writer
-        .start_file("mathcad/worksheet.xml", SimpleFileOptions::default())
+        .start_file("sheet/worksheet.xml", SimpleFileOptions::default())
         .unwrap();
     writer
         .write_all(

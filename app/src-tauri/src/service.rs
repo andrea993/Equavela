@@ -9099,7 +9099,7 @@ mod tests {
         let path = dir.join("book.mcdx");
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
         zip.start_file(
-            "mathcad/worksheet.xml",
+            "sheet/worksheet.xml",
             zip::write::SimpleFileOptions::default(),
         )
         .unwrap();

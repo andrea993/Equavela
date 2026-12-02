@@ -1,6 +1,6 @@
 //! Value check of the `.mcdx` import: imports a real worksheet, evaluates it in
 //! the Julia kernel and compares every real or real-matrix result with the value the reference application saved in
-//! the file (`mathcad/result.xml`). Needs `julia` and `EQUAVELA_MCDX_VALUES=<one .mcdx file>`;
+//! the file (`result.xml`, beside `worksheet.xml`). Needs `julia` and `EQUAVELA_MCDX_VALUES=<one .mcdx file>`;
 //! skipped otherwise. The file is only read. `EQUAVELA_MCDX_VALUES_VERBOSE=1` lists every mismatch and
 //! `EQUAVELA_MCDX_VALUES_DUMP=1` prints our value of every region.
 
@@ -24,10 +24,22 @@ fn repo_root() -> PathBuf {
         .to_path_buf()
 }
 
+/// The part `name` of the worksheet folder: the top-level folder of the package that holds it.
 fn read_part(bytes: &[u8], name: &str) -> Option<String> {
     let mut package = zip::ZipArchive::new(std::io::Cursor::new(bytes)).ok()?;
+    let path = (0..package.len())
+        .filter_map(|index| package.name_for_index(index)?.ok().map(|n| n.into_owned()))
+        .find(|entry| {
+            entry
+                .strip_suffix(name)
+                .is_some_and(|folder| folder.ends_with('/') && folder.matches('/').count() == 1)
+        })?;
     let mut text = String::new();
-    package.by_name(name).ok()?.read_to_string(&mut text).ok()?;
+    package
+        .by_name(&path)
+        .ok()?
+        .read_to_string(&mut text)
+        .ok()?;
     Some(text.trim_start_matches('\u{feff}').to_owned())
 }
 
@@ -117,8 +129,8 @@ fn imported_worksheet_values_match_saved_results() {
     let dump = std::env::var("EQUAVELA_MCDX_VALUES_DUMP").is_ok();
     let bytes = std::fs::read(&path).unwrap();
     let imported = equavela_core::mcdx::import_mcdx_bytes(&bytes, &path).unwrap();
-    let ws_xml = read_part(&bytes, "mathcad/worksheet.xml").unwrap();
-    let saved = saved_results(&read_part(&bytes, "mathcad/result.xml").unwrap_or_default());
+    let ws_xml = read_part(&bytes, "worksheet.xml").unwrap();
+    let saved = saved_results(&read_part(&bytes, "result.xml").unwrap_or_default());
 
     // Top-level math regions that were imported, in order, with their result reference.
     let ws = roxmltree::Document::parse(&ws_xml).unwrap();

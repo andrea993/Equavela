@@ -44,11 +44,17 @@ fn import_default_page() -> PageSetup {
     }
 }
 
-/// Root directory of the worksheet parts inside an MCDX package.
-const WORKSHEET_PART_ROOT: &str = "mathcad";
-
-fn worksheet_part(relative: &str) -> String {
-    format!("{WORKSHEET_PART_ROOT}/{relative}")
+/// The folder of the worksheet parts: the one top-level folder of the package that holds a
+/// `worksheet.xml`. The package's other folders (`_rels`, `docProps`) hold none.
+fn worksheet_root<R: Read + std::io::Seek>(package: &zip::ZipArchive<R>) -> Option<String> {
+    (0..package.len()).find_map(|index| {
+        package
+            .name_for_index(index)?
+            .ok()?
+            .strip_suffix("/worksheet.xml")
+            .filter(|folder| !folder.is_empty() && !folder.contains('/'))
+            .map(str::to_owned)
+    })
 }
 
 /// One thing that was not imported or was approximated.
@@ -181,6 +187,8 @@ pub fn import_mcdx_bytes(bytes: &[u8], name: &str) -> Result<Imported, ImportErr
     };
     let mut package = zip::ZipArchive::new(Cursor::new(bytes))
         .map_err(|error| not_mcdx(&format!("not a zip package: {error}")))?;
+    let root = worksheet_root(&package).ok_or_else(|| not_mcdx("the worksheet part is missing"))?;
+    let worksheet_part = |relative: &str| format!("{root}/{relative}");
     let worksheet = read_text(&mut package, &worksheet_part("worksheet.xml"))
         .ok_or_else(|| not_mcdx("the worksheet part is missing"))?;
     let xml_error = |error: roxmltree::Error| ImportError::Xml {
@@ -403,10 +411,9 @@ fn page_line<R: Read + std::io::Seek>(
     };
     // The text packages of the part are named by its own relationships, as `worksheet.xml.rels`
     // names the sheet's.
-    let rels = Path::new(part)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .map(|name| worksheet_part(&format!("_rels/{name}.rels")))
+    let rels = part
+        .rsplit_once('/')
+        .map(|(folder, name)| format!("{folder}/_rels/{name}.rels"))
         .and_then(|rels| read_text(package, &rels))
         .map(|xml| relationships(&xml))
         .unwrap_or_default();
