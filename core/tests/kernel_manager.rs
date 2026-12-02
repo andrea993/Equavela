@@ -104,6 +104,7 @@ fn raw(id: &str, code: Option<&str>, value: Option<&str>) -> RegionInput {
     RegionInput {
         display_unit: None,
         capture: false,
+        restore: None,
         id: id.into(),
         code: code.map(Into::into),
         value: value.map(Into::into),
@@ -181,6 +182,7 @@ fn evaluates_a_generated_worksheet_against_golden_values() {
     let value = |index: usize| match &response.region(&format!("r{index:03}")).unwrap().outcome {
         RegionOutcome::Value(value) => value.clone(),
         RegionOutcome::Error(error) => panic!("r{index:03} failed: {error:?}"),
+        RegionOutcome::Restored => panic!("r{index:03} was not calculated"),
     };
     assert_eq!(value(1), Some(real(10.0)));
     assert_eq!(

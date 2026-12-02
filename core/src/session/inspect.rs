@@ -409,6 +409,7 @@ impl WorksheetSession {
                     value: Some(worksheet_ident(&definition.name, definition.version)),
                     display_unit: unit_code.as_ref().map(|(code, _)| code.clone()),
                     capture: false,
+                    restore: None,
                 },
             ));
             if let Some((_, text)) = unit_code {

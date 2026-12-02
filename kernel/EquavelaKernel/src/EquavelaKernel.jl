@@ -118,6 +118,10 @@ function default_handler(method, params, context, binaries)
         return evaluate_request(params, context)
     elseif method == "discard"
         return discard_request(params)
+    elseif method == "state_load"
+        return state_load_request(params, binaries)
+    elseif method == "state_snapshot"
+        return state_snapshot_request(params)
     elseif method == "install_packages"
         return install_packages_request(params, context)
     elseif method == "remove_packages"
