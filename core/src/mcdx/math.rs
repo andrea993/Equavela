@@ -23,6 +23,17 @@ thread_local! {
     /// defined. Empty for an `.mcdx`, whose units are labelled.
     static IMPLICIT_LABELS: RefCell<Rc<HashMap<String, &'static str>>> =
         RefCell::new(Rc::new(HashMap::new()));
+    /// Whether the math comes from an `.xmcd`, whose `svd` stacks U over V and which has `svd2`;
+    /// the `svd` of an `.mcdx` is the nested `[s; U; Vᴴ]` of `svd2`.
+    static XMCD_FUNCTIONS: Cell<bool> = const { Cell::new(false) };
+}
+
+/// Runs `f` translating `.xmcd` math, whose built-ins are those of the older format.
+pub fn with_xmcd_functions<T>(f: impl FnOnce() -> T) -> T {
+    let outer = XMCD_FUNCTIONS.with(|flag| flag.replace(true));
+    let out = f();
+    XMCD_FUNCTIONS.with(|flag| flag.set(outer));
+    out
 }
 
 /// Runs `f` translating `.xmcd` math: a display override that is not a
@@ -385,6 +396,13 @@ fn expr(node: Node) -> R {
         "str" => Ok(Emit::new(string_literal(node.text().unwrap_or("")), L_ATOM)),
         "placeholder" => Ok(Emit::new("□", L_ATOM)),
         "id" => {
+            // `%` of an `.xmcd` is a unit, a hundredth: our postfix percent of one.
+            if node.text().map(str::trim) == Some("%")
+                && XMCD_FUNCTIONS.with(Cell::get)
+                && !unit_context()
+            {
+                return Ok(Emit::new("1%".to_owned(), L_POSTFIX));
+            }
             let text = id_text(node);
             if text.is_empty() || text == "``" {
                 return unsupported("id (empty name)");
@@ -576,6 +594,42 @@ fn binary_chain(
     Ok(acc)
 }
 
+/// The functions of the older format that Equavela has no built-in for: `correl`, and the
+/// transforms, written with
+/// `dft`, `idft`, `dftr` and `idftr` (negative exponent and no scaling forward, positive exponent
+/// and 1/n back). The argument is evaluated once, in a program; n is its number of elements, or the
+/// length of the time series that a half spectrum of `IFFT` and `ifft` comes from. `cfft` and
+/// `icfft` are built-ins and stay as they are.
+fn legacy_composition(name: &str, args: &[String]) -> Option<String> {
+    if let ("correl", [x, y]) = (name, args) {
+        return Some(correlation(x, y));
+    }
+    let [arg] = args else { return None };
+    let n = "rows(w_fft)·cols(w_fft)";
+    let half = "2·(rows(w_fft) - 1)";
+    let body = match name {
+        "CFFT" => format!("dft(w_fft)/({n})"),
+        "ICFFT" => format!("{n}·idft(w_fft)"),
+        "FFT" => "dftr(w_fft)/rows(w_fft)".to_owned(),
+        "IFFT" => format!("{half}·idftr(w_fft)"),
+        "fft" => "\\conj(dftr(w_fft))/√(rows(w_fft))".to_owned(),
+        "ifft" => format!("√({half})·idftr(\\conj(w_fft))"),
+        _ => return None,
+    };
+    Some(format!("program {{ w_fft ← {arg}; {body} }}"))
+}
+
+/// `correl(vx, vy)` of the older format: element j is the sum over n of vx[n]·conj(vy[n - j]),
+/// the index taken modulo N = rows(vx) + rows(vy) - 1 and both vectors padded with zeros to N:
+/// lag 0 first, then the negative lags, then the positive ones.
+fn correlation(x: &str, y: &str) -> String {
+    format!(
+        "program {{ x_c ← {x}; y_c ← \\conj({y}); N_c ← rows(x_c) + rows(y_c) - 1; \
+         for j_c ∈ 0..N_c - 1 {{ s_c ← 0; for n_c ∈ 0..rows(x_c) - 1 {{ m_c ← mod(n_c - j_c + N_c, N_c); \
+         if m_c < rows(y_c) {{ s_c ← s_c + x_c[n_c + ORIGIN]·y_c[m_c + ORIGIN] }} }}; r_c[j_c + ORIGIN] ← s_c }}; r_c }}"
+    )
+}
+
 fn apply(node: Node) -> R {
     let k = kids(node);
     let Some(head) = k.first().copied() else {
@@ -604,13 +658,23 @@ fn apply(node: Node) -> R {
             .iter()
             .map(|a| argument(*a))
             .collect::<Result<_, _>>()?;
-        // An imported `svd(A)` gives `[s; U; Vᴴ]` and Equavela's Julia's `[U; S; V]`: the call
-        // becomes the algorithm that computes it once and returns it in the imported order.
-        if callee.text == "svd" && args.len() == 1 {
+        // Equavela's `svd(A)` gives Julia's `[U; S; V]`. The `svd` of an `.mcdx` and the `svd2` of
+        // an `.xmcd` give `[s; U; Vᴴ]`; the `svd` of an `.xmcd` is one matrix, U stacked over V.
+        // The call becomes the algorithm that computes it once and returns that form.
+        let xmcd = XMCD_FUNCTIONS.with(Cell::get);
+        let svd_form = match (callee.text.as_str(), xmcd) {
+            ("svd", true) => Some("stack(U, V)"),
+            ("svd", false) | ("svd2", true) => Some("[S; U; \\conj(V)ᵀ]"),
+            _ => None,
+        };
+        if let (Some(form), [arg]) = (svd_form, args.as_slice()) {
             return Ok(Emit::new(
-                format!("program {{ [U; S; V] ← svd({}); [S; U; Vᵀ] }}", args[0]),
+                format!("program {{ [U; S; V] ← svd({arg}); {form} }}"),
                 L_ATOM,
             ));
+        }
+        if let Some(text) = legacy_composition(&callee.text, &args) {
+            return Ok(Emit::new(text, L_ATOM));
         }
         return Ok(Emit::new(
             format!("{}({})", callee.text, args.join(", ")),

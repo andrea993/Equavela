@@ -2,7 +2,7 @@
 //! worksheet. Encrypted `.mcd` files are detected by their header and rejected with a message
 //! asking the user to convert them to `.xmcd` first.
 
-use super::{round2, xmcd::rtf_plain_text, ImportError, ImportReport, Imported, Placement};
+use super::{round2, xmcd::windows_1252, ImportError, ImportReport, Imported, Placement};
 use crate::ast::{
     Arg, BinaryOp, BoundGlyph, Bounds, Branch, BranchKind, Expr, ExprKind, Ident, ImagUnit,
     KeywordGroup, LimitSide, Name, Segment, Span, Statement, StatementKind, Stmt, StmtKind, Tail,
@@ -12,7 +12,7 @@ use crate::graph::Region;
 use crate::layout::{Margins, PageSetup, TextRegion};
 use crate::plot::{AxisLimit, PlotAxis, PlotRegion, PlotSpec, PlotTrace};
 use crate::project::{CalculationSettings, DocumentId, DocumentRegion, ProjectDocument};
-use crate::richtext::{Paragraph, RichText, Run, TextRun};
+use crate::richtext::{Paragraph, ParagraphAlign, ParagraphStyle, RichText, Run, TextRun};
 use crate::syntax::print_statement;
 use crate::worksheet_writer::write_document;
 use std::collections::BTreeMap;
@@ -153,31 +153,30 @@ fn import_text_mcd(bytes: &[u8], _name: &str) -> Result<Imported, ImportError> {
             }
             report.regions_total += 1;
             let (width_pt, text_body) = extract_text_body(&body_lines);
-            let plain = if text_body.trim_start().starts_with("{\\rtf") {
-                rtf_plain_text(&text_body)
+            let rich = if text_body.trim_start().starts_with("{\\rtf") {
+                rtf_rich_text(&text_body)
             } else {
-                text_body
-            };
-            let paragraphs: Vec<Paragraph> = plain
-                .split('\n')
-                .map(|p| Paragraph {
-                    style: Default::default(),
-                    align: Default::default(),
-                    runs: if p.is_empty() {
-                        Vec::new()
-                    } else {
-                        vec![Run::Text(TextRun {
-                            text: p.to_owned(),
-                            ..TextRun::default()
-                        })]
-                    },
+                let paragraphs: Vec<Paragraph> = text_body
+                    .split('\n')
+                    .map(|p| Paragraph {
+                        style: Default::default(),
+                        align: Default::default(),
+                        runs: if p.is_empty() {
+                            Vec::new()
+                        } else {
+                            vec![Run::Text(TextRun {
+                                text: p.to_owned(),
+                                ..TextRun::default()
+                            })]
+                        },
+                    })
+                    .collect();
+                RichText(if paragraphs.is_empty() {
+                    vec![Paragraph::default()]
+                } else {
+                    paragraphs
                 })
-                .collect();
-            let rich = RichText(if paragraphs.is_empty() {
-                vec![Paragraph::default()]
-            } else {
-                paragraphs
-            });
+            };
             let id = make_region_id(explicit_id, &mut next_id, &regions);
             let placed = place_grid(&page, cum_x, cum_y);
             regions.push(DocumentRegion::Text(TextRegion {
@@ -265,7 +264,10 @@ fn import_text_mcd(bytes: &[u8], _name: &str) -> Result<Imported, ImportError> {
             }
 
             match parse_mcd_equation(expr_raw) {
-                Ok(stmt) => {
+                Ok(mut stmt) => {
+                    // The parser drops the parentheses: normalization puts back those the
+                    // grouping needs.
+                    crate::syntax::normalize_statement(&mut stmt);
                     let printed = print_statement(&stmt);
                     match crate::syntax::parse_statement(&printed) {
                         Ok(validated) => {
@@ -564,7 +566,11 @@ fn parse_mcd_expr_to_source(raw: &str) -> String {
         return String::new();
     }
     match parse_mcd_expr(trimmed) {
-        Ok(expr) => print_statement(&Statement::synth(StatementKind::ExprRegion { expr })),
+        Ok(expr) => {
+            let mut stmt = Statement::synth(StatementKind::ExprRegion { expr });
+            crate::syntax::normalize_statement(&mut stmt);
+            print_statement(&stmt)
+        }
         Err(_) => String::new(),
     }
 }
@@ -654,7 +660,8 @@ enum Tok {
     Eof,
 }
 
-fn symbol_font_char(ch: char) -> Option<&'static str> {
+/// The character a letter of the Symbol font draws: Greek letters for Latin ones.
+pub(super) fn symbol_font_char(ch: char) -> Option<&'static str> {
     match ch {
         'a' => Some("α"),
         'b' => Some("β"),
@@ -1544,8 +1551,8 @@ impl Parser {
 
         self.eat(&Tok::RParen);
         // Text `.mcd` wraps almost every sub-expression in grouping parentheses;
-        // returning the inner expression avoids redundant nested `Paren` nodes
-        // because `print_statement` emits minimal parentheses from precedence.
+        // returning the inner expression avoids redundant nested `Paren` nodes, and
+        // normalization adds back the ones the grouping needs.
         Ok(first)
     }
 }
@@ -1663,6 +1670,304 @@ pub(super) fn extract_for_header(header: Expr) -> (Ident, Expr) {
     }
 }
 
+/// The body of the `{…}` group that starts right before `at` (the position of its first control
+/// word), without its braces.
+fn rtf_group(rtf: &str, at: usize) -> &str {
+    let mut depth = 1usize;
+    for (k, c) in rtf[at..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return &rtf[at..at + k];
+                }
+            }
+            _ => {}
+        }
+    }
+    &rtf[at..]
+}
+
+/// The entries `\<word>N … name;` of an RTF table (`fonttbl`, `stylesheet`): number to name.
+fn rtf_table(rtf: &str, table: &str, word: char) -> std::collections::HashMap<i32, String> {
+    let mut entries = std::collections::HashMap::new();
+    let Some(start) = rtf.find(&format!("\\{table}")) else {
+        return entries;
+    };
+    let body = rtf_group(rtf, start + table.len() + 1);
+    for entry in body.split(';') {
+        let mut number = None;
+        let mut name = String::new();
+        let chars: Vec<char> = entry.chars().collect();
+        let mut i = 0;
+        while i < chars.len() {
+            match chars[i] {
+                '\\' => {
+                    let mut j = i + 1;
+                    while j < chars.len() && chars[j].is_ascii_alphabetic() {
+                        j += 1;
+                    }
+                    let control: String = chars[i + 1..j].iter().collect();
+                    let mut digits = String::new();
+                    while j < chars.len() && (chars[j].is_ascii_digit() || chars[j] == '-') {
+                        digits.push(chars[j]);
+                        j += 1;
+                    }
+                    if control.len() == 1 && control.starts_with(word) && number.is_none() {
+                        number = digits.parse().ok();
+                    }
+                    if j < chars.len() && chars[j] == ' ' {
+                        j += 1;
+                    }
+                    i = j.max(i + 1);
+                }
+                '{' | '}' => i += 1,
+                c => {
+                    name.push(c);
+                    i += 1;
+                }
+            }
+        }
+        if let Some(n) = number {
+            entries.insert(n, name.trim().to_owned());
+        }
+    }
+    entries
+}
+
+/// The rich text of a `.TXT` region's RTF document: what it writes on the text is imported as it
+/// is. Paragraphs, bold, italic, underline, the size in half points, the alignment, a named
+/// style that is one of ours, and the Symbol font.
+pub(super) fn rtf_rich_text(rtf: &str) -> RichText {
+    #[derive(Debug, Clone, Default)]
+    struct Chars {
+        bold: bool,
+        italic: bool,
+        underline: bool,
+        half_points: Option<u32>,
+        symbol: bool,
+        skip: bool,
+    }
+    let fonts = rtf_table(rtf, "fonttbl", 'f');
+    let styles = rtf_table(rtf, "stylesheet", 's');
+    let chars: Vec<char> = rtf.chars().collect();
+    let mut stack: Vec<Chars> = vec![Chars::default()];
+    let mut paragraphs: Vec<Paragraph> = Vec::new();
+    let mut paragraph = Paragraph::default();
+    let mut piece = String::new();
+    let mut piece_fmt: Option<Chars> = None;
+    let mut skip_after_unicode = 0usize;
+
+    fn flush(paragraph: &mut Paragraph, piece: &mut String, fmt: &Option<Chars>) {
+        if piece.is_empty() {
+            return;
+        }
+        let fmt = fmt.clone().unwrap_or_default();
+        paragraph.runs.push(Run::Text(TextRun {
+            text: std::mem::take(piece),
+            bold: fmt.bold,
+            italic: fmt.italic,
+            underline: fmt.underline,
+            size: fmt
+                .half_points
+                .map(|h| f64::from(h) / 2.0)
+                .filter(|pt| (pt - 10.0).abs() > 0.01 && *pt > 0.0),
+            ..TextRun::default()
+        }));
+    }
+    let push_char = |c: char,
+                     state: &Chars,
+                     paragraph: &mut Paragraph,
+                     piece: &mut String,
+                     piece_fmt: &mut Option<Chars>| {
+        let c = if state.symbol && (c as u32) < 0x100 {
+            super::mcd_binary::symbol_char(c as u8)
+        } else {
+            c
+        };
+        let same = piece_fmt.as_ref().is_some_and(|f| {
+            f.bold == state.bold
+                && f.italic == state.italic
+                && f.underline == state.underline
+                && f.half_points == state.half_points
+        });
+        if !same {
+            flush(paragraph, piece, piece_fmt);
+            *piece_fmt = Some(state.clone());
+        }
+        piece.push(c);
+    };
+
+    let mut i = 0;
+    while i < chars.len() {
+        let skipping = stack.last().is_some_and(|s| s.skip);
+        match chars[i] {
+            '{' => {
+                let top = stack.last().cloned().unwrap_or_default();
+                stack.push(top);
+                i += 1;
+            }
+            '}' => {
+                stack.pop();
+                if stack.is_empty() {
+                    stack.push(Chars::default());
+                }
+                i += 1;
+            }
+            '\\' => {
+                let Some(&next) = chars.get(i + 1) else {
+                    break;
+                };
+                if next == '\'' {
+                    let hex: String = chars.iter().skip(i + 2).take(2).collect();
+                    if let Ok(byte) = u8::from_str_radix(&hex, 16) {
+                        if !skipping && skip_after_unicode == 0 {
+                            let state = stack.last().cloned().unwrap_or_default();
+                            let c = if state.symbol {
+                                byte as char
+                            } else {
+                                windows_1252(byte)
+                            };
+                            push_char(c, &state, &mut paragraph, &mut piece, &mut piece_fmt);
+                        }
+                        skip_after_unicode = skip_after_unicode.saturating_sub(1);
+                    }
+                    i += 4;
+                    continue;
+                }
+                if !next.is_ascii_alphabetic() {
+                    if next == '*' {
+                        if let Some(top) = stack.last_mut() {
+                            top.skip = true;
+                        }
+                    } else if matches!(next, '{' | '}' | '\\') && !skipping {
+                        let state = stack.last().cloned().unwrap_or_default();
+                        push_char(next, &state, &mut paragraph, &mut piece, &mut piece_fmt);
+                    }
+                    i += 2;
+                    continue;
+                }
+                let mut j = i + 1;
+                while j < chars.len() && chars[j].is_ascii_alphabetic() {
+                    j += 1;
+                }
+                let word: String = chars[i + 1..j].iter().collect();
+                let mut number = String::new();
+                if j < chars.len() && (chars[j] == '-' || chars[j].is_ascii_digit()) {
+                    number.push(chars[j]);
+                    j += 1;
+                    while j < chars.len() && chars[j].is_ascii_digit() {
+                        number.push(chars[j]);
+                        j += 1;
+                    }
+                }
+                if j < chars.len() && chars[j] == ' ' {
+                    j += 1;
+                }
+                let value: Option<i32> = number.parse().ok();
+                let on = value != Some(0);
+                if let Some(top) = stack.last_mut() {
+                    match word.as_str() {
+                        "fonttbl" | "colortbl" | "stylesheet" | "info" | "pict" => top.skip = true,
+                        _ if top.skip => {}
+                        "plain" => {
+                            let skip = top.skip;
+                            *top = Chars {
+                                skip,
+                                ..Chars::default()
+                            };
+                        }
+                        "b" => top.bold = on,
+                        "i" => top.italic = on,
+                        "ul" => top.underline = on,
+                        "ulnone" => top.underline = false,
+                        "fs" => top.half_points = value.and_then(|v| u32::try_from(v).ok()),
+                        "f" => {
+                            top.symbol = value
+                                .and_then(|v| fonts.get(&v))
+                                .is_some_and(|name| name.eq_ignore_ascii_case("Symbol"))
+                        }
+                        "pard" => {
+                            paragraph.style = ParagraphStyle::Normal;
+                            paragraph.align = ParagraphAlign::Left;
+                        }
+                        "ql" => paragraph.align = ParagraphAlign::Left,
+                        "qc" => paragraph.align = ParagraphAlign::Center,
+                        "qr" => paragraph.align = ParagraphAlign::Right,
+                        "qj" => paragraph.align = ParagraphAlign::Justify,
+                        "s" => {
+                            paragraph.style = match value
+                                .and_then(|v| styles.get(&v))
+                                .map(|n| n.to_ascii_lowercase())
+                                .as_deref()
+                            {
+                                Some("heading 1") => ParagraphStyle::Heading1,
+                                Some("heading 2") => ParagraphStyle::Heading2,
+                                Some("heading 3") => ParagraphStyle::Heading3,
+                                Some("title") => ParagraphStyle::Title,
+                                Some("subtitle") => ParagraphStyle::Subtitle,
+                                _ => ParagraphStyle::Normal,
+                            }
+                        }
+                        "par" => {
+                            flush(&mut paragraph, &mut piece, &piece_fmt);
+                            piece_fmt = None;
+                            let next = Paragraph {
+                                style: paragraph.style,
+                                align: paragraph.align,
+                                runs: Vec::new(),
+                            };
+                            paragraphs.push(std::mem::replace(&mut paragraph, next));
+                        }
+                        "line" | "tab" => {
+                            let state = top.clone();
+                            push_char(' ', &state, &mut paragraph, &mut piece, &mut piece_fmt);
+                        }
+                        "u" => {
+                            if let Some(code) = value {
+                                let code = if code < 0 { code + 65536 } else { code };
+                                if let Some(ch) = char::from_u32(code as u32) {
+                                    let state = top.clone();
+                                    push_char(
+                                        ch,
+                                        &state,
+                                        &mut paragraph,
+                                        &mut piece,
+                                        &mut piece_fmt,
+                                    );
+                                }
+                                skip_after_unicode = 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                i = j;
+            }
+            '\r' | '\n' => i += 1,
+            c => {
+                if !skipping {
+                    if skip_after_unicode > 0 {
+                        skip_after_unicode -= 1;
+                    } else {
+                        let state = stack.last().cloned().unwrap_or_default();
+                        push_char(c, &state, &mut paragraph, &mut piece, &mut piece_fmt);
+                    }
+                }
+                i += 1;
+            }
+        }
+    }
+    flush(&mut paragraph, &mut piece, &piece_fmt);
+    if !paragraph.runs.is_empty() || paragraphs.is_empty() {
+        paragraphs.push(paragraph);
+    }
+    let mut rich = RichText(paragraphs);
+    rich.normalize();
+    rich
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1726,5 +2031,50 @@ mod tests {
         assert!(imported.text.contains("Hello optics"), "{}", imported.text);
         assert!(imported.text.contains("θ"), "{}", imported.text);
         assert!(imported.text.contains("plot:"), "{}", imported.text);
+    }
+
+    #[test]
+    fn imports_what_the_rtf_writes_on_a_text() {
+        let sample = concat!(
+            ".MCAD 304020000 1 76\r\n",
+            ".TXT 3 2 10 0 0\r\n",
+            "Cg a72.000000,72.000000,40\r\n",
+            "{\\rtf\\ansi \\deff0{\\colortbl;\\red0\\green0\\blue128;}{\\fonttbl{\\f0\\fcharset0\\fnil Arial;}",
+            "{\\f1\\fnil Symbol;}}{\\stylesheet{\\s1 Heading 1;}{\\s2 Note;}}\\plain\\cf1\\fs20 ",
+            "\\pard\\qc {\\b\\fs28 Filters} for {\\i the} plant\\par ",
+            "\\pard {\\f1 g}=0, {\\ul under}\\par ",
+            "\\pard\\s1 Results\\par ",
+            "\\pard\\s2\\fs20 A note}\r\n",
+        );
+        let imported = import_mcd_bytes(sample.as_bytes(), "rtf.mcd").unwrap();
+        let text = &imported.text;
+        assert!(
+            text.contains("{align=center}{size=14}**Filters**{size} for *the* plant"),
+            "{text}"
+        );
+        assert!(text.contains("γ=0, ++under++"), "{text}");
+        assert!(text.contains("{style=heading1}Results"), "{text}");
+        // A style we do not have is Normal, its definition not copied.
+        assert!(text.contains("\n\n        A note"), "{text}");
+        // The default dark blue colour is not imported.
+        assert!(!text.contains("{color="), "{text}");
+    }
+
+    #[test]
+    fn keeps_the_grouping_of_a_parenthesised_sum_in_a_product() {
+        let sample = concat!(
+            ".MCAD 304020000 1 76
+",
+            ".EQN 4 0 11 0 0
+",
+            "{0:x}NAME:({0:a}NAME+{0:b}NAME)*{0:c}NAME
+",
+        );
+        let imported = import_mcd_bytes(sample.as_bytes(), "grouping.mcd").unwrap();
+        assert!(
+            imported.text.contains("x := (a + b)·c"),
+            "{}",
+            imported.text
+        );
     }
 }

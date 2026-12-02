@@ -397,6 +397,9 @@ pub struct SessionDiagnostic {
     pub document: DocumentId,
     pub region_id: String,
     pub message: String,
+    /// The region names a worksheet that was not found (an include).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub missing: bool,
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1439,6 +1442,7 @@ impl WorksheetSession {
             .map(|diagnostic| SessionDiagnostic {
                 document: diagnostic.origin.document.clone(),
                 region_id: diagnostic.origin.region_id.clone(),
+                missing: matches!(diagnostic.kind, DiagnosticKind::MissingInclude { .. }),
                 message: match &diagnostic.kind {
                     DiagnosticKind::MissingInclude { target } => {
                         format!("included worksheet `{target}` was not found")
@@ -1475,6 +1479,7 @@ impl WorksheetSession {
                     document: self.root.clone(),
                     region_id: String::new(),
                     message: format!("Julia module `{path}` did not load: {message}"),
+                    missing: false,
                 }
             }).collect::<Vec<_>>())
             // a reference's problems belong to the worksheet, not to a region.
@@ -1483,6 +1488,7 @@ impl WorksheetSession {
                     document: self.root.clone(),
                     region_id: String::new(),
                     message: format!("reference `{alias}`: {message}"),
+                    missing: false,
                 }
             }))
             .collect()

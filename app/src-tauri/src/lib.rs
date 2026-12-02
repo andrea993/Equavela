@@ -136,10 +136,114 @@ async fn import_mcdx(service: Shared<'_>, path: String) -> Result<ImportedWorksh
     service.inner().import_mcdx(&PathBuf::from(path))
 }
 
-/// Creates an empty, unsaved worksheet.
+/// Creates an unsaved worksheet (using the configured default template when available).
 #[tauri::command]
-async fn new_worksheet(service: Shared<'_>) -> Result<OpenedWorksheet, CommandError> {
+async fn new_worksheet(
+    app: tauri::AppHandle,
+    service: Shared<'_>,
+) -> Result<OpenedWorksheet, CommandError> {
+    let default_template = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .and_then(|dir| settings::load(&dir).template.default_path);
+    if let Some(path) = default_template {
+        let candidate = PathBuf::from(&path);
+        if candidate.is_file() {
+            if let Ok(opened) = service.inner().new_worksheet_from_template(&candidate) {
+                return Ok(opened);
+            }
+        }
+    }
     service.inner().new_worksheet()
+}
+
+/// Creates a new untitled worksheet from a template file (`.eqvt` or `.eqv`).
+#[tauri::command]
+async fn new_worksheet_from_template(
+    service: Shared<'_>,
+    path: String,
+) -> Result<OpenedWorksheet, CommandError> {
+    service
+        .inner()
+        .new_worksheet_from_template(&PathBuf::from(path))
+}
+
+/// Saves a copy of an open worksheet as a template file (`.eqvt`).
+#[tauri::command]
+async fn save_worksheet_as_template(
+    service: Shared<'_>,
+    id: String,
+    path: String,
+) -> Result<String, CommandError> {
+    service
+        .inner()
+        .save_worksheet_as_template(&id, &PathBuf::from(path))
+}
+
+/// Native file dialog for choosing a worksheet template (`.eqvt` or `.eqv`). `None`: cancelled.
+#[tauri::command]
+async fn choose_template_file(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    title: String,
+    start: Option<String>,
+) -> Result<Option<String>, CommandError> {
+    let default_dir = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("templates"))
+        .filter(|d| d.is_dir());
+    let start_dir = start
+        .map(PathBuf::from)
+        .and_then(|p| {
+            if p.is_dir() {
+                Some(p)
+            } else {
+                p.parent()
+                    .filter(|parent| parent.is_dir())
+                    .map(Path::to_path_buf)
+            }
+        })
+        .or(default_dir);
+    let spec = dialogs::DialogSpec::new(&title)
+        .filter("Equavela templates (*.eqvt, *.eqv)", &["eqvt", "eqv"])
+        .directory(start_dir);
+    Ok(dialogs::pick_file(&window, spec)
+        .await?
+        .map(|file| file.to_string_lossy().into_owned()))
+}
+
+/// Native Save dialog for saving a worksheet template (`.eqvt`). `None`: cancelled.
+#[tauri::command]
+async fn choose_save_template_path(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    title: String,
+    suggested: Option<String>,
+) -> Result<Option<String>, CommandError> {
+    let templates_dir = app
+        .path()
+        .app_config_dir()
+        .ok()
+        .map(|d| d.join("templates"));
+    if let Some(dir) = &templates_dir {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let file_name = suggested
+        .as_deref()
+        .map(|s| s.trim_end_matches(".eqv").trim_end_matches(".eqvt"))
+        .filter(|s| !s.is_empty())
+        .map(|s| format!("{s}.eqvt"))
+        .unwrap_or_else(|| "template.eqvt".to_owned());
+    let spec = dialogs::DialogSpec::new(&title)
+        .filter("Equavela template (*.eqvt)", &["eqvt"])
+        .directory(templates_dir.filter(|d| d.is_dir()))
+        .file_name(file_name);
+    Ok(dialogs::save_file(&window, spec)
+        .await?
+        .map(|file| file.to_string_lossy().into_owned()))
 }
 
 /// Creates a folder project and opens its initial worksheet.
@@ -2392,6 +2496,10 @@ pub fn run() {
             start_kernel,
             open_worksheet,
             new_worksheet,
+            new_worksheet_from_template,
+            save_worksheet_as_template,
+            choose_template_file,
+            choose_save_template_path,
             new_project,
             convert_to_project,
             project_tree,

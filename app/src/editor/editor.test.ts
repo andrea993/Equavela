@@ -1508,6 +1508,36 @@ describe.each(["en-US", "it-IT"] as const)("editor on %s", (layout) => {
     expect(ast(w)).toBe("(:= x (program (for i (range 1 n) □) □))");
   });
 
+  it("Delete or Backspace on a selected keyword line above the arrow removes that line only", () => {
+    const base = insertSymbolicKeyword(run(layout, [t("x+1")]), "simplify", false);
+    const two = insertSymbolicKeyword({ ...base, focus: [1, 0], explicit: false }, "float", false);
+    expect(ast(two)).toBe("(→ (+ x 1) (kw simplify) (kw float))");
+    for (const key of [named("Delete"), named("Backspace")]) {
+      // The selected keyword line goes; the expression below the arrow stays.
+      expect(ast(run(layout, [key], { ...two, focus: [1], explicit: true, caret: null }))).toBe("(→ (+ x 1) (kw float))");
+      // The last keyword line leaves the arrow's empty slot.
+      expect(ast(run(layout, [key], { ...base, focus: [1], explicit: true, caret: null }))).toBe("(→ (+ x 1) (kw □))");
+    }
+  });
+
+  it("Delete or Backspace on a selected program line removes that line only", () => {
+    const LOCAL = charKey("{", layout);
+    const shiftLeft = named("ArrowLeft", { shiftKey: true });
+    const program = run(layout, [t("Z:"), charKey("]", layout), t("a"), LOCAL, t("1"), named("Enter"), t("b"), LOCAL, t("2"), named("Enter"), t("z"), LOCAL, t("a+b")]);
+    expect(ast(program)).toBe("(:= Z (program (← a 1) (← b 2) (← z (+ a b)) □))");
+    // From the caret on `2`, two steps select the line `b ← 2`.
+    const line = run(layout, [shiftLeft, shiftLeft], placeCaret(program, [1, 1, 1], "R"));
+    expect(selected(line)).toBe("(← b 2)");
+    for (const key of [named("Delete"), named("Backspace")]) {
+      expect(ast(run(layout, [key], line))).toBe("(:= Z (program (← a 1) (← z (+ a b)) □))");
+    }
+    // The only line of a block leaves an empty line, not an empty region.
+    const single = run(layout, [t("Y:"), charKey("]", layout), t("a"), LOCAL, t("1")]);
+    const only = run(layout, [shiftLeft, shiftLeft], placeCaret(single, [1, 0, 1], "R"));
+    expect(selected(only)).toBe("(← a 1)");
+    expect(ast(run(layout, [named("Delete")], only))).toBe("(:= Y (program □))");
+  });
+
   it("Shift+Enter in a program adds a line above at the start of a line, else below", () => {
     const shiftEnter = named("Enter", { shiftKey: true });
     const base = run(layout, [t("f(n):"), charKey("]", layout), t("s"), charKey("{", layout), t("0")]);

@@ -1370,7 +1370,11 @@ fn an_imported_svd_keeps_its_order() {
         "{}",
         imported.text
     );
-    assert!(imported.text.contains("[S; U; Vᵀ]"), "{}", imported.text);
+    assert!(
+        imported.text.contains("[S; U; \\conj(V)ᵀ]"),
+        "{}",
+        imported.text
+    );
     let id = equavela_core::project::DocumentId::new("Untitled-1.eqv").unwrap();
     equavela_core::worksheet_file::load_project_text(id, &imported.text)
         .expect("the worksheet reader accepts the imported algorithm");

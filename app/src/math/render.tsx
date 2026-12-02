@@ -388,7 +388,7 @@ function VarView({ v, path }: { v: Node; path: Path | undefined }) {
 
 /** Wraps `expr` in safety parentheses when it binds weaker than `min`. */
 /** Constructs taller than a line of text: an exponent on them goes to their top. */
-const TALL = new Set(["Div", "Matrix", "Sum", "Prod", "Integral", "Deriv", "Partial", "Limit", "Gradient", "Program", "Column"]);
+const TALL = new Set(["Div", "Matrix", "Sum", "Prod", "Integral", "Deriv", "Partial", "Limit", "Gradient", "Program", "Column", "Destructure"]);
 
 /** Whether a power's base holds a construct taller than a line of text, at any depth. */
 export function tallBase(expr: unknown): boolean {
@@ -652,13 +652,12 @@ function exprContent(expr: Expr, path: Path | undefined): ReactNode {
           <span className="postfix">{GLYPH.permille}</span>
         </>
       );
-    case "Transpose":
-      return (
-        <>
-          {operand(expr.expr, at(path, 0), 13)}
-          <span className="sup up">T</span>
-        </>
-      );
+    case "Transpose": {
+      const base = operand(expr.expr, at(path, 0), 13);
+      const sign = <span className="sup up">T</span>;
+      // A tall base (a matrix of several rows): the sign at its top right, as an exponent.
+      return tallBase(expr.expr) ? <span className="pow tall">{base}{sign}</span> : <>{base}{sign}</>;
+    }
     // The real and imaginary part: the black-letter sign and the operand in parentheses.
     case "RealPart":
     case "ImagPart":
@@ -1060,8 +1059,17 @@ export function TargetView({ target, path }: { target: Target; path?: Path }): R
       if (!target.target) break;
       return (
         <N path={path} node={target}>
-          <TargetView target={target.target} path={at(path, 0)} />
-          <span className="sup up">T</span>
+          {tallBase(target.target) ? (
+            <span className="pow tall">
+              <TargetView target={target.target} path={at(path, 0)} />
+              <span className="sup up">T</span>
+            </span>
+          ) : (
+            <>
+              <TargetView target={target.target} path={at(path, 0)} />
+              <span className="sup up">T</span>
+            </>
+          )}
         </N>
       );
     case "Destructure":

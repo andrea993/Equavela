@@ -624,13 +624,15 @@ describe("the ribbon component", () => {
     fireEvent.click(screen.getByRole("tab", { name: "File" }));
     const file = within(screen.getByRole("tabpanel", { name: "File" }));
     const worksheet = within(file.getByRole("group", { name: "Worksheet" }));
-    expect(worksheet.getAllByRole("button")).toHaveLength(5);
+    expect(worksheet.getAllByRole("button")).toHaveLength(7);
     expect(file.queryByRole("group", { name: "Worksheet actions" })).toBeNull();
     for (const [name, command] of [
       ["New worksheet", "newDocument"],
+      ["New from template…", "newFromTemplate"],
       ["Open worksheet…", "openDocument"],
       ["Save worksheet", "save"],
       ["Save worksheet as…", "saveAs"],
+      ["Save as template…", "saveAsTemplate"],
       ["Close worksheet", "closeDocument"],
     ]) {
       const button = worksheet.getByRole("button", { name });

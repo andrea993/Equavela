@@ -204,6 +204,58 @@ end
 eq_integral(args...) =
     eqerror("integral takes an expression and two limits, got $(length(args)) arguments")
 
+"""
+    eq_impulse_integral(regular, a, b, impulses)
+
+A definite integral whose integrand holds Dirac impulses: `regular` (or `nothing`) is
+integrated numerically, and each impulse `(w, g)` stands for the term `w(x)·δ_ℝ(g(x))` with `g`
+linear in `x`. It contributes `w(x₀)/|g′|` at the root `x₀` of `g` inside the limits, half of
+it at a limit, nothing outside; reversed limits negate it.
+"""
+function eq_impulse_integral(regular, a, b, impulses)
+    a, b = eqnum(a), eqnum(b)
+    total = regular === nothing ? nothing : eq_integral(regular, a, b)
+    orient = 1.0
+    lo, hi = a, b
+    if _impulse_bare(lo) > _impulse_bare(hi)
+        lo, hi = hi, lo
+        orient = -1.0
+    end
+    for (weight, argument) in impulses
+        root, slope = _impulse_root(argument, lo, hi)
+        root === nothing && continue
+        at_limit = isapprox(_impulse_bare(root), _impulse_bare(lo); atol=1e-12) ||
+                   isapprox(_impulse_bare(root), _impulse_bare(hi); atol=1e-12)
+        inside = _impulse_bare(lo) < _impulse_bare(root) < _impulse_bare(hi)
+        (inside || at_limit) || continue
+        part = orient * (at_limit ? 0.5 : 1.0) * eqnum(weight(root)) / abs(slope)
+        total = total === nothing ? part : total + part
+    end
+    total === nothing ? 0.0 : total
+end
+
+_impulse_bare(x) = Float64(real(x isa Unitful.AbstractQuantity ? ustrip(upreferred(x)) : x))
+
+"The root of a linear impulse argument and its slope; `nothing` when the argument never vanishes."
+function _impulse_root(argument, lo, hi)
+    finite(x) = isfinite(_impulse_bare(x))
+    one_step = finite(lo) ? (lo isa Unitful.AbstractQuantity ? oneunit(lo) : 1.0) :
+               finite(hi) ? (hi isa Unitful.AbstractQuantity ? oneunit(hi) : 1.0) : 1.0
+    x0 = finite(lo) ? lo : finite(hi) ? hi - one_step : zero(one_step)
+    x1 = finite(hi) && hi != x0 ? hi : x0 + one_step
+    g0, g1 = eqnum(argument(x0)), eqnum(argument(x1))
+    slope = (g1 - g0) / (x1 - x0)
+    middle = eqnum(argument((x0 + x1) / 2))
+    scale = max(abs(_impulse_bare(g0)), abs(_impulse_bare(g1)), 1.0)
+    isapprox(_impulse_bare(middle), _impulse_bare((g0 + g1) / 2); atol=1e-9 * scale) ||
+        eqerror("δ_ℝ in an integral needs an argument linear in the variable")
+    if iszero(_impulse_bare(slope))
+        iszero(_impulse_bare(g0)) && eqerror("the Dirac delta δ_ℝ has no value at 0")
+        return nothing, slope
+    end
+    return x0 - g0 / slope, slope
+end
+
 # --------------------------------------------------------------------------- derivative
 
 const _DERIV_CON = 1.4

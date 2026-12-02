@@ -181,6 +181,9 @@ pub struct PlotAxis {
     pub title: String,
     #[serde(default = "default_show_grid")]
     pub show_grid: bool,
+    /// Hides the trace expressions beside this axis when the plot is not being edited.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub hide_expressions: bool,
 }
 
 impl Default for PlotAxis {
@@ -193,6 +196,7 @@ impl Default for PlotAxis {
             max: None,
             title: String::new(),
             show_grid: true,
+            hide_expressions: false,
         }
     }
 }
@@ -1699,6 +1703,89 @@ fn limit_value(value: &KernelValue) -> LimitOutcome {
     }
 }
 
+/// A real vector, or a real matrix split into one column vector per column.
+/// Returns `(rows, cols, columns)`.
+fn y_columns(value: &KernelValue) -> Result<(usize, usize, Vec<Vector>), String> {
+    let not_valid = || {
+        format!(
+            "expected a real vector or matrix, got {}",
+            describe_shape(value)
+        )
+    };
+    let KernelValue::Matrix {
+        rows,
+        cols,
+        storage: MatrixStorage::Inline { values },
+    } = value
+    else {
+        return Err(not_valid());
+    };
+    if *rows == 1 || *cols == 1 {
+        let v = vector(value)?;
+        return Ok((*rows, *cols, vec![v]));
+    }
+    if values.len() != rows * cols {
+        return Err(not_valid());
+    }
+    let mut columns = Vec::with_capacity(*cols);
+    for col in 0..*cols {
+        let slice = &values[col * rows..(col + 1) * rows];
+        let mut dimension: Option<Vec<DimensionComponent>> = None;
+        let mut numbers = Vec::with_capacity(*rows);
+        for element in slice {
+            let (number, element_dimension): (f64, &[DimensionComponent]) = match element {
+                KernelValue::Real { value } => (value.as_f64(), &[]),
+                KernelValue::Quantity {
+                    magnitude: QuantityMagnitude::Real { value },
+                    dimension,
+                } => (value.as_f64(), dimension),
+                _ => {
+                    return Err(format!(
+                        "expected real values, found {}",
+                        describe_shape(element)
+                    ));
+                }
+            };
+            match &dimension {
+                None => dimension = Some(element_dimension.to_vec()),
+                Some(known) if known.as_slice() != element_dimension => {
+                    return Err("the values of one axis must have the same dimension".into());
+                }
+                Some(_) => {}
+            }
+            numbers.push(if number.is_finite() { number } else { f64::NAN });
+        }
+        columns.push((numbers, dimension.unwrap_or_default()));
+    }
+    Ok((*rows, *cols, columns))
+}
+
+type YColumns = (usize, usize, Vec<Vector>);
+type TakeYColumns = (bool, bool, Option<Result<YColumns, String>>);
+
+/// Consumes the next expression result as y-axis column(s), reporting whether it was missing/stale.
+fn take_y_columns(results: &[ExpressionResult], cursor: &mut usize) -> TakeYColumns {
+    match results.get(*cursor) {
+        None => (true, false, None),
+        Some(ExpressionResult::Pending) => {
+            *cursor += 1;
+            (true, false, None)
+        }
+        Some(ExpressionResult::Failed(message)) => {
+            *cursor += 1;
+            (false, false, Some(Err(message.clone())))
+        }
+        Some(ExpressionResult::Stale(value)) => {
+            *cursor += 1;
+            (false, true, Some(y_columns(value)))
+        }
+        Some(ExpressionResult::Value(value)) => {
+            *cursor += 1;
+            (false, false, Some(y_columns(value)))
+        }
+    }
+}
+
 /// Consumes the next expression result as a vector, reporting whether it was missing/stale.
 fn take_vector(
     results: &[ExpressionResult],
@@ -1955,54 +2042,94 @@ impl PlotSpec {
             let implicit_x = trace_x(trace, scope) == TraceXKind::Implicit;
             let mut x_parts: Option<Vector> = (implicit_x && has_y)
                 .then(|| implicit_x_vector(self.kind, &self.axes.x, view, evaluated_x));
-            let mut y_parts: Option<Vector> = None;
+            let mut y_parts: Option<(usize, usize, Vec<Vector>)> = None;
 
             let axes = trace_axes(trace, scope);
             for axis in axes {
-                let (was_pending, was_stale, parts) = take_vector(results, &mut cursor);
-                pending |= was_pending;
-                stale |= was_stale;
-                match parts {
-                    Some(Ok(parts)) => match axis {
-                        TraceAxis::X => x_parts = Some(parts),
-                        TraceAxis::Y => y_parts = Some(parts),
-                        TraceAxis::Z => unreachable!(),
-                    },
-                    Some(Err(message)) => {
-                        data.error = Some(fail(trace, axis, message));
-                        break;
+                match axis {
+                    TraceAxis::X => {
+                        let (was_pending, was_stale, parts) = take_vector(results, &mut cursor);
+                        pending |= was_pending;
+                        stale |= was_stale;
+                        match parts {
+                            Some(Ok(parts)) => x_parts = Some(parts),
+                            Some(Err(message)) => {
+                                data.error = Some(fail(trace, axis, message));
+                                break;
+                            }
+                            None => {}
+                        }
                     }
-                    None => {}
+                    TraceAxis::Y => {
+                        let (was_pending, was_stale, parts) = take_y_columns(results, &mut cursor);
+                        pending |= was_pending;
+                        stale |= was_stale;
+                        match parts {
+                            Some(Ok(parts)) => y_parts = Some(parts),
+                            Some(Err(message)) => {
+                                data.error = Some(fail(trace, axis, message));
+                                break;
+                            }
+                            None => {}
+                        }
+                    }
+                    TraceAxis::Z => unreachable!(),
                 }
             }
             if data.error.is_some() {
                 break;
             }
             match (x_parts.as_mut(), y_parts.as_mut()) {
-                (Some((x, x_dimension)), Some((y, y_dimension))) => {
-                    if x.len() != y.len() {
-                        data.error = Some(fail(
-                            trace,
-                            TraceAxis::Y,
+                (Some((x, x_dimension)), Some((rows, cols, columns))) => {
+                    let is_matrix = *rows > 1 && *cols > 1;
+                    let expected_len = columns.first().map_or(0, |(y, _)| y.len());
+                    if x.len() != expected_len {
+                        let message = if is_matrix {
                             format!(
-                                "x has {} values and y has {}; they must have equal length",
+                                "x has {} values and y is a {rows}x{cols} matrix; y must have {} rows",
                                 x.len(),
-                                y.len()
-                            ),
-                        ));
+                                x.len()
+                            )
+                        } else {
+                            format!(
+                                "x has {} values and y has {expected_len}; they must have equal length",
+                                x.len()
+                            )
+                        };
+                        data.error = Some(fail(trace, TraceAxis::Y, message));
                         break;
                     }
-                    data.traces.push(TraceData {
-                        id: trace.id.clone(),
-                        x: std::mem::take(x),
-                        y: std::mem::take(y),
-                        z: None,
-                        x_dimension: std::mem::take(x_dimension),
-                        y_dimension: std::mem::take(y_dimension),
-                        downsampled_from: None,
-                    });
-                    if let Some(last) = data.traces.last_mut() {
-                        last.reduce_for_display(DOWNSAMPLE_THRESHOLD, DOWNSAMPLE_BUCKETS);
+                    let col_count = columns.len();
+                    for (col_idx, (y, y_dimension)) in
+                        std::mem::take(columns).into_iter().enumerate()
+                    {
+                        let id = if col_count == 1 {
+                            trace.id.clone()
+                        } else {
+                            format!("{}#{col_idx}", trace.id)
+                        };
+                        let x_vec = if col_idx + 1 == col_count {
+                            std::mem::take(x)
+                        } else {
+                            x.clone()
+                        };
+                        let x_dim = if col_idx + 1 == col_count {
+                            std::mem::take(x_dimension)
+                        } else {
+                            x_dimension.clone()
+                        };
+                        data.traces.push(TraceData {
+                            id,
+                            x: x_vec,
+                            y,
+                            z: None,
+                            x_dimension: x_dim,
+                            y_dimension,
+                            downsampled_from: None,
+                        });
+                        if let Some(last) = data.traces.last_mut() {
+                            last.reduce_for_display(DOWNSAMPLE_THRESHOLD, DOWNSAMPLE_BUCKETS);
+                        }
                     }
                 }
                 _ => pending = true,
@@ -2119,10 +2246,11 @@ impl PlotSpec {
         }
         // A trace's y values belong to the axis its trace selected.
         for trace in &mut data.traces {
+            let base_id = trace.id.split('#').next().unwrap_or(&trace.id);
             let axis = self
                 .traces
                 .iter()
-                .find(|item| item.id == trace.id)
+                .find(|item| item.id == base_id)
                 .map(|item| item.y_axis)
                 .unwrap_or_default();
             let axis = match axis {
@@ -2144,9 +2272,10 @@ impl PlotSpec {
         traces: &[TraceData],
     ) -> Option<Vec<DimensionComponent>> {
         let right = |trace: &TraceData| {
+            let base_id = trace.id.split('#').next().unwrap_or(&trace.id);
             self.traces
                 .iter()
-                .find(|item| item.id == trace.id)
+                .find(|item| item.id == base_id)
                 .is_some_and(|item| item.y_axis == TraceYAxis::Right)
         };
         traces
@@ -2452,5 +2581,62 @@ impl PlotData {
             reference_line_errors: header.reference_line_errors,
             implicit_x: header.implicit_x,
         })
+    }
+}
+
+#[cfg(test)]
+mod matrix_trace_tests {
+    use super::*;
+    use crate::kernel_value::WireFloat;
+
+    fn real_mat(rows: usize, cols: usize, col_major: &[f64]) -> KernelValue {
+        KernelValue::Matrix {
+            rows,
+            cols,
+            storage: MatrixStorage::Inline {
+                values: col_major
+                    .iter()
+                    .map(|&v| KernelValue::Real {
+                        value: WireFloat::Finite(v),
+                    })
+                    .collect(),
+            },
+        }
+    }
+
+    #[test]
+    fn matrix_on_y_axis_emits_one_trace_per_column() {
+        let mut spec = PlotSpec::new_xy();
+        spec.traces[0].x = "t".into();
+        spec.traces[0].y = "Y".into();
+        let scope = PlotScope::defining(["t", "Y"]);
+        let results = vec![
+            ExpressionResult::Value(real_mat(3, 1, &[0.0, 1.0, 2.0])),
+            ExpressionResult::Value(real_mat(3, 2, &[10.0, 20.0, 30.0, 1.0, 2.0, 3.0])),
+        ];
+        let data = spec.assemble_in_view("p1", &results, &scope, None);
+        assert_eq!(data.state, PlotDataState::Ready);
+        assert_eq!(data.traces.len(), 2);
+        assert_eq!(data.traces[0].id, "trace-1#0");
+        assert_eq!(data.traces[0].y, vec![10.0, 20.0, 30.0]);
+        assert_eq!(data.traces[1].id, "trace-1#1");
+        assert_eq!(data.traces[1].y, vec![1.0, 2.0, 3.0]);
+    }
+
+    #[test]
+    fn matrix_with_wrong_row_count_reports_clear_error() {
+        let mut spec = PlotSpec::new_xy();
+        spec.traces[0].x = "t".into();
+        spec.traces[0].y = "Y".into();
+        let scope = PlotScope::defining(["t", "Y"]);
+        let results = vec![
+            ExpressionResult::Value(real_mat(3, 1, &[0.0, 1.0, 2.0])),
+            ExpressionResult::Value(real_mat(4, 2, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0])),
+        ];
+        let data = spec.assemble_in_view("p1", &results, &scope, None);
+        assert_eq!(data.state, PlotDataState::Error);
+        let msg = data.error.as_ref().unwrap().message.as_str();
+        assert!(msg.contains("4x2 matrix"), "{msg}");
+        assert!(msg.contains("3 rows"), "{msg}");
     }
 }

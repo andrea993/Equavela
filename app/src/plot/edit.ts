@@ -127,6 +127,19 @@ export const blankAxis = (): PlotAxis => ({
   title: "",
 });
 
+/** Toggles whether trace expressions beside `axis` are hidden when the plot is not selected. */
+export function toggleHideAxisExpressions(spec: PlotSpec, axis: "x" | "y"): PlotSpec {
+  const current = spec.axes[axis];
+  const hide = !current.hide_expressions;
+  return {
+    ...spec,
+    axes: {
+      ...spec.axes,
+      [axis]: { ...current, hide_expressions: hide },
+    },
+  };
+}
+
 /** Whether any trace is drawn against the right y axis. */
 export const usesRightAxis = (spec: PlotSpec): boolean => spec.traces.some((trace) => trace.y_axis === "right");
 

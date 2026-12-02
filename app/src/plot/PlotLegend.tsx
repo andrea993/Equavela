@@ -14,6 +14,7 @@ import { S } from "../strings";
 import { legendEntries, type PlotMargin } from "./adapter";
 import type { PlotFrame } from "./frame";
 import { PlotContext } from "./PlotContext";
+import { TraceSampleLine } from "./PlotSlot";
 
 /** The expression of a parsed plot axis: the parser returns a statement tree with `expr`. */
 function statementExpr(tree: unknown): Expr | null {
@@ -115,7 +116,9 @@ export function PlotLegend({
           role="listitem"
           {...(entry.traceId ? { "data-legend-trace-id": entry.traceId, onClick: () => onSelect(entry.traceId!) } : { "data-legend-reference-id": entry.referenceLineId })}
         >
-          <span className="plot-legend-swatch" style={{ background: "transparent", borderBottom: `2px ${entry.dash ?? "solid"} ${entry.color}` }} aria-hidden="true" />
+          <span className="plot-legend-swatch">
+            <TraceSampleLine sample={{ color: entry.color, dash: entry.dash }} />
+          </span>
           {entry.label.kind === "math" ? (
             <MathLabel text={entry.label.text} />
           ) : (

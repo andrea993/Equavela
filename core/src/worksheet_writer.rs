@@ -809,6 +809,9 @@ fn axis_text(axis: &PlotAxis) -> String {
     if !axis.show_grid {
         fields.push("show_grid: false".to_owned());
     }
+    if axis.hide_expressions {
+        fields.push("hide_expressions: true".to_owned());
+    }
     if !axis.title.is_empty() {
         fields.push(format!(
             "title: {}",

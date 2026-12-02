@@ -197,6 +197,8 @@ augment	augment(A, B, C, …)	Array creation, joining and subdividing	Places arr
 submatrix	submatrix(A, ir, jr, ic, jc)	Array creation, joining and subdividing	Rows ir..jr and columns ic..jc of A.
 identity	identity(n)	Array creation, joining and subdividing	n x n identity matrix.
 matrix	matrix(m, n, f)	Array creation, joining and subdividing	m x n matrix, element (i, j) = f(i, j), i = 0..m-1 and j = 0..n-1.
+CreateSpace	CreateSpace(F, [t0, t1], [tgrid], [fmap])	Array creation, joining and subdividing	Nested [X; Y; Z] of the coordinate vectors of the space curve F(t).
+CreateMesh	CreateMesh(F, [s0, s1, t0, t1], [sgrid, tgrid], [fmap])	Array creation, joining and subdividing	Nested [X; Y; Z] of the coordinate matrices of the surface F(s, t), or of z = F(x, y).
 diag	diag(v/M)	Array creation, joining and subdividing	Vector to diagonal matrix, or square matrix to its diagonal vector.
 tr	tr(M)	Array characteristics and linear algebra	Trace (sum of the diagonal) of a square matrix.
 rank	rank(A)	Array characteristics and linear algebra	Number of linearly independent columns.
@@ -309,6 +311,8 @@ Ucheb	Ucheb(n, x)	Special functions	Chebyshev polynomial, second kind.
 Her	Her(n, x)	Special functions	Hermite polynomial.
 Lag	Lag(n, x)	Special functions	Laguerre polynomial.
 δ	δ(m, n)	Special functions	Kronecker delta: 1 if m = n, else 0.
+δ_ℝ	δ_ℝ(t)	Special functions	Dirac delta: 0 for real t ≠ 0, no value at 0; sifted in definite integrals.
+δ_ℤ	δ_ℤ(n)	Special functions	Kronecker delta at 0: 1 if n = 0, else 0.
 Φ	Φ(x)	Special functions	Heaviside step: 0 for x < 0, 1 for x > 0, 0.5 at 0.
 ε	ε(i, j, k)	Special functions	Antisymmetric tensor of rank 3 (indices ORIGIN..ORIGIN+2).
 IsNaN	IsNaN(x)	Conditional, type tests and errors	1 if x is NaN.

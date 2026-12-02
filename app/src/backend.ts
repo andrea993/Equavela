@@ -80,6 +80,10 @@ export interface Backend {
   startKernel(): Promise<void>;
   openWorksheet(path: string): Promise<OpenedWorksheet>;
   newWorksheet(): Promise<OpenedWorksheet>;
+  newWorksheetFromTemplate(path: string): Promise<OpenedWorksheet>;
+  saveWorksheetAsTemplate(id: string, path: string): Promise<string>;
+  chooseTemplateFile(title: string, start?: string): Promise<string | null>;
+  chooseSaveTemplatePath(title: string, suggested?: string): Promise<string | null>;
   newProject(destination: string, name: string, projectId: string, worksheetId: string): Promise<OpenedProject>;
   openProject(root: string): Promise<OpenedProject>;
   /** the project explorer; a result's sessions replace or close the listed ones. */
@@ -424,6 +428,10 @@ export function createTauriBackend(): Backend {
     startKernel: equavelaApi.startKernel,
     openWorksheet: async (path) => states.opened(await equavelaApi.openWorksheet(path)),
     newWorksheet: async () => states.opened(await equavelaApi.newWorksheet()),
+    newWorksheetFromTemplate: async (path) => states.opened(await equavelaApi.newWorksheetFromTemplate(path)),
+    saveWorksheetAsTemplate: equavelaApi.saveWorksheetAsTemplate,
+    chooseTemplateFile: equavelaApi.chooseTemplateFile,
+    chooseSaveTemplatePath: equavelaApi.chooseSaveTemplatePath,
     newProject: async (destination, name, projectId, worksheetId) => {
       const project = await equavelaApi.newProject(destination, name, projectId, worksheetId);
       return { ...project, worksheet: project.worksheet ? states.opened(project.worksheet) : null };

@@ -363,7 +363,9 @@ fn expression_text(
         "plot-not-imported".to_owned(),
         "an empty expression".to_owned(),
     ))?;
-    math::with_implicit_labels(units.clone(), || plot_math_text(content))
+    math::with_xmcd_functions(|| {
+        math::with_implicit_labels(units.clone(), || plot_math_text(content))
+    })
 }
 
 // ---- format ------------------------------------------------------------------------------
@@ -880,6 +882,7 @@ pub(super) fn plot_region(
             max,
             title: f.label.replace(['\r', '\n'], " "),
             show_grid: f.grid(),
+            hide_expressions: false,
         }
     };
     let plot_axes = PlotAxes {

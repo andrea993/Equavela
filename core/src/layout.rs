@@ -96,12 +96,12 @@ impl Default for PageSetup {
     }
 }
 
-/// Default margins: 1 in at top and bottom, 0.75 in at the sides.
+/// Default margins: 20 mm (56.69 pt) on all four sides (ISO A4 / LibreOffice typographic standard).
 pub const DEFAULT_MARGINS: Margins = Margins {
-    top: 72.0,
-    right: 54.0,
-    bottom: 72.0,
-    left: 54.0,
+    top: 56.69,
+    right: 56.69,
+    bottom: 56.69,
+    left: 56.69,
 };
 
 impl PageSetup {
@@ -492,7 +492,8 @@ mod tests {
         let setup = PageSetup::default();
         assert_eq!(setup.size, "A4");
         assert!(setup.height > setup.width);
-        assert!((setup.content_height() - (841.89 - 144.0)).abs() < 1e-9);
+        assert_eq!(setup.margins, Margins::uniform(56.69));
+        assert!((setup.content_height() - (841.89 - 2.0 * 56.69)).abs() < 1e-9);
     }
 
     #[test]
@@ -606,10 +607,18 @@ mod tests {
         assert_eq!(custom.clone().canonical_size(), custom);
     }
 
-    /// A4 (841.89 pt) with the default 72 pt top and bottom margins: a printable height of 697.89 pt,
+    /// A4 (841.89 pt) with 72 pt top and bottom margins: a printable height of 697.89 pt,
     /// so the flow's steps are 697.89 and the bottom margin of a page is at 769.89.
     fn a4() -> PageSetup {
-        PageSetup::default()
+        PageSetup {
+            margins: Margins {
+                top: 72.0,
+                right: 54.0,
+                bottom: 72.0,
+                left: 54.0,
+            },
+            ..PageSetup::default()
+        }
     }
 
     #[test]

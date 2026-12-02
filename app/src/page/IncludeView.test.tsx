@@ -59,4 +59,13 @@ describe("IncludeView", () => {
     expect(container.querySelector(".warning-mark")).not.toBeNull();
     expect(container.querySelector(".include-region")?.className).toContain("missing");
   });
+
+  it("another problem of a found worksheet shows its own message, never \"not found\"", () => {
+    const message = "the included worksheet declares different calculation settings; the parent settings apply";
+    const { container } = render(<IncludeView path="lib.eqv" missing={false} problem={message} />);
+    expect(container.querySelector(".warning-mark")?.getAttribute("title")).toBe(message);
+    expect(container.querySelector(".include-region")?.className).not.toContain("missing");
+    const { container: clean } = render(<IncludeView path="lib.eqv" missing={false} />);
+    expect(clean.querySelector(".warning-mark")).toBeNull();
+  });
 });

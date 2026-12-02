@@ -438,6 +438,8 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("submatrix", "eq_submatrix"),
     ("identity", "eq_identity"),
     ("matrix", "eq_matrix_fn"),
+    ("CreateSpace", "eq_createspace"),
+    ("CreateMesh", "eq_createmesh"),
     ("diag", "eq_diag"),
     ("tr", "eq_tr"),
     ("rank", "eq_rank"),
@@ -550,6 +552,8 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("Her", "eq_Her"),
     ("Lag", "eq_Lag"),
     ("δ", "eq_δ"),
+    ("δ_ℝ", "eq_dirac"),
+    ("δ_ℤ", "eq_kronecker0"),
     ("Φ", "eq_Φ"),
     ("ε", "eq_ε"),
     ("IsNaN", "eq_isnan"),
@@ -706,11 +710,31 @@ fn symbolic_definition_error() -> String {
 }
 
 fn builtin(name: &Name) -> Option<&'static str> {
-    let text = simple_text(name)?;
+    let text = builtin_text(name)?;
     BUILTINS
         .iter()
         .find(|(worksheet_name, _)| *worksheet_name == text)
         .map(|(_, helper)| *helper)
+}
+
+/// Built-in names written with a literal subscript; in `BUILTINS` they are spelled `base_sub`.
+/// Any other `_` in a built-in name is a name character (`READ_IMAGE`).
+pub const SUBSCRIPTED_BUILTINS: &[&str] = &["δ_ℝ", "δ_ℤ"];
+
+/// The spelling of a built-in name in `BUILTINS`.
+fn builtin_text(name: &Name) -> Option<String> {
+    match name.segments.as_slice() {
+        [segment] if !segment.subscript => {
+            (!SUBSCRIPTED_BUILTINS.contains(&segment.text.as_str())).then(|| segment.text.clone())
+        }
+        [base, sub] if !base.subscript && sub.subscript => {
+            let text = format!("{}_{}", base.text, sub.text);
+            SUBSCRIPTED_BUILTINS
+                .contains(&text.as_str())
+                .then_some(text)
+        }
+        _ => None,
+    }
 }
 
 fn simple_text(name: &Name) -> Option<&str> {
@@ -959,6 +983,35 @@ fn indent(text: &str) -> String {
         .join("\n")
 }
 
+/// The terms of a sum, each with whether it is subtracted.
+fn sum_terms<'e>(expr: &'e Expr, negative: bool, out: &mut Vec<(bool, &'e Expr)>) {
+    match &expr.kind {
+        ExprKind::Paren { expr } => sum_terms(expr, negative, out),
+        ExprKind::Add { left, right, .. } => {
+            sum_terms(left, negative, out);
+            sum_terms(right, negative, out);
+        }
+        ExprKind::Sub { left, right, .. } => {
+            sum_terms(left, negative, out);
+            sum_terms(right, !negative, out);
+        }
+        ExprKind::Neg { expr } => sum_terms(expr, !negative, out),
+        _ => out.push((negative, expr)),
+    }
+}
+
+/// The factors of a product.
+fn product_factors<'e>(expr: &'e Expr, out: &mut Vec<&'e Expr>) {
+    match &expr.kind {
+        ExprKind::Paren { expr } => product_factors(expr, out),
+        ExprKind::Mul { left, right, .. } | ExprKind::Juxt { left, right } => {
+            product_factors(left, out);
+            product_factors(right, out);
+        }
+        _ => out.push(expr),
+    }
+}
+
 fn call(function: &str, args: &[String]) -> String {
     format!("{function}({})", args.join(", "))
 }
@@ -1098,7 +1151,9 @@ pub struct Generator {
     versions: HashMap<String, u32>,
     visible: HashMap<String, WorksheetBinding>,
     frames: Vec<Frame>,
-    captures: Vec<Vec<String>>,
+    /// Per open `vectorize`, its operands: a parameter of its closure and the code of the value
+    /// passed for it (a name passes itself; a hoisted array literal passes its code).
+    captures: Vec<Vec<(String, String)>>,
     used_ranges: Vec<String>,
     diagnostics: Vec<Diagnostic>,
     statements: Vec<StatementLocation>,
@@ -1375,8 +1430,8 @@ impl Generator {
 
     fn capture(&mut self, ident: &str, epoch: usize) {
         for frame in epoch..self.captures.len() {
-            if !self.captures[frame].iter().any(|known| known == ident) {
-                self.captures[frame].push(ident.to_string());
+            if !self.captures[frame].iter().any(|(known, _)| known == ident) {
+                self.captures[frame].push((ident.to_string(), ident.to_string()));
             }
         }
     }
@@ -1648,11 +1703,7 @@ impl Generator {
                 } else if *rows == 0 || *cols == 0 {
                     self.error_node(span, "an empty matrix cannot be evaluated")
                 } else {
-                    let mut parts = vec![rows.to_string(), cols.to_string()];
-                    for cell in cells {
-                        parts.push(self.expression(cell)?);
-                    }
-                    call("eq_matrix", &parts)
+                    self.matrix_literal(*rows, *cols, cells)?
                 }
             }
             K::Range { .. } => self.unsupported(
@@ -1682,7 +1733,13 @@ impl Generator {
                 bounds: Some(bounds),
                 body,
                 ..
-            } => self.big_operator("eq_integral", var, &None, &Some(bounds.clone()), body, span)?,
+            } => {
+                if self.mentions_dirac(body) {
+                    self.impulse_integral(var, bounds, body, span)?
+                } else {
+                    self.big_operator("eq_integral", var, &None, &Some(bounds.clone()), body, span)?
+                }
+            }
             K::Integral { bounds: None, .. } => {
                 self.unsupported(span, "indefinite (symbolic) integration")
             }
@@ -1772,9 +1829,52 @@ impl Generator {
         let body = self.expression(expr);
         let captured = self.captures.pop().unwrap_or_default();
         let body = body?;
-        let mut parts = vec![format!("({}) -> {body}", captured.join(", "))];
-        parts.extend(captured);
+        let params: Vec<String> = captured.iter().map(|(param, _)| param.clone()).collect();
+        let mut parts = vec![format!("({}) -> {body}", params.join(", "))];
+        parts.extend(captured.into_iter().map(|(_, argument)| argument));
         Ok(call("eq_vectorize", &parts))
+    }
+
+    /// A matrix literal. Inside `vectorize` a literal that reads only names from outside it is
+    /// one operand, evaluated once and passed whole, so vectorize runs over its elements, not
+    /// over the arrays inside it.
+    fn matrix_literal(
+        &mut self,
+        rows: usize,
+        cols: usize,
+        cells: &[Expr],
+    ) -> Result<String, CodegenError> {
+        let Some(outer) = self.captures.len().checked_sub(1) else {
+            return self.matrix_code(rows, cols, cells);
+        };
+        let before = self.captures[outer].clone();
+        self.captures.push(Vec::new());
+        let code = self.matrix_code(rows, cols, cells);
+        let read = self.captures.pop().unwrap_or_default();
+        let code = code?;
+        let outside = read
+            .iter()
+            .all(|(name, _)| self.captures[outer].iter().any(|(known, _)| known == name));
+        if !outside {
+            return Ok(code);
+        }
+        self.captures[outer] = before;
+        let param = self.fresh_temp();
+        self.captures[outer].push((param.clone(), code));
+        Ok(param)
+    }
+
+    fn matrix_code(
+        &mut self,
+        rows: usize,
+        cols: usize,
+        cells: &[Expr],
+    ) -> Result<String, CodegenError> {
+        let mut parts = vec![rows.to_string(), cols.to_string()];
+        for cell in cells {
+            parts.push(self.expression(cell)?);
+        }
+        Ok(call("eq_matrix", &parts))
     }
 
     fn big_operator(
@@ -1820,6 +1920,115 @@ impl Generator {
         let mut parts = vec![format!("{local} -> {body}")];
         parts.extend(source);
         Ok(call(helper, &parts))
+    }
+
+    /// The argument of `expr` when it is a call of the built-in Dirac delta `δ_ℝ`.
+    fn dirac_argument<'e>(&self, expr: &'e Expr) -> Option<&'e Expr> {
+        let ExprKind::Call { callee, args } = &expr.kind else {
+            return None;
+        };
+        let ExprKind::Ident { name } = &callee.kind else {
+            return None;
+        };
+        match (self.resolve(name, Role::Callee), args.as_slice()) {
+            (Resolution::Builtin("eq_dirac"), [Arg::Expr { expr: argument }]) => Some(argument),
+            _ => None,
+        }
+    }
+
+    /// Whether `expr` calls the built-in Dirac delta anywhere.
+    fn mentions_dirac(&self, expr: &Expr) -> bool {
+        let name = Name {
+            segments: vec![
+                Segment {
+                    text: "δ".into(),
+                    subscript: false,
+                },
+                Segment {
+                    text: "ℝ".into(),
+                    subscript: true,
+                },
+            ],
+            label: None,
+        };
+        crate::graph::expr_mentions(expr, &name)
+            && matches!(
+                self.resolve(&name, Role::Callee),
+                Resolution::Builtin("eq_dirac")
+            )
+    }
+
+    /// A definite integral whose integrand holds Dirac impulses: the integrand is a sum of
+    /// terms, and a term with an impulse is a product with one factor `δ_ℝ(g(x))`, `g` linear
+    /// in `x`. The impulse terms are sifted, `∫ w(x)·δ_ℝ(g(x)) dx = w(x₀)/|g′|` at the root
+    /// `x₀` of `g` (half at a limit); the other terms are integrated numerically.
+    fn impulse_integral(
+        &mut self,
+        var: &Ident,
+        bounds: &crate::ast::Bounds,
+        body: &Expr,
+        span: Span,
+    ) -> Result<String, CodegenError> {
+        let mut terms = Vec::new();
+        sum_terms(body, false, &mut terms);
+        let local = local_ident(&var.name);
+        let mut regular = Vec::new();
+        let mut impulses = Vec::new();
+        for (negative, term) in terms {
+            if !self.mentions_dirac(term) {
+                let code =
+                    self.with_binder(std::slice::from_ref(&local), |g| g.expression(term))?;
+                regular.push(if negative { format!("-({code})") } else { code });
+                continue;
+            }
+            let mut factors = Vec::new();
+            product_factors(term, &mut factors);
+            let deltas: Vec<usize> = (0..factors.len())
+                .filter(|&i| self.dirac_argument(factors[i]).is_some())
+                .collect();
+            let others_clean = (0..factors.len())
+                .filter(|i| !deltas.contains(i))
+                .all(|i| !self.mentions_dirac(factors[i]));
+            if deltas.len() != 1 || !others_clean {
+                return Ok(self.error_node(
+                    span,
+                    "this integral of δ_ℝ cannot be evaluated numerically: each term must be a product with one δ_ℝ(…); use → for the others",
+                ));
+            }
+            let argument = self
+                .dirac_argument(factors[deltas[0]])
+                .expect("a delta factor");
+            let argument =
+                self.with_binder(std::slice::from_ref(&local), |g| g.expression(argument))?;
+            let mut weight = Vec::new();
+            for (i, factor) in factors.iter().enumerate() {
+                if i != deltas[0] {
+                    let code =
+                        self.with_binder(std::slice::from_ref(&local), |g| g.expression(factor))?;
+                    weight.push(format!("({code})"));
+                }
+            }
+            let mut weight = if weight.is_empty() {
+                "1.0".to_owned()
+            } else {
+                weight.join(" * ")
+            };
+            if negative {
+                weight = format!("-({weight})");
+            }
+            impulses.push(format!("({local} -> {weight}, {local} -> {argument})"));
+        }
+        let regular = if regular.is_empty() {
+            "nothing".to_owned()
+        } else {
+            format!("{local} -> {}", regular.join(" + "))
+        };
+        let lo = self.expression(&bounds.lo)?;
+        let hi = self.expression(&bounds.hi)?;
+        Ok(call(
+            "eq_impulse_integral",
+            &[regular, lo, hi, format!("[{}]", impulses.join(", "))],
+        ))
     }
 
     /// Whether `expr` names an offset temperature unit, `°C` or `°F`.
@@ -3039,9 +3248,15 @@ impl Generator {
                 } else {
                     temps.join(", ")
                 };
-                out.push(format!("{lhs} = eq_unpack({value}, {rows}, {cols})"));
-                for (index, (cell, temp)) in cells.iter().zip(temps).enumerate() {
-                    self.assign_local(cell, temp, out, last && index + 1 == cells.len())?;
+                // The statement's value is the whole array, as `x <- v` has the value `v`.
+                let whole = self.fresh_temp();
+                out.push(format!("{whole} = {value}"));
+                out.push(format!("{lhs} = eq_unpack({whole}, {rows}, {cols})"));
+                for (cell, temp) in cells.iter().zip(temps) {
+                    self.assign_local(cell, temp, out, false)?;
+                }
+                if last {
+                    out.push(format!("__v = {whole}"));
                 }
                 Ok(())
             }

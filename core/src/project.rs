@@ -37,13 +37,53 @@ impl DocumentId {
         if is_absolute(&include_path) {
             return DocumentId::new(&include_path);
         }
-        let parent = self.0.rsplit_once('/').map_or("", |(parent, _)| parent);
-        let joined = if parent.is_empty() {
-            include_path
-        } else {
-            format!("{parent}/{include_path}")
+        // A document at the root of the file system (`/root.eqv`) has the empty parent before its
+        // slash: its includes stay absolute.
+        let joined = match self.0.rsplit_once('/') {
+            Some((parent, _)) => format!("{parent}/{include_path}"),
+            None => include_path,
         };
         DocumentId::new(&joined)
+    }
+
+    /// This document's path relative to the directory of `base`, as an include path would write
+    /// it, so that `base.resolve` gives this document back. The path itself when the two do not
+    /// share a root (another drive or server) or either is not absolute.
+    pub fn relative_to(&self, base: &DocumentId) -> String {
+        if !is_absolute(&self.0) || !is_absolute(&base.0) {
+            return self.0.clone();
+        }
+        let directory = base.0.rsplit_once('/').map_or("", |(parent, _)| parent);
+        let from: Vec<&str> = directory
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .collect();
+        let to: Vec<&str> = self.0.split('/').filter(|part| !part.is_empty()).collect();
+        // The root a relative path cannot leave: the drive, or the server and share of a UNC path.
+        let root = if self.0.starts_with("//") {
+            2
+        } else {
+            usize::from(self.0.as_bytes().get(1) == Some(&b':'))
+        };
+        let same = |a: &str, b: &str, index: usize| {
+            if index == 0 && root == 1 {
+                a.eq_ignore_ascii_case(b)
+            } else {
+                a == b
+            }
+        };
+        let common = from
+            .iter()
+            .zip(&to)
+            .enumerate()
+            .take_while(|(index, (a, b))| same(a, b, *index))
+            .count();
+        if common < root || self.0.starts_with("//") != base.0.starts_with("//") {
+            return self.0.clone();
+        }
+        let mut parts: Vec<&str> = vec![".."; from.len() - common];
+        parts.extend(&to[common..]);
+        parts.join("/")
     }
 }
 
@@ -156,6 +196,37 @@ fn is_absolute(path: &str) -> bool {
 pub struct CalculationSettings {
     #[serde(default)]
     pub values: BTreeMap<String, String>,
+}
+
+impl CalculationSettings {
+    /// The values a calculation uses, read as the calculation reads them, defaults filled in:
+    /// `ORIGIN`, `TOL`, `CTOL` and `exact-boolean`. Display settings (`format.*`) and the
+    /// spelling of a number (`0.001`, `1e-3`) play no part.
+    pub fn calculation_values(&self) -> (i64, u64, u64, bool) {
+        let number = |name: &str, default: f64, valid: fn(f64) -> bool| {
+            self.values
+                .get(name)
+                .and_then(|text| text.trim().parse::<f64>().ok())
+                .filter(|value| value.is_finite() && valid(*value))
+                .unwrap_or(default)
+                .to_bits()
+        };
+        let origin = self
+            .values
+            .get("ORIGIN")
+            .and_then(|text| text.trim().parse::<i64>().ok())
+            .unwrap_or(0);
+        let exact = !self
+            .values
+            .get("exact-boolean")
+            .is_some_and(|text| text.trim().eq_ignore_ascii_case("false"));
+        (
+            origin,
+            number("TOL", 0.001, |value| value > 0.0),
+            number("CTOL", 0.001, |value| value >= 0.0),
+            exact,
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -989,7 +1060,9 @@ impl<'a> AnalysisBuilder<'a> {
                         expansion.cacheable = false;
                         continue;
                     };
-                    if target_document.settings != self.effective_settings {
+                    if target_document.settings.calculation_values()
+                        != self.effective_settings.calculation_values()
+                    {
                         self.diagnostics.push(ProjectDiagnostic {
                             origin: self.nodes[include_node.0].origin.clone(),
                             kind: DiagnosticKind::SettingsConflict {

@@ -385,3 +385,87 @@ fn a_file_input_component_reads_its_file() {
     assert!(report.contains("note disabled-region 2"), "{report}");
     assert!(!report.contains("count.txt"), "{report}");
 }
+
+#[test]
+fn xml_indentation_in_a_text_is_not_text_and_the_symbol_font_is_greek() {
+    let sheet = "<worksheet xmlns=\"http://schemas.mathsoft.com/worksheet30\"><regions>
+\t\t<region region-id=\"1\" left=\"0\" top=\"0\" width=\"300\" height=\"15\">
+\t\t\t<text use-page-width=\"false\">
+\t\t\t\t<p style=\"Normal\">La <f family=\"Arial\" charset=\"0\">
+\t\t\t\t\t\t<b>
+\t\t\t\t\t\t\t<inlineAttr line-through=\"false\">f.d.t</inlineAttr>
+\t\t\t\t\t\t</b>
+\t\t\t\t\t</f>. del processo, u<f family=\"Symbol\" charset=\"2\" size=\"10\">
+\t\t\t\t\t\t<inlineAttr font-weight=\"normal\">D</inlineAttr>
+\t\t\t\t\t</f> di disturbo</p>
+\t\t\t</text>
+\t\t</region>
+\t</regions></worksheet>";
+    let imported = import_xmcd_bytes(sheet.as_bytes(), "text.xmcd").unwrap();
+    assert!(!imported.text.contains('\t'), "{}", imported.text);
+    assert!(imported.text.contains("f.d.t"), "{}", imported.text);
+    assert!(imported.text.contains("uΔ"), "{}", imported.text);
+    assert!(!imported.text.contains("uD"), "{}", imported.text);
+    // One line high: no width of its own, so a wider font never wraps it.
+    assert!(!imported.text.contains("width:"), "{}", imported.text);
+}
+
+#[test]
+fn the_reference_transforms_are_written_with_dft_and_dftr() {
+    let call = |name: &str| {
+        format!(
+            "<region region-id=\"1\" left=\"0\" top=\"0\"><math><ml:define><ml:id>c</ml:id><ml:apply><ml:id>{name}</ml:id><ml:id>v</ml:id></ml:apply></ml:define></math></region>"
+        )
+    };
+    let sheet = |name: &str| {
+        format!(
+            "<worksheet xmlns=\"http://schemas.mathsoft.com/worksheet30\" xmlns:ml=\"http://schemas.mathsoft.com/math30\"><regions>{}</regions></worksheet>",
+            call(name)
+        )
+    };
+    for (name, expected) in [
+        ("CFFT", "dft(w_fft)/(rows(w_fft)·cols(w_fft))"),
+        ("ICFFT", "rows(w_fft)·cols(w_fft)·idft(w_fft)"),
+        ("FFT", "dftr(w_fft)/rows(w_fft)"),
+        ("IFFT", "2·(rows(w_fft) - 1)·idftr(w_fft)"),
+        ("fft", "\\conj(dftr(w_fft))/√rows(w_fft)"),
+        ("ifft", "√(2·(rows(w_fft) - 1))·idftr(\\conj(w_fft))"),
+        ("cfft", "c := cfft(v)"),
+    ] {
+        let imported = import_xmcd_bytes(sheet(name).as_bytes(), "fft.xmcd").unwrap();
+        assert!(
+            imported.text.contains(expected),
+            "{name}: {}",
+            imported.text
+        );
+        // The argument is evaluated once, in a program.
+        assert_eq!(
+            imported.text.contains("w_fft ← v"),
+            name != "cfft",
+            "{name}"
+        );
+    }
+}
+
+/// The `svd` of an `.xmcd` stacks U over V in one matrix; its `svd2` is the nested `[s; U; Vᴴ]`.
+#[test]
+fn svd_and_svd2_of_an_xmcd_keep_their_forms() {
+    let sheet = |name: &str| {
+        format!(
+            "<worksheet xmlns=\"http://schemas.mathsoft.com/worksheet30\" xmlns:ml=\"http://schemas.mathsoft.com/math30\"><regions><region region-id=\"1\" left=\"0\" top=\"0\"><math><ml:define><ml:id>c</ml:id><ml:apply><ml:id>{name}</ml:id><ml:id>A</ml:id></ml:apply></ml:define></math></region></regions></worksheet>"
+        )
+    };
+    let svd = import_xmcd_bytes(sheet("svd").as_bytes(), "svd.xmcd").unwrap();
+    assert!(svd.text.contains("stack(U, V)"), "{}", svd.text);
+    let svd2 = import_xmcd_bytes(sheet("svd2").as_bytes(), "svd2.xmcd").unwrap();
+    assert!(svd2.text.contains("[S; U; \\conj(V)ᵀ]"), "{}", svd2.text);
+    assert!(!svd2.text.contains("svd2("), "{}", svd2.text);
+}
+
+/// `%` of an `.xmcd` is the unit percent: a hundredth, written with our postfix percent.
+#[test]
+fn the_percent_unit_is_a_hundredth() {
+    let sheet = "<worksheet xmlns=\"http://schemas.mathsoft.com/worksheet30\" xmlns:ml=\"http://schemas.mathsoft.com/math30\"><regions><region region-id=\"1\" left=\"0\" top=\"0\"><math><ml:define><ml:id>fill</ml:id><ml:apply><ml:mult/><ml:real>35</ml:real><ml:id>%</ml:id></ml:apply></ml:define></math></region></regions></worksheet>";
+    let imported = import_xmcd_bytes(sheet.as_bytes(), "percent.xmcd").unwrap();
+    assert!(imported.text.contains("fill := 35·1%"), "{}", imported.text);
+}

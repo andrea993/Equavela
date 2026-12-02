@@ -430,9 +430,12 @@ end
     end
     @test zr(2.0, 3.0) == zeros(2, 3)
 
-    # at worksheet level a defined scalar is an error, an undefined name creates a vector
-    @test_throws EqError eq_sheet_setindex!(5.0, 1.0, 2.0)
-    @test_throws EqError eq_sheet_setindex!("s", 1.0, 0.0)
+    # at worksheet level a value that is not an array is replaced by a new array of zeros,
+    # as an undefined name is
+    @test eq_sheet_setindex!(5.0, 1.0, 2.0) == eq_vec(0, 0, 1)
+    @test eq_sheet_setindex!(5.0, 7.0, 0.0) == eq_vec(7)
+    @test eq_sheet_setindex!(5.0, 1.0, 1.0, 2.0) == [0.0 0.0 0.0; 0.0 0.0 1.0]
+    @test eq_sheet_setindex!("s", 1.0, 0.0) == eq_vec(1)
     @test eq_sheet_setindex!(nothing, 7.0, 2.0) == eq_vec(0, 0, 7)
     @test eq_sheet_setindex!(eq_vec(1, 2), 7.0, 3.0) == eq_vec(1, 2, 0, 7)
 

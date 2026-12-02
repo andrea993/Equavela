@@ -462,3 +462,103 @@ function eq_kurt(arguments...)
     count * (count + 1) / ((count - 1) * (count - 2) * (count - 3)) * sum(z .^ 4) -
     3 * (count - 1)^2 / ((count - 2) * (count - 3))
 end
+
+# ----------------------------------------------------------------------------- space curves and meshes
+
+"The functions, numbers and coordinate map of a `CreateSpace` or `CreateMesh` call."
+function _mesh_arguments(name, arguments, numbers_wanted)
+    functions = Function[]
+    index = 1
+    while index <= length(arguments) && arguments[index] isa Function && length(functions) < 3
+        push!(functions, arguments[index])
+        index += 1
+    end
+    length(functions) in (1, 3) || eqerror("$name needs one function or three functions")
+    numbers = Any[]
+    while index <= length(arguments) && !(arguments[index] isa Function)
+        value = eqnum(arguments[index])
+        value isa Number || eqerror("$name: the limits and grid sizes must be numbers")
+        push!(numbers, value)
+        index += 1
+    end
+    fmap = nothing
+    if index <= length(arguments)
+        fmap = arguments[index]
+        index += 1
+    end
+    index > length(arguments) || eqerror("$name: too many arguments")
+    length(numbers) in numbers_wanted || eqerror("$name: wrong number of limits and grid sizes")
+    functions, numbers, fmap
+end
+
+function _mesh_grid(name, value)
+    value isa Number && !(value isa Unitful.AbstractQuantity) && isinteger(real(value)) &&
+        real(value) >= 2 || eqerror("$name: a grid size must be an integer of at least 2")
+    Int(real(value))
+end
+
+_mesh_points(lo, hi, n) = [lo + (hi - lo) * (k / (n - 1)) for k in 0:n-1]
+
+"The three coordinates of one point: one vector function, three functions, or `z` alone."
+function _mesh_point(name, functions, fmap, parameters...; z_only)
+    if length(functions) == 3
+        point = Any[eqnum(f(parameters...)) for f in functions]
+    else
+        value = eqnum(functions[1](parameters...))
+        if isarr(value) && length(value) == 3
+            point = Any[value...]
+        elseif value isa Number && z_only
+            point = Any[parameters..., value]
+        else
+            eqerror("$name: the function must give a vector of three coordinates")
+        end
+    end
+    if fmap !== nothing
+        mapped = eqnum(fmap(point...))
+        isarr(mapped) && length(mapped) == 3 ||
+            eqerror("$name: the coordinate map must give a vector of three coordinates")
+        point = Any[mapped...]
+    end
+    point
+end
+
+"""
+`CreateSpace(F, [t0, t1], [tgrid], [fmap])`: the x, y and z coordinates of the space curve `F(t)`,
+a nested column of three vectors; `F` gives the three coordinates, or three functions give one
+each. `t` runs over `tgrid` points from `t0` to `t1` (defaults -5, 5 and 20).
+"""
+function eq_createspace(arguments...)
+    functions, numbers, fmap = _mesh_arguments("CreateSpace", arguments, (0, 1, 2, 3))
+    length(numbers) == 1 && eqerror("CreateSpace: give both limits")
+    t0, t1 = length(numbers) >= 2 ? (numbers[1], numbers[2]) : (-5.0, 5.0)
+    n = length(numbers) == 3 ? _mesh_grid("CreateSpace", numbers[3]) : 20
+    coordinates = [Matrix{Any}(undef, n, 1) for _ in 1:3]
+    for (k, t) in enumerate(_mesh_points(t0, t1, n))
+        point = _mesh_point("CreateSpace", functions, fmap, t; z_only=false)
+        for axis in 1:3
+            coordinates[axis][k, 1] = point[axis]
+        end
+    end
+    _nested((narrow(c) for c in coordinates)...)
+end
+
+"""
+`CreateMesh(F, [s0, s1, t0, t1], [sgrid, tgrid], [fmap])`: the x, y and z coordinates of the surface
+`F(s, t)`, a nested column of three matrices (rows follow `s`, columns `t`); `F` gives the three
+coordinates, or `z` alone over `x = s` and `y = t`, or three functions give one each. The limits
+default to -5 and 5 and the grid sizes to 20.
+"""
+function eq_createmesh(arguments...)
+    functions, numbers, fmap = _mesh_arguments("CreateMesh", arguments, (0, 4, 6))
+    s0, s1, t0, t1 = length(numbers) >= 4 ? numbers[1:4] : (-5.0, 5.0, -5.0, 5.0)
+    ns, nt = length(numbers) == 6 ?
+        (_mesh_grid("CreateMesh", numbers[5]), _mesh_grid("CreateMesh", numbers[6])) : (20, 20)
+    coordinates = [Matrix{Any}(undef, ns, nt) for _ in 1:3]
+    for (j, t) in enumerate(_mesh_points(t0, t1, nt)), (i, s) in enumerate(_mesh_points(s0, s1, ns))
+        point = _mesh_point("CreateMesh", functions, fmap, s, t; z_only=true)
+        for axis in 1:3
+            coordinates[axis][i, j] = point[axis]
+        end
+    end
+    _nested((narrow(c) for c in coordinates)...)
+end

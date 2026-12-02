@@ -327,8 +327,12 @@ end
     @test eq_eq(1u"m", 100u"cm") === 1.0
     @test_throws EqError eq_lt(1u"m", 1u"s")
     @test_throws EqError eq_lt(1 + 1im, 2)
-    @test_throws EqError eq_lt("a", 1)           # same type
-    @test_throws EqError eq_eq("a", 1)
+    @test_throws EqError eq_lt("a", 1)           # only one type can be ordered
+    # A string never equals a number: a string used as a marker in an index argument.
+    @test eq_eq("a", 1) === 0.0 && eq_eq(1, "") === 0.0
+    @test eq_ne("all", 1) === 1.0 && eq_ne(eq_vec(0), "") === 1.0
+    @test eq_in(1, eq_matrix(1, 2, "all", 1.0)) === 1.0
+    @test eq_in(2, eq_matrix(1, 2, "all", 1.0)) === 0.0
     @test eq_eq(1 + 1im, 1 + 1im) === 1.0
     # The ordering comparisons are elementwise on arrays; equality compares whole values.
     @test eq_lt(eq_vec(1, 3), 2) == eq_vec(1, 0)

@@ -27,10 +27,19 @@ pub struct SpellingSettings {
     pub enabled: bool,
 }
 
+/// Worksheet template settings: optional path to a `.eqvt`/`.eqv` file loaded for new worksheets.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateSettings {
+    pub default_path: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub autosave: AutosaveSettings,
     pub spelling: SpellingSettings,
+    #[serde(default)]
+    pub template: TemplateSettings,
 }
 
 impl Default for AppSettings {
@@ -41,6 +50,7 @@ impl Default for AppSettings {
                 interval_seconds: AUTOSAVE_DEFAULT_SECONDS,
             },
             spelling: SpellingSettings { enabled: true },
+            template: TemplateSettings::default(),
         }
     }
 }
@@ -67,12 +77,20 @@ impl AppSettings {
             .and_then(|s| s.get("enabled"))
             .and_then(|v| v.as_bool())
             .unwrap_or(true);
+        let default_path = value
+            .get("template")
+            .and_then(|t| t.get("defaultPath"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         AppSettings {
             autosave: AutosaveSettings {
                 enabled,
                 interval_seconds,
             },
             spelling: SpellingSettings { enabled: spelling },
+            template: TemplateSettings { default_path },
         }
     }
 }
@@ -112,7 +130,30 @@ mod tests {
         let d = AppSettings::default();
         assert!(d.autosave.enabled);
         assert_eq!(d.autosave.interval_seconds, 30);
+        assert_eq!(d.template.default_path, None);
         assert_eq!(load(&scratch("missing")), d);
+    }
+
+    #[test]
+    fn template_default_path_round_trips_and_blanks_become_none() {
+        let dir = scratch("template");
+        let saved = store(
+            &dir,
+            &json!({
+                "autosave": { "enabled": true, "intervalSeconds": 30 },
+                "spelling": { "enabled": true },
+                "template": { "defaultPath": "/home/user/templates/report.eqvt" }
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            saved.template.default_path.as_deref(),
+            Some("/home/user/templates/report.eqvt")
+        );
+        assert_eq!(load(&dir), saved);
+        let cleared = store(&dir, &json!({ "template": { "defaultPath": "   " } })).unwrap();
+        assert_eq!(cleared.template.default_path, None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -494,7 +494,8 @@ function RegionContent({
       return (
         <IncludeView
           path={region.path}
-          missing={diagnostics.length > 0}
+          missing={diagnostics.some((d) => d.missing)}
+          problem={diagnostics.find((d) => !d.missing)?.message ?? null}
           onPath={(path) => onIncludePath?.(region.id, path)}
           onBrowse={() => onBrowseInclude?.(region.id)}
         />

@@ -29,6 +29,21 @@ use std::path::Path;
 /// WPF device-independent pixels (1/96 inch) to points.
 const PX_TO_PT: f64 = 0.75;
 
+/// Default margins of imported `.mcdx`/`.xmcd` worksheets when the source file omits them.
+const IMPORT_DEFAULT_MARGINS: Margins = Margins {
+    top: 72.0,
+    right: 54.0,
+    bottom: 72.0,
+    left: 54.0,
+};
+
+fn import_default_page() -> PageSetup {
+    PageSetup {
+        margins: IMPORT_DEFAULT_MARGINS,
+        ..PageSetup::default()
+    }
+}
+
 /// Root directory of the worksheet parts inside an MCDX package.
 const WORKSHEET_PART_ROOT: &str = "mathcad";
 
@@ -178,7 +193,7 @@ pub fn import_mcdx_bytes(bytes: &[u8], name: &str) -> Result<Imported, ImportErr
     let presentation = read_text(&mut package, &worksheet_part("settings/presentation.xml"));
     let mut page = match &presentation {
         Some(xml) => page_setup(xml, &mut report),
-        None => PageSetup::default(),
+        None => import_default_page(),
     };
     // the reference application keeps the header and the footer of every page in two parts of their own.
     let header = page_line(
@@ -297,10 +312,10 @@ fn round2(v: f64) -> f64 {
 /// .
 fn page_setup(xml: &str, report: &mut ImportReport) -> PageSetup {
     let Ok(doc) = Document::parse(xml) else {
-        return PageSetup::default();
+        return import_default_page();
     };
     let Some(model) = doc.descendants().find(|n| n.has_tag_name("pageModel")) else {
-        return PageSetup::default();
+        return import_default_page();
     };
     let landscape = model
         .attribute("orientation")
@@ -314,6 +329,7 @@ fn page_setup(xml: &str, report: &mut ImportReport) -> PageSetup {
         );
         PageSetup::named("A4", landscape).expect("A4 is known")
     });
+    page.margins = IMPORT_DEFAULT_MARGINS;
     let numbers: Option<Vec<f64>> = model.attribute("page-margin").map(|value| {
         value
             .split(',')
@@ -898,6 +914,57 @@ struct Placement {
     y: f64,
 }
 
+/// The box a region takes in the imported file, in points on the page it lands on, with the id
+/// of the region it became (none for a region that was not imported: its box still takes room).
+struct SourceBox {
+    id: Option<String>,
+    page: u32,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+/// How much wider our text font draws a line than the font of the imported file: the line that
+/// filled the box there needs this much more width here not to wrap.
+const TEXT_WIDENING: f64 = 1.08;
+
+/// The room kept between a widened text and the region to its right, in points.
+const TEXT_WIDENING_GAP: f64 = 2.0;
+
+/// Each text region with a width of its own grows by `TEXT_WIDENING`, so that its lines wrap
+/// where they did in the imported file, as far as the room to its right allows: the right edge
+/// of the printable area and the nearest region beside it on the same lines.
+fn widen_texts(regions: &mut [DocumentRegion], boxes: &[SourceBox], page: &PageSetup) {
+    let right_edge = page.margins.left + page.content_width();
+    for region in regions.iter_mut() {
+        let DocumentRegion::Text(text) = region else {
+            continue;
+        };
+        let Some(width) = text.width else {
+            continue;
+        };
+        let Some(own) = boxes
+            .iter()
+            .find(|b| b.id.as_deref() == Some(text.id.as_str()))
+        else {
+            continue;
+        };
+        let room = boxes
+            .iter()
+            .filter(|b| b.id.as_deref() != Some(text.id.as_str()) && b.page == own.page)
+            .filter(|b| b.y < own.y + own.height && b.y + b.height > own.y)
+            .filter(|b| b.x >= own.x + own.width - 0.5)
+            .map(|b| b.x - TEXT_WIDENING_GAP)
+            .fold(right_edge, f64::min)
+            - own.x;
+        let widened = round2((width * TEXT_WIDENING).min(room));
+        if widened > width {
+            text.width = Some(widened);
+        }
+    }
+}
+
 fn convert_regions<R: Read + std::io::Seek>(
     ws: &Document,
     page: &PageSetup,
@@ -977,6 +1044,7 @@ fn convert_regions<R: Read + std::io::Seek>(
 
     let (placements, page_breaks) = place(&sources, page, report);
     let mut regions = Vec::new();
+    let mut boxes = Vec::new();
     let mut sequence = 0usize;
     for (index, source) in sources.iter().enumerate() {
         let kind = source.primary.map(|p| p.tag_name().name()).unwrap_or("");
@@ -1006,12 +1074,24 @@ fn convert_regions<R: Read + std::io::Seek>(
                 source, kind, at, &id, page, rels, package, report, resources,
             )
         };
+        boxes.push(SourceBox {
+            id: (created.len() == 1).then(|| created[0].id().to_owned()),
+            page: at.page,
+            x: at.x,
+            y: at.y,
+            width: attr_f64(source.region, "width")
+                .or_else(|| attr_f64(source.region, "actualWidth"))
+                .unwrap_or(0.0)
+                * PX_TO_PT,
+            height: source.height.unwrap_or(0.0) * PX_TO_PT,
+        });
         if !created.is_empty() {
             sequence += created.len();
             regions.extend(created);
             report.regions_imported += 1;
         }
     }
+    widen_texts(&mut regions, &boxes, page);
     (regions, page_breaks)
 }
 
@@ -1926,6 +2006,7 @@ fn plot_region(
             max,
             title: String::new(),
             show_grid: true,
+            hide_expressions: false,
         }
     };
     let axes = PlotAxes {

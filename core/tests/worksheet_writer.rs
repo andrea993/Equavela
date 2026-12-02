@@ -677,7 +677,7 @@ fn an_empty_document_is_written_and_read_back() {
     let out = written(empty);
     assert_eq!(
         out,
-        "format: equavela-worksheet/3\npage:\n  size: A4\n  margins: {top: 72, right: 54, bottom: 72, left: 54}\nregions: []\n"
+        "format: equavela-worksheet/3\npage:\n  size: A4\n  margins: {top: 56.69, right: 56.69, bottom: 56.69, left: 56.69}\nregions: []\n"
     );
     assert_eq!(model(read(&out)), model(read(empty)));
 }
@@ -1010,7 +1010,7 @@ fn edits_keep_a_text_block_at_the_left_margin() {
         DocumentRegion::Text(text) => (text.x, text.y),
         other => panic!("{other:?}"),
     };
-    assert_eq!(x_of(&document, 0), (54.0, 100.0));
+    assert_eq!(x_of(&document, 0), (56.69, 100.0));
     assert_eq!(x_of(&document, 1), (300.0, 100.0));
     for id in ["block", "plain"] {
         apply(
@@ -1025,7 +1025,7 @@ fn edits_keep_a_text_block_at_the_left_margin() {
         )
         .unwrap();
     }
-    assert_eq!(x_of(&document, 0), (54.0, 250.0));
+    assert_eq!(x_of(&document, 0), (56.69, 250.0));
     assert_eq!(x_of(&document, 1), (400.0, 250.0));
 }
 

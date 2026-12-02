@@ -82,6 +82,10 @@ export function PlotView({
   const [frame, setFrame] = useState<PlotFrame | null>(null);
   const [cursorCoordinates, setCursorCoordinates] = useState<string | null>(null);
   const [focusTrace, setFocusTrace] = useState<string | null>(null);
+  // The x slot shows one expression per trace, even while they are all equal: Shift+Enter in it
+  // opened the x of the next trace.
+  const [splitX, setSplitX] = useState(false);
+  const regionRoot = useRef<HTMLDivElement>(null);
   const [limitError, setLimitError] = useState(false);
   const [editing, setEditing] = useState(false);
   // the widths the hidden mirror measured for the committed placeholders, and whether they
@@ -204,6 +208,30 @@ export function PlotView({
     save(next);
   };
 
+  /**
+   * Shift+Enter in an x slot: the x of the next trace, added when there is none, so each trace can
+   * have its own x. `text` is the x just committed for the trace at `index`.
+   */
+  const nextX = (index: number, text: string) => {
+    const committed = xShared !== null && !splitX ? editSharedX(spec, text) : setTraceExpression(spec, index, "x", text);
+    const following = committed.traces[index + 1];
+    setSplitX(true);
+    if (following) {
+      setFocusTrace(following.id);
+      selectTrace(following.id);
+      if (committed !== spec) save(committed);
+      const slot = regionRoot.current?.querySelector<HTMLElement>(`.plot-slots.x [data-trace-id="${following.id}"] [data-testid="inline-math"]`);
+      slot?.focus();
+      return;
+    }
+    const added = withNewTrace(committed);
+    const last = added.traces.length - 1;
+    const next = { ...added, traces: added.traces.map((trace, i) => (i === last ? { ...trace, x: "" } : trace)) };
+    setFocusTrace(next.traces[last].id);
+    selectTrace(next.traces[last].id);
+    save(next);
+  };
+
   const first = frame?.traces[0];
   const reduced = frame?.traces.find((trace) => trace.downsampled_from !== null);
   const xShared = sharedX(spec);
@@ -215,6 +243,7 @@ export function PlotView({
 
   return (
     <div
+      ref={regionRoot}
       className={classes}
       // The zoom tools and the title bands are positioned from the same margins as the plot area.
       style={
@@ -318,23 +347,25 @@ export function PlotView({
             onCommit={(text) => setLimit("y", "max", text)}
           />
         )}
-        <div className="expressions">
-          {spec.traces.map((trace, index) => (
-            <Slot
-            onLiveWidth={liveWidth("y")}
-              key={trace.id}
-              traceId={trace.id}
-              selected={showEditingChrome && selectedTrace === trace.id}
-              onSelect={() => selectTrace(trace.id)}
-              onActivate={activate}
-              text={spec.type === "contour" ? trace.z ?? "" : trace.y}
-              sample={traceSample(trace, index)}
-              label={spec.type === "contour" ? S.plot.zExpression : spec.type === "polar" ? S.plot.polarRadius : S.plot.yExpression}
-              onCommit={(text) => setTrace(index, spec.type === "contour" ? "z" : "y", text)}
-              onShiftEnter={addTrace}
-            />
-          ))}
-        </div>
+        {(!spec.axes.y.hide_expressions || showEditingChrome) && (
+          <div className="expressions">
+            {spec.traces.map((trace, index) => (
+              <Slot
+                onLiveWidth={liveWidth("y")}
+                key={trace.id}
+                traceId={trace.id}
+                selected={showEditingChrome && selectedTrace === trace.id}
+                onSelect={() => selectTrace(trace.id)}
+                onActivate={activate}
+                text={spec.type === "contour" ? trace.z ?? "" : trace.y}
+                sample={traceSample(trace, index)}
+                label={spec.type === "contour" ? S.plot.zExpression : spec.type === "polar" ? S.plot.polarRadius : S.plot.yExpression}
+                onCommit={(text) => setTrace(index, spec.type === "contour" ? "z" : "y", text)}
+                onShiftEnter={addTrace}
+              />
+            ))}
+          </div>
+        )}
         {spec.type !== "polar" && (
           <Slot
             onLiveWidth={liveWidth("y")}
@@ -362,40 +393,42 @@ export function PlotView({
             onCommit={(text) => setLimit("x", "min", text)}
           />
         )}
-        <div className="expressions">
-          {xShared !== null ? (
-            <Slot
-              className={xShared === "" ? "unused" : ""}
-              text={xShared}
-              label={spec.type === "polar" ? S.plot.polarAngle : S.plot.xExpression}
-              autoFocus={focusTrace !== null}
-              onActivate={activate}
-              onCommit={setSharedX}
-              onShiftEnter={addTrace}
-            />
-          ) : (
-            spec.traces.map((trace, index) => (
+        {(!spec.axes.x.hide_expressions || showEditingChrome) && (
+          <div className="expressions">
+            {xShared !== null && !splitX ? (
               <Slot
-                key={trace.id}
-                className={trace.x === "" ? "unused" : ""}
-                traceId={trace.id}
-                selected={showEditingChrome && selectedTrace === trace.id}
-                onSelect={() => selectTrace(trace.id)}
-                onActivate={activate}
-                text={trace.x}
+                className={xShared === "" ? "unused" : ""}
+                text={xShared}
                 label={spec.type === "polar" ? S.plot.polarAngle : S.plot.xExpression}
-                autoFocus={focusTrace === trace.id}
-                onCommit={(text) => setTrace(index, "x", text)}
-                onShiftEnter={addTrace}
+                autoFocus={focusTrace !== null}
+                onActivate={activate}
+                onCommit={setSharedX}
+                onShiftEnter={(text) => nextX(0, text)}
               />
-            ))
-          )}
-          {spec.type === "contour" && spec.traces.map((trace, index) => (
-            <Slot key={`y-${trace.id}`} traceId={trace.id} text={trace.y}
-              label={S.plot.yExpression} onActivate={activate} onSelect={() => selectTrace(trace.id)}
-              onCommit={(text) => setTrace(index, "y", text)} onShiftEnter={addTrace} />
-          ))}
-        </div>
+            ) : (
+              spec.traces.map((trace, index) => (
+                <Slot
+                  key={trace.id}
+                  className={trace.x === "" ? "unused" : ""}
+                  traceId={trace.id}
+                  selected={showEditingChrome && selectedTrace === trace.id}
+                  onSelect={() => selectTrace(trace.id)}
+                  onActivate={activate}
+                  text={trace.x}
+                  label={spec.type === "polar" ? S.plot.polarAngle : S.plot.xExpression}
+                  autoFocus={focusTrace === trace.id}
+                  onCommit={(text) => setTrace(index, "x", text)}
+                  onShiftEnter={(text) => nextX(index, text)}
+                />
+              ))
+            )}
+            {spec.type === "contour" && spec.traces.map((trace, index) => (
+              <Slot key={`y-${trace.id}`} traceId={trace.id} text={trace.y}
+                label={S.plot.yExpression} onActivate={activate} onSelect={() => selectTrace(trace.id)}
+                onCommit={(text) => setTrace(index, "y", text)} onShiftEnter={addTrace} />
+            ))}
+          </div>
+        )}
         {spec.type !== "polar" && (
           <Slot
             className="limit"

@@ -165,6 +165,7 @@ end
     bounds = (Any[(-5.0,), (-5.0,)], Any[(5.0,), (5.0,)], [1, 2, 3, 4])
     @test eq_minimize(rastrigin, box, [3.1, 2.9]; bounds)[1] > 2.5
     for algorithm in ("direct-l", "crs2", "mlsl", "isres")
+        EqRuntime.NLopt.srand(12345)
         r = eq_minimize(rastrigin, box, [3.1, 2.9]; algorithm, bounds, max_evaluations=20000)
         @test abs(r[1]) < 1e-6 && abs(r[2]) < 1e-6
     end

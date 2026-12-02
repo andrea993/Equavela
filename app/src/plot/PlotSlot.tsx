@@ -17,7 +17,8 @@ export type SlotProps = {
   /** Called with the new stored text when the edit is committed and changed something. */
   onCommit: (text: string) => void;
   /** Shift+Enter inside the expression. */
-  onShiftEnter?: () => void;
+  /** Shift+Enter, after the commit, with the slot's text. */
+  onShiftEnter?: (text: string) => void;
   autoFocus?: boolean;
   className?: string;
   /** The trace this expression slot belongs to; absent for the four axis-limit slots. */
@@ -57,7 +58,7 @@ const SAMPLE_DASHES: Record<TraceSample["dash"], string | undefined> = {
 };
 
 /** The line sample under a trace's y expression: part of the plot, printed, no control. */
-function TraceSampleLine({ sample }: { sample: TraceSample }) {
+export function TraceSampleLine({ sample }: { sample: TraceSample }) {
   return (
     <svg className="plot-trace-sample" aria-hidden="true" preserveAspectRatio="none" height="3">
       <line x1="0" y1="1.5" x2="100%" y2="1.5" stroke={sample.color} strokeWidth="2" strokeDasharray={SAMPLE_DASHES[sample.dash]} />
@@ -163,19 +164,21 @@ export function Slot({
     };
   }, [available, text]);
 
-  const commit = useCallback(async () => {
+  /** Commits the edited expression; resolves to the slot's text afterwards. */
+  const commit = useCallback(async (): Promise<string> => {
     const tree = edited.current;
     edited.current = null;
-    if (!tree || !env.current) return;
+    if (!tree || !env.current) return committed.current;
     let next: string;
     try {
       next = await env.current.toText(tree);
     } catch {
       // Incomplete: the stored expression stays, and the slot shows it again.
       setTree((previous) => ({ ...previous }));
-      return;
+      return committed.current;
     }
     if (next !== committed.current) onCommit(next);
+    return next;
   }, [onCommit]);
 
   const keyDown = (event: KeyboardEvent<HTMLSpanElement>) => {

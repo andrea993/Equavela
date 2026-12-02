@@ -432,3 +432,77 @@ describe("lines inside an area", () => {
     expect(removeWorksheetLineAboveInArea(setup, sized.slice(0, 1), area, { page: 1, y: 123 }).area).toBeNull();
   });
 });
+
+describe("line commands on a sheet with page breaks", () => {
+  // Page 1 ends at its break, y = 400.
+  const broken = { ...setup, breaks: [{ page: 1, y: 400 }] };
+
+  it("moves content pushed past a page break onto the next page, never below the break", () => {
+    const result = insertWorksheetLine(broken, [{ id: "last", page: 1, y: 390, h: 12 }, at("next", 2, 72)], { page: 1, y: 300 });
+    const last = moved(result, "last")!;
+    expect(last.page).toBe(2);
+    expect(last.y).toBeLessThanOrEqual(78);
+    // What follows keeps its distance below it.
+    expect(moved(result, "next")!.page).toBe(2);
+    expect(moved(result, "next")!.y).toBeGreaterThan(72);
+  });
+
+  it("advances the crosshair from the break onto the next page", () => {
+    const result = insertWorksheetLine(broken, [], { page: 1, y: 399 });
+    expect(result.crosshair.page).toBe(2);
+  });
+
+  it("pulls content up to the break, not past it, when space is removed", () => {
+    const result = removeWorksheetLine(broken, [{ id: "top", page: 2, y: 72, h: 30 }], { page: 1, y: 300 });
+    const place = result.moves.find((move) => move.id === "top")!;
+    expect(place.page).toBe(1);
+    expect(place.y + 30).toBeLessThanOrEqual(400);
+  });
+
+  it("is undone by removing the break, computed on the sheet without it", () => {
+    const regions = [at("a", 1, 300), at("b", 1, 360)];
+    const added = addPageBreakShift(setup, regions, { page: 1, y: 300 });
+    const after = regions.map((region) => added.moves.find((move) => move.id === region.id) ?? region);
+    const removed = removePageBreakShift({ ...setup, breaks: [] }, after, { page: 1, y: 300 });
+    expect(regions.map((region) => removed.moves.find((move) => move.id === region.id) ?? region)).toEqual(regions);
+  });
+});
+
+describe("a row of regions side by side", () => {
+  it("continues on the next page together, keeping its order and its spacing", () => {
+    // A short math line beside a tall text: the text no longer fits, the math line would.
+    const regions: LineRegion[] = [
+      { id: "math", page: 1, y: 700, h: 12 },
+      { id: "text", page: 1, y: 703, h: 60 },
+      { id: "after", page: 1, y: 765, h: 6 },
+    ];
+    const result = insertWorksheetLine(setup, regions, { page: 1, y: 600 });
+    const math = moved(result, "math")!;
+    const text = moved(result, "text")!;
+    const after = moved(result, "after")!;
+    expect(math).toEqual({ id: "math", page: 2, y: 72 });
+    expect(text).toEqual({ id: "text", page: 2, y: 75 });
+    expect(after.page).toBe(2);
+    expect(after.y).toBeGreaterThanOrEqual(text.y + 60);
+  });
+});
+
+describe("regions near the bottom margin", () => {
+  it("never round onto the margin, where they would stop moving and be passed", () => {
+    // Pushed line by line, a region nearly a page down must keep its place in the flow at every step.
+    let regions: LineRegion[] = [{ id: "a", page: 1, y: 752, h: 15, rise: 11 }, { id: "b", page: 1, y: 769, h: 15, rise: 11 }, at("c", 2, 100)];
+    for (let i = 0; i < 60; i++) {
+      const step = insertWorksheetLine(setup, regions, { page: 1, y: 600 });
+      regions = regions.map((region) => ({ ...region, ...(step.moves.find((move) => move.id === region.id) ?? {}) }));
+      for (const region of regions) expect(region.y).toBeLessThanOrEqual(setup.height - setup.margins.bottom);
+      const order = regions.map((region) => region.page * 1000 + region.y);
+      expect(order).toEqual([...order].sort((x, y) => x - y));
+    }
+  });
+
+  it("move on when an earlier rounding left them just past the bottom margin", () => {
+    const result = insertWorksheetLine(setup, [{ id: "stuck", page: 1, y: 771, h: 15, rise: 11 }, at("next", 2, 72)], { page: 1, y: 600 });
+    expect(moved(result, "stuck")?.page).toBe(2);
+    expect(moved(result, "next")?.page).toBe(2);
+  });
+});

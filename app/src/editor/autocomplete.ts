@@ -3,10 +3,10 @@
 // candidate only when the caret is at the end of a non-empty identifier.
 
 import { UNIT_NAMES } from "../math/units";
-import { BUILTIN_ENTRIES } from "../catalog/builtins";
+import { BUILTIN_ENTRIES, SUBSCRIPTED_BUILTINS } from "../catalog/builtins";
 import { SYMBOLIC_KEYWORDS } from "../catalog/palettes";
 import { get } from "./tree";
-import { typeText, type EditorState } from "./model";
+import { runCommand, typeText, type EditorState } from "./model";
 
 export type CompletionKind = "defined" | "builtin" | "unit";
 
@@ -91,9 +91,15 @@ export function completions(editor: EditorState, catalog: readonly Completion[],
  */
 export function acceptCompletion(editor: EditorState, completion: Completion): EditorState {
   const prefix = completionPrefix(editor);
-  return prefix && completion.name.startsWith(prefix)
-    ? typeText(editor, completion.name.slice(prefix.length), completion.kind === "unit" ? "unit" : null)
-    : editor;
+  if (!prefix || !completion.name.startsWith(prefix)) return editor;
+  const rest = completion.name.slice(prefix.length);
+  const at = rest.indexOf("_");
+  if (SUBSCRIPTED_BUILTINS.has(completion.name) && at >= 0) {
+    // A subscripted built-in (`δ_ℝ`): the part after `_` is its literal subscript.
+    const base = at > 0 ? typeText(editor, rest.slice(0, at)) : editor;
+    return typeText(runCommand(base, "literalSubscript"), rest.slice(at + 1));
+  }
+  return typeText(editor, rest, completion.kind === "unit" ? "unit" : null);
 }
 
 /** The function (or name) under the editor focus, for F1 help; null on anything else. */
@@ -101,6 +107,10 @@ export function nameAtFocus(editor: EditorState): string | null {
   let node = get(editor.root, editor.focus);
   if (node.type === "Call") node = node.callee;
   if (node.type !== "Ident") return null;
-  const segments: { text: string }[] = node.name.segments;
+  const segments: { text: string; subscript: boolean }[] = node.name.segments;
+  if (segments.length === 2 && segments[1].subscript) {
+    const joined = `${segments[0].text}_${segments[1].text}`;
+    if (SUBSCRIPTED_BUILTINS.has(joined)) return joined;
+  }
   return segments.length === 1 && segments[0].text ? segments[0].text : null;
 }

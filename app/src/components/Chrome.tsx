@@ -1383,31 +1383,38 @@ export function CalculationSettingsDialog({
   );
 }
 
-/** Options: the autosave switch and interval. */
+/** Options: autosave, spelling, and default worksheet template. */
 export function OptionsDialog({
   initial,
+  onChooseTemplate,
   onApply,
   onCancel,
 }: {
   initial: AppSettings;
+  onChooseTemplate?: (current: string | null) => Promise<string | null>;
   onApply: (settings: AppSettings) => void;
   onCancel: () => void;
 }) {
   const [enabled, setEnabled] = useState(initial.autosave.enabled);
   const [seconds, setSeconds] = useState(String(initial.autosave.intervalSeconds));
   const [spelling, setSpelling] = useState(initial.spelling.enabled);
+  const [templatePath, setTemplatePath] = useState<string | null>(initial.template.defaultPath);
   const O = S.options;
   return (
     <div className="dialog-backdrop chrome" role="presentation" onPointerDown={onCancel}>
       <form
-        className="dialog"
+        className="dialog options-dialog"
         role="dialog"
         aria-modal="true"
         aria-label={O.title}
         onPointerDown={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
-          onApply({ autosave: { enabled, intervalSeconds: clampInterval(Number(seconds)) }, spelling: { enabled: spelling } });
+          onApply({
+            autosave: { enabled, intervalSeconds: clampInterval(Number(seconds)) },
+            spelling: { enabled: spelling },
+            template: { defaultPath: templatePath },
+          });
         }}
         onKeyDown={(e) => e.key === "Escape" && onCancel()}
       >
@@ -1438,6 +1445,40 @@ export function OptionsDialog({
             <input type="checkbox" checked={spelling} onChange={(e) => setSpelling(e.target.checked)} data-testid="opt-spelling" />{" "}
             {O.spellingEnabled}
           </label>
+        </fieldset>
+        <fieldset>
+          <legend>{O.templateGroup}</legend>
+          <div className="template-picker-row">
+            <input
+              type="text"
+              readOnly
+              value={templatePath ?? ""}
+              placeholder={O.templateNone}
+              aria-label={O.templateGroup}
+              data-testid="opt-template-path"
+            />
+            {onChooseTemplate && (
+              <button
+                type="button"
+                data-testid="opt-template-browse"
+                onClick={async () => {
+                  const chosen = await onChooseTemplate(templatePath);
+                  if (chosen) setTemplatePath(chosen);
+                }}
+              >
+                {O.templateBrowse}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={!templatePath}
+              data-testid="opt-template-clear"
+              onClick={() => setTemplatePath(null)}
+            >
+              {O.templateClear}
+            </button>
+          </div>
+          <small>{O.templateHint}</small>
         </fieldset>
         <div className="dialog-buttons">
           <button type="button" onClick={onCancel}>{O.cancel}</button>
@@ -1687,7 +1728,7 @@ export function PageSetupDialog({
         onKeyDown={(e) => e.key === "Escape" && onCancel()}
       >
         <h2>{P.title}</h2>
-        <div className="dialog-row">
+        <div className="dialog-row page-paper-row">
           <label>
             {P.size}
             <select value={size} onChange={(e) => pickSize(e.target.value)} data-testid="ps-size">
@@ -1708,8 +1749,6 @@ export function PageSetupDialog({
               <option value="landscape">{P.landscape}</option>
             </select>
           </label>
-          {field("width", P.width, !custom)}
-          {field("height", P.height, !custom)}
           <label>
             {P.unit}
             <select value={unit} onChange={(e) => pickUnit(e.target.value as LengthUnit)} data-testid="ps-unit">
@@ -1718,12 +1757,16 @@ export function PageSetupDialog({
             </select>
           </label>
         </div>
+        <div className="dialog-row page-size-row">
+          {field("width", P.width, !custom)}
+          {field("height", P.height, !custom)}
+        </div>
         <h3>{P.margins}</h3>
-        <div className="dialog-row">
+        <div className="dialog-row page-margins-row">
           {field("top", P.top)}
-          {field("right", P.right)}
           {field("bottom", P.bottom)}
           {field("left", P.left)}
+          {field("right", P.right)}
         </div>
         <h3>{P.chrome}</h3>
         <p className="dialog-help" data-testid="ps-slot-hint">{P.slotHint}</p>
@@ -1739,7 +1782,7 @@ export function PageSetupDialog({
           {slotField("footer", "center", P.slotCenter)}
           {slotField("footer", "right", P.slotRight)}
         </div>
-        <div className="dialog-row chrome-row" role="group" aria-label={P.insert}>
+        <div className="dialog-row chrome-row chrome-insert-row" role="group" aria-label={P.insert}>
           <span className="dialog-label">{P.insert}</span>
           {/* the buttons act on the slot that was last focused, disabled while there is none. */}
           <button type="button" disabled={!active} data-testid="ps-insert-page" onClick={() => insertToken(TOKENS.page)}>

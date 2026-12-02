@@ -1581,6 +1581,14 @@ function deleteAtGap(s: EditorState, side: Side): EditorState {
   }
   const focused = get(s.root, s.focus);
   if (s.explicit) {
+    // A selected item of a list that is not an expression (a program line, a keyword line above
+    // the arrow) goes alone; the last item of its list leaves an empty one.
+    const empty = focused.type === "KeywordGroup" ? emptyKeywordGroup() : STMTS.has(focused.type) ? exprStmt(ph()) : null;
+    const owner = s.focus.length > 0 ? get(s.root, parentPath(s.focus)) : null;
+    const list = owner && empty ? childListKey(owner, lastIndex(s.focus)) : null;
+    if (owner && empty && list) {
+      return owner[list.key].length > 1 ? deleteLine(s, s.focus) : replaceAt(s, s.focus, empty, [0]);
+    }
     if (s.focus.length === 0 || !isExpr(focused)) return refocus(s, emptyStatement(), [0]);
     return replaceAt(s, s.focus, ph(), []);
   }

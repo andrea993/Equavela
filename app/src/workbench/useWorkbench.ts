@@ -27,6 +27,7 @@ import {
   removeWorksheetLineAbove,
   removeWorksheetLineAboveInArea,
   removeWorksheetLineInArea,
+  type FlowSetup,
   WORKSHEET_LINE_PT,
 } from "../layout/lines";
 import { S } from "../strings";
@@ -103,6 +104,11 @@ function storedInsertionPoint(doc: DocState): { page: number; y: number } {
 function storedCrosshair(doc: DocState): { page: number; y: number } {
   const { page } = doc.crosshair;
   return { page, y: storedY(doc.view.regions, doc.view.page, page, doc.crosshair.y) };
+}
+
+/** The page setup of the line commands: the worksheet's page breaks end their pages. */
+function flowSetupOf(doc: DocState): FlowSetup {
+  return { ...doc.view.page, breaks: doc.view.page_breaks ?? [] };
 }
 
 /** The expanded areas of the sheet as the line commands read them (a collapsed one has no body to be in). */
@@ -1940,7 +1946,7 @@ export function useWorkbench(backend: Backend) {
     const doc = stateRef.current.docs.find((d) => d.id === stateRef.current.activeId);
     if (!doc) return;
     const { x } = doc.crosshair;
-    const setup = doc.view.page;
+    const setup = flowSetupOf(doc);
     const view = stateRef.current.viewMode;
     // Inside the body of an area the line stays there and the band grows with it; anywhere
     // else it goes before the area the crosshair is in, so a member is never pushed out of its band.
@@ -1991,7 +1997,7 @@ export function useWorkbench(backend: Backend) {
       dispatch({ type: "message", text: S.ribbon.pageBreakExists(at.page), level: "info" });
       return;
     }
-    const shift = addPageBreakShift(doc.view.page, visibleLineRegionsOf(doc, layoutRef.current), at, stateRef.current.viewMode);
+    const shift = addPageBreakShift(flowSetupOf(doc), visibleLineRegionsOf(doc, layoutRef.current), at, stateRef.current.viewMode);
     const y = snapToGrid(at.y);
     await edit(doc.id, () => backend.addPageBreak(doc.id, at.page, y, movesOf(doc, shift.moves)));
   }, [backend, commitEdit, edit]);
@@ -2008,7 +2014,9 @@ export function useWorkbench(backend: Backend) {
     const at = storedInsertionPoint(doc);
     const found = pageBreakAtKey(doc.view.page, doc.view.page_breaks ?? [], at, key, stateRef.current.viewMode);
     if (!found) return false;
-    const shift = removePageBreakShift(doc.view.page, visibleLineRegionsOf(doc, layoutRef.current), found, stateRef.current.viewMode);
+    // The shift reads the sheet without this break: its page runs to the bottom margin again.
+    const setup = { ...flowSetupOf(doc), breaks: (doc.view.page_breaks ?? []).filter((entry) => entry.page !== found.page) };
+    const shift = removePageBreakShift(setup, visibleLineRegionsOf(doc, layoutRef.current), found, stateRef.current.viewMode);
     await edit(doc.id, () => backend.removePageBreak(doc.id, found.page, movesOf(doc, shift.moves)));
     return true;
   }, [backend, edit]);
@@ -2022,7 +2030,7 @@ export function useWorkbench(backend: Backend) {
     if ((stateRef.current.editing || stateRef.current.textEditing) && !(await commitEdit())) return;
     const doc = stateRef.current.docs.find((d) => d.id === stateRef.current.activeId);
     if (!doc) return;
-    const setup = doc.view.page;
+    const setup = flowSetupOf(doc);
     const view = stateRef.current.viewMode;
     const raw = storedCrosshair(doc);
     const area = areaBodyAt(setup, lineAreasOf(doc), raw, view);
@@ -2046,7 +2054,7 @@ export function useWorkbench(backend: Backend) {
     const doc = stateRef.current.docs.find((d) => d.id === stateRef.current.activeId);
     if (!doc) return;
     const regions = visibleLineRegionsOf(doc, layoutRef.current).map((region) => ({ ...region, h: region.h ?? 0 }));
-    const setup = doc.view.page;
+    const setup = flowSetupOf(doc);
     const view = stateRef.current.viewMode;
     const raw = storedCrosshair(doc);
     const area = areaBodyAt(setup, lineAreasOf(doc), raw, view);
@@ -2759,18 +2767,30 @@ export function useWorkbench(backend: Backend) {
   const open = useCallback(
     async (path: string): Promise<boolean> => {
       const isImport = /\.(mcdx?|xmcdz?)$/i.test(path);
+      const isTemplate = /\.eqvt$/i.test(path);
       try {
         if (isImport) {
           await importFile(path);
           return true;
         }
+        if (isTemplate) {
+          adopt(await backend.newWorksheetFromTemplate(path));
+          return true;
+        }
         return await openFile(path);
       } catch (error) {
-        fail(isImport ? S.messages.importFailed : S.messages.openFailed, error);
+        fail(
+          isImport
+            ? S.messages.importFailed
+            : isTemplate
+              ? S.options.templateLoadFailed
+              : S.messages.openFailed,
+          error,
+        );
         return false;
       }
     },
-    [fail, importFile, openFile],
+    [adopt, backend, fail, importFile, openFile],
   );
 
   /**
@@ -3197,6 +3217,32 @@ export function useWorkbench(backend: Backend) {
       fail(S.messages.openFailed, error);
     }
   }, [adopt, backend, fail]);
+
+  const createFromTemplate = useCallback(async (path?: string) => {
+    try {
+      const chosen = path ?? (await backend.chooseTemplateFile(S.options.templateChooseTitle, settings.template.defaultPath ?? undefined));
+      if (!chosen) return;
+      adopt(await backend.newWorksheetFromTemplate(chosen));
+    } catch (error) {
+      fail(S.options.templateLoadFailed, error);
+    }
+  }, [adopt, backend, fail, settings.template.defaultPath]);
+
+  const saveAsTemplate = useCallback(async (targetId?: string): Promise<string | null> => {
+    const doc = stateRef.current.docs.find((d) => d.id === (targetId ?? stateRef.current.activeId));
+    if (!doc) return null;
+    if ((stateRef.current.editing || stateRef.current.textEditing) && !(await commitEdit())) return null;
+    try {
+      const chosen = await backend.chooseSaveTemplatePath(S.options.templateSaveTitle, doc.name);
+      if (!chosen) return null;
+      const savedPath = await backend.saveWorksheetAsTemplate(doc.id, chosen);
+      notify(S.options.templateSaved(savedPath), "success");
+      return savedPath;
+    } catch (error) {
+      fail(S.options.templateSaveFailed, error);
+      return null;
+    }
+  }, [backend, commitEdit, fail, notify]);
 
   /**
    * Save (Ctrl+S) and Save As (Ctrl+Shift+S). The edit in progress is committed first and a running
@@ -3645,6 +3691,8 @@ export function useWorkbench(backend: Backend) {
     addMissingPackage,
     setCompatibility,
     create,
+    createFromTemplate,
+    saveAsTemplate,
     close,
     requestClose,
     requestCloseAll,

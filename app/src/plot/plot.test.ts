@@ -25,7 +25,7 @@ import {
 } from "./adapter";
 import { decodePlotFrame, encodePlotFrame, makeTrace, type PlotFrame } from "./frame";
 import { limitText, nextTraceId, parseLimit, removeTrace, sharedX, withNewTrace } from "./PlotView";
-import { setLimit } from "./edit";
+import { setLimit, toggleHideAxisExpressions } from "./edit";
 import { EMPTY_X_MESSAGE, mockPlotFrame } from "../mock/mockBackend";
 import type { PlotSpec } from "../equavelaApi";
 
@@ -53,6 +53,36 @@ const frame = (
 });
 
 describe("trace types: lines, stems, bars and steps", () => {
+  it("expands a matrix y expression into one trace and legend entry per column with distinct colours", () => {
+    const plot = spec();
+    plot.traces[0] = { id: "trace-1", x: "t", y: "Y", presentation: "line" };
+    const f = frame([
+      makeTrace("trace-1#0", [0, 1, 2], [1, 2, 3]),
+      makeTrace("trace-1#1", [0, 1, 2], [4, 5, 6]),
+    ]);
+    const drawn = plotlyTraces(plot, f, false);
+    expect(drawn).toHaveLength(2);
+    expect(drawn[0].traceId).toBe("trace-1");
+    expect(drawn[1].traceId).toBe("trace-1");
+    expect(drawn[0].data).toMatchObject({ line: { color: PALETTE[0] } });
+    expect(drawn[1].data).toMatchObject({ line: { color: PALETTE[1] } });
+    const legend = legendEntries(plot, f);
+    expect(legend).toHaveLength(2);
+    expect(legend[0].label).toEqual({ kind: "math", text: "Y⟨0⟩" });
+    expect(legend[1].label).toEqual({ kind: "math", text: "Y⟨1⟩" });
+    expect(legend[0].color).not.toBe(legend[1].color);
+  });
+
+  it("hiding axis expressions frees the left and bottom margins for the plot area", () => {
+    const base = spec();
+    const baseMargin = plotMargin(base);
+    const hiddenY = toggleHideAxisExpressions(base, "y");
+    expect(hiddenY.axes.y.hide_expressions).toBe(true);
+    expect(plotMargin(hiddenY).l).toBeLessThan(baseMargin.l);
+    const hiddenBoth = toggleHideAxisExpressions(hiddenY, "x");
+    expect(hiddenBoth.axes.x.hide_expressions).toBe(true);
+    expect(plotMargin(hiddenBoth).b).toBeLessThan(baseMargin.b);
+  });
   const kind = (type: NonNullable<PlotSpec["traces"][number]["type"]>) => {
     const plot = spec();
     plot.traces[0] = { ...plot.traces[0], type };

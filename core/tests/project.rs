@@ -247,9 +247,9 @@ fn same_file_in_two_parent_contexts_gets_two_cache_entries() {
 #[test]
 fn parent_settings_are_effective_and_conflicts_are_warnings() {
     let mut child = document("child.eqv", "child1", vec![math("x", 0.0, "x := 1")]);
-    child.settings = settings(&[("origin", "1")]);
+    child.settings = settings(&[("ORIGIN", "1")]);
     let mut root = document("root.eqv", "root1", vec![include("inc", 0.0, "child.eqv")]);
-    root.settings = settings(&[("origin", "0")]);
+    root.settings = settings(&[("ORIGIN", "0")]);
     let mut project = Project::new();
     project.insert(child).unwrap();
     project.insert(root.clone()).unwrap();
@@ -263,6 +263,34 @@ fn parent_settings_are_effective_and_conflicts_are_warnings() {
         diagnostic.origin == origin("root.eqv", "inc")
             && matches!(diagnostic.kind, DiagnosticKind::SettingsConflict { .. })
     }));
+}
+
+#[test]
+fn equal_calculation_settings_written_differently_are_no_conflict() {
+    let conflicts = |child: &[(&str, &str)], parent: &[(&str, &str)]| {
+        let mut included = document("child.eqv", "child1", vec![math("x", 0.0, "x := 1")]);
+        included.settings = settings(child);
+        let mut root = document("root.eqv", "root1", vec![include("inc", 0.0, "child.eqv")]);
+        root.settings = settings(parent);
+        let mut project = Project::new();
+        project.insert(included).unwrap();
+        project.insert(root.clone()).unwrap();
+        let analysis = project.analyze(&root.id).unwrap();
+        analysis
+            .diagnostics()
+            .iter()
+            .any(|diagnostic| matches!(diagnostic.kind, DiagnosticKind::SettingsConflict { .. }))
+    };
+    // The same tolerance spelled differently, a default written out, display settings.
+    assert!(!conflicts(&[("TOL", "0.001")], &[("TOL", "1e-3")]));
+    assert!(!conflicts(&[("TOL", "0.001"), ("ORIGIN", "0")], &[]));
+    assert!(!conflicts(
+        &[("format.precision", "6")],
+        &[("format.precision", "3")]
+    ));
+    // A different value is a conflict.
+    assert!(conflicts(&[("TOL", "1e-6")], &[("TOL", "0.001")]));
+    assert!(conflicts(&[("CTOL", "0.01")], &[]));
 }
 
 #[test]

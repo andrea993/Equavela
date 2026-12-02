@@ -285,6 +285,24 @@ function eq_δ(m, n)
     _boolean(real(m) == real(n))
 end
 
+"""
+`δ_ℝ(t)`: Dirac delta, 0 for a real `t ≠ 0`, with the inverse unit of `t`; it has no value at 0.
+Elementwise.
+"""
+eq_dirac(value) = _elementwise_map(value) do t
+    t isa Number || eqerror("δ_ℝ needs a number")
+    bare = t isa Unitful.AbstractQuantity ? ustrip(t) : t
+    imag(bare) == 0 || eqerror("δ_ℝ needs a real number")
+    real(bare) == 0 && eqerror("the Dirac delta δ_ℝ has no value at 0")
+    zero(1 / float(real(t)))
+end
+
+"`δ_ℤ(n)`: Kronecker delta at 0, 1 when the integer `n` is 0, else 0; elementwise."
+eq_kronecker0(value) = _elementwise_map(value) do n
+    _is_integer_value(n) || eqerror("δ_ℤ needs a unitless integer")
+    _boolean(real(n) == 0)
+end
+
 "`Φ(x)`: Heaviside step, 0 for `x < 0`, 1 for `x > 0`, 0.5 at 0; elementwise."
 eq_Φ(value) = _elementwise_map(value) do x
     number = _real_bare(x, "Φ")
