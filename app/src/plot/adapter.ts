@@ -109,31 +109,27 @@ export function plotMargin(
   extraY: { top?: number; bottom?: number } = NO_VERTICAL_EXPANSION,
 ): PlotMargin {
   const bands = plotBands(spec);
+  const hideY = Boolean(spec.axes.y.hide_expressions);
+  const hideX = Boolean(spec.axes.x.hide_expressions);
   // the left column keeps the width its widest placeholder needs, and the plot area shifts
-  // right by it; the right y limits do the same to the right margin.
-  const y = Math.max(Y_COLUMN.width, widths.y);
+  // right by it; when expressions are hidden, only the tick-label gap remains.
+  const y = hideY ? 0 : Math.max(Y_COLUMN.width, widths.y);
   const y2 = Math.max(Y2_COLUMN.width, widths.y2);
+  const bottomBase = hideX ? MARGIN.b - X_ROW.height : MARGIN.b + Math.max(0, widths.x - X_ROW.height);
   return {
     l: bands.y + Y_COLUMN.left + y + Y_COLUMN.gap,
     r: usesRightAxis(spec) ? bands.y2 + Y2_COLUMN.right + y2 + Y2_COLUMN.gap : NO_RIGHT_AXIS_MARGIN,
     t: MARGIN.t + bands.plot + (extraY.top ?? 0),
-    // A two-line x expression (a fraction, a unit under a subscript) lowers the title band instead
-    // of running over it: the margin grows by what the row needs beyond one line.
-    b: MARGIN.b + bands.x + Math.max(0, widths.x - X_ROW.height) + (extraY.bottom ?? 0),
+    b: bottomBase + bands.x + (extraY.bottom ?? 0),
   };
 }
 
-/**
- * Extra vertical room (CSS px) added above and/or below the plot area when the stacked y
- * expressions are taller than the plot area. The y stack stays centred on the plot area and uses
- * existing top/bottom margin room first (since the y column sits left of the x axis and title),
- * only growing the region box past what already fits so no unused space is added below the plot.
- */
 export function plotVerticalExpansion(
   spec: PlotSpec,
   baseHeightPx: number,
   widths: PlotTextWidths = NO_TEXT_WIDTHS,
 ): PlotVerticalExpansion {
+  if (spec.axes.y.hide_expressions) return NO_VERTICAL_EXPANSION;
   const needed = widths.yHeight ?? 0;
   if (needed <= 0) return NO_VERTICAL_EXPANSION;
   const base = plotMargin(spec, widths);
@@ -306,14 +302,28 @@ export function originPositions(
 const MODES = { line: "lines", markers: "markers", "line+markers": "lines+markers" } as const;
 const DASHES = { solid: "solid", dash: "dash", dot: "dot", dashdot: "dashdot" } as const;
 
+function baseTraceId(id: string): string {
+  const hash = id.indexOf("#");
+  return hash === -1 ? id : id.slice(0, hash);
+}
+
+function matrixColumnIndex(id: string): number | null {
+  const hash = id.indexOf("#");
+  if (hash === -1) return null;
+  const col = Number(id.slice(hash + 1));
+  return Number.isInteger(col) && col >= 0 ? col : null;
+}
+
 function traceStyle(spec: PlotSpec, traceId: string, index: number) {
-  const trace = spec.traces.find((item) => item.id === traceId);
-  const lineColor = trace?.line?.color ?? PALETTE[index % PALETTE.length];
+  const col = matrixColumnIndex(traceId);
+  const trace = spec.traces.find((item) => item.id === baseTraceId(traceId));
+  // Additional columns of a matrix y expression take distinct palette colours automatically.
+  const lineColor = (col !== null && col > 0 ? undefined : trace?.line?.color) ?? PALETTE[index % PALETTE.length];
   return {
     lineColor,
     lineStyle: trace?.line?.style ?? "solid",
     lineWidth: trace?.line?.width ?? LINE_WIDTH_PT,
-    markerColor: trace?.marker?.color ?? lineColor,
+    markerColor: (col !== null && col > 0 ? undefined : trace?.marker?.color) ?? lineColor,
     markerShape: trace?.marker?.shape ?? "circle",
     markerSize: trace?.marker?.size ?? 5,
   };
@@ -336,7 +346,7 @@ export function traceSample(trace: PlotSpec["traces"][number], index: number): T
 export type LegendLabel = { kind: "math" | "text"; text: string };
 
 /** One entry of a plot legend, in drawing order. */
-export type LegendEntry = { traceId?: string; referenceLineId?: string; label: LegendLabel; color: string; dash?: string };
+export type LegendEntry = { traceId?: string; referenceLineId?: string; label: LegendLabel; color: string; dash: TraceSample["dash"] };
 
 /**
  * The legend entries in trace order: the traces that are drawn and whose `show_in_legend`
@@ -345,22 +355,33 @@ export type LegendEntry = { traceId?: string; referenceLineId?: string; label: L
  * failed plot draws nothing, so it has no legend either.
  */
 export function legendEntries(spec: PlotSpec, frame: PlotFrame | null): LegendEntry[] {
-  const drawn = new Set(
-    frame && frame.state !== "error" && frame.state !== "pending" ? frame.traces.map((trace) => trace.id) : [],
-  );
+  const activeTraces = frame && frame.state !== "error" && frame.state !== "pending" ? frame.traces : [];
   const entries: LegendEntry[] = [];
-  spec.traces.forEach((trace, index) => {
-    if (!drawn.has(trace.id) || trace.show_in_legend === false) return;
+  activeTraces.forEach((drawnTrace, drawnIndex) => {
+    const baseId = baseTraceId(drawnTrace.id);
+    const col = matrixColumnIndex(drawnTrace.id);
+    const specIndex = spec.traces.findIndex((item) => item.id === baseId);
+    const trace = specIndex >= 0 ? spec.traces[specIndex] : undefined;
+    if (!trace || trace.show_in_legend === false) return;
     const custom = trace.legend_label?.trim() ?? "";
     const expression = (spec.type === "contour" ? trace.z ?? "" : trace.y).trim();
     const label: LegendLabel =
-      custom !== ""
-        ? { kind: "text", text: custom }
-        : expression === ""
-          ? { kind: "text", text: trace.id }
-          : { kind: "math", text: expression };
-    // The sample shows the colour the trace is drawn in: a marker-only trace uses its marker colour.
-    entries.push({ traceId: trace.id, label, color: traceSample(trace, index).color });
+      col !== null
+        ? custom !== ""
+          ? { kind: "text", text: `${custom} ${col}` }
+          : expression === ""
+            ? { kind: "text", text: drawnTrace.id }
+            : { kind: "math", text: `${expression}⟨${col}⟩` }
+        : custom !== ""
+          ? { kind: "text", text: custom }
+          : expression === ""
+            ? { kind: "text", text: trace.id }
+            : { kind: "math", text: expression };
+    // The sample shows the colour and dash the trace is drawn in: a marker-only trace uses its marker colour.
+    const style = traceStyle(spec, drawnTrace.id, drawnIndex);
+    const dash: TraceSample["dash"] = trace.presentation === "markers" ? "solid" : style.lineStyle;
+    const color = trace.presentation === "markers" ? style.markerColor : style.lineColor;
+    entries.push({ traceId: trace.id, label, color, dash });
   });
   if (spec.type === "xy" && frame && frame.state !== "error" && frame.state !== "pending") {
     const resolved = new Set((frame.reference_lines ?? []).map((line) => line.id));
@@ -372,7 +393,7 @@ export function legendEntries(spec: PlotSpec, frame: PlotFrame | null): LegendEn
         referenceLineId: line.id,
         label: custom ? { kind: "text", text: custom } : { kind: "math", text: `${line.axis} = ${value}` },
         color: line.line?.color ?? PALETTE[(spec.traces.length + entries.length) % PALETTE.length],
-        dash: line.line?.style ?? "solid",
+        dash: (line.line?.style ?? "solid") as TraceSample["dash"],
       });
     }
   }
@@ -503,12 +524,13 @@ export function plotlyTraces(
   const onAxis = (which: "y" | "y2") =>
     traces
       .filter((trace) => {
-        const assignment = spec.traces.find((item) => item.id === trace.id)?.y_axis;
+        const assignment = spec.traces.find((item) => item.id === baseTraceId(trace.id))?.y_axis;
         return which === "y2" ? assignment === "right" : assignment !== "right";
       })
       .map((trace) => trace.y);
   return traces.flatMap((trace, index) => {
-    const traceSpec = spec.traces.find((item) => item.id === trace.id);
+    const baseId = baseTraceId(trace.id);
+    const traceSpec = spec.traces.find((item) => item.id === baseId);
     const presentation = traceSpec?.presentation ?? "line";
     const assignment = traceSpec?.y_axis === "right" ? "y2" : "y";
     // The trace type is an XY drawing rule: a polar plot draws the presentation.
@@ -518,7 +540,7 @@ export function plotlyTraces(
     const reduced = printing && spec.type !== "contour" ? reduceForPrint(trace.x, trace.y) : trace;
     const style = traceStyle(spec, trace.id, index);
     // The trace selection is screen-only: print always uses the normal style.
-    const selected = !printing && selectedTraceId === trace.id;
+    const selected = !printing && (selectedTraceId === trace.id || selectedTraceId === baseId);
     const lineWidth = ptToPx(selected ? style.lineWidth + 1.5 : style.lineWidth);
     const markerSize = selected ? style.markerSize + 3 : style.markerSize;
     // The presentation of : which parts of the trace are drawn, whatever its type.
@@ -532,7 +554,7 @@ export function plotlyTraces(
     // Markers drawn on top of a stem or a bar are the same trace, so they select it too.
     const markers = (): PlotlyTrace => ({
       layer: "scatterlayer",
-      traceId: trace.id,
+      traceId: baseId,
       data: { type: scatter, mode: "markers", ...points, ...yaxis, marker, hoverinfo: "skip" },
     });
     if (spec.type === "contour") {
@@ -550,7 +572,7 @@ export function plotlyTraces(
       return [
         {
           layer: "contourlayer",
-          traceId: trace.id,
+          traceId: baseId,
           data: {
             type: "contour",
             x: trace.x,
@@ -570,7 +592,7 @@ export function plotlyTraces(
       return [
         {
           layer: "scatterlayer",
-          traceId: trace.id,
+          traceId: baseId,
           data: {
             type: "scatterpolar",
             mode: MODES[presentation],
@@ -601,7 +623,7 @@ export function plotlyTraces(
         }
         out.push({
           layer: "scatterlayer",
-          traceId: trace.id,
+          traceId: baseId,
           data: {
             type: scatter,
             mode: "lines",
@@ -622,7 +644,7 @@ export function plotlyTraces(
       return [
         {
           layer: "barlayer",
-          traceId: trace.id,
+          traceId: baseId,
           data: {
             type: "bar",
             ...points,
@@ -646,7 +668,7 @@ export function plotlyTraces(
     return [
       {
         layer: "scatterlayer",
-        traceId: trace.id,
+        traceId: baseId,
         data: {
           type: scatter,
           mode: MODES[presentation],

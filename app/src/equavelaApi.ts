@@ -118,6 +118,8 @@ export type SessionDiagnostic = {
   document: string;
   region_id: string;
   message: string;
+  /** The region names a worksheet that was not found (an include). */
+  missing?: boolean;
 };
 
 // ---- inspection (names, references, includes, unit warnings) ---------------------------
@@ -278,6 +280,7 @@ export type PlotAxis = {
   min: AxisLimit | null;
   max: AxisLimit | null;
   show_grid: boolean;
+  hide_expressions?: boolean;
   title: string;
 };
 export type PlotLegendPosition = "top-right" | "top-left" | "bottom-right" | "bottom-left";
@@ -757,6 +760,10 @@ export const equavelaApi = {
 
   /** Creates an empty, unsaved worksheet. */
   newWorksheet: () => invoke<OpenedWorksheet>("new_worksheet"),
+  newWorksheetFromTemplate: (path: string) => invoke<OpenedWorksheet>("new_worksheet_from_template", { path }),
+  saveWorksheetAsTemplate: (id: string, path: string) => invoke<string>("save_worksheet_as_template", { id, path }),
+  chooseTemplateFile: (title: string, start?: string) => invoke<string | null>("choose_template_file", { title, start: start ?? null }),
+  chooseSaveTemplatePath: (title: string, suggested?: string) => invoke<string | null>("choose_save_template_path", { title, suggested: suggested ?? null }),
   /** Creates a folder project; identifiers are stable caller-generated UUIDs. */
   newProject: (destination: string, name: string, projectId: string, worksheetId: string) =>
     invoke<OpenedProject>("new_project", { destination, name, projectId, worksheetId }),

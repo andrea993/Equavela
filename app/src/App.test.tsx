@@ -3178,18 +3178,18 @@ describe("autosave and recovery", () => {
 
   it("the default setting is on, every 30 s", async () => {
     const { hook } = await started();
-    expect(hook.result.current.settings).toEqual({ autosave: { enabled: true, intervalSeconds: 30 }, spelling: { enabled: true } });
+    expect(hook.result.current.settings).toEqual({ autosave: { enabled: true, intervalSeconds: 30 }, spelling: { enabled: true }, template: { defaultPath: null } });
   });
 
   it("a stored interval sets the timer, and the setting is stored through the backend", async () => {
     const intervals = vi.spyOn(globalThis, "setInterval");
     try {
       const backend = createMockBackend({ fast: true });
-      await backend.setSettings({ autosave: { enabled: true, intervalSeconds: 10 }, spelling: { enabled: true } });
+      await backend.setSettings({ autosave: { enabled: true, intervalSeconds: 10 }, spelling: { enabled: true }, template: { defaultPath: null } });
       const { hook } = await started(backend);
       await waitFor(() => expect(intervals.mock.calls.some((call) => call[1] === 10_000)).toBe(true));
       await act(async () => {
-        await hook.result.current.actions.setSettings({ autosave: { enabled: true, intervalSeconds: 45 }, spelling: { enabled: true } });
+        await hook.result.current.actions.setSettings({ autosave: { enabled: true, intervalSeconds: 45 }, spelling: { enabled: true }, template: { defaultPath: null } });
       });
       expect(hook.result.current.settings.autosave.intervalSeconds).toBe(45);
       expect((await backend.getSettings()).autosave.intervalSeconds).toBe(45);
@@ -3203,7 +3203,7 @@ describe("autosave and recovery", () => {
     const intervals = vi.spyOn(globalThis, "setInterval");
     try {
       const backend = createMockBackend({ fast: true });
-      await backend.setSettings({ autosave: { enabled: false, intervalSeconds: 7 }, spelling: { enabled: true } });
+      await backend.setSettings({ autosave: { enabled: false, intervalSeconds: 7 }, spelling: { enabled: true }, template: { defaultPath: null } });
       const { hook } = await started(backend);
       await waitFor(() => expect(hook.result.current.settings.autosave.enabled).toBe(false));
       expect(intervals.mock.calls.some((call) => call[1] === 7_000)).toBe(false);
@@ -3214,8 +3214,8 @@ describe("autosave and recovery", () => {
 
   it("settings are validated: an interval is clamped to 5..3600 s", async () => {
     const backend = createMockBackend({ fast: true });
-    expect((await backend.setSettings({ autosave: { enabled: true, intervalSeconds: 1 }, spelling: { enabled: true } })).autosave.intervalSeconds).toBe(5);
-    expect((await backend.setSettings({ autosave: { enabled: true, intervalSeconds: 99999 }, spelling: { enabled: true } })).autosave.intervalSeconds).toBe(3600);
+    expect((await backend.setSettings({ autosave: { enabled: true, intervalSeconds: 1 }, spelling: { enabled: true }, template: { defaultPath: null } })).autosave.intervalSeconds).toBe(5);
+    expect((await backend.setSettings({ autosave: { enabled: true, intervalSeconds: 99999 }, spelling: { enabled: true }, template: { defaultPath: null } })).autosave.intervalSeconds).toBe(3600);
   });
 
   it("the Options dialog stores the switch and interval (ribbon button and command palette)", async () => {
@@ -4107,5 +4107,49 @@ describe("solve block", () => {
     expect(document.querySelector(".solve-region")).toBeNull();
     fireEvent.click(screen.getByRole("tab", { name: "Insert" }));
     expect(screen.queryByRole("button", { name: "Solve Block" })).toBeNull();
+  });
+});
+
+describe("the crosshair after typing a new math region", () => {
+  const crosshair = () => {
+    const element = screen.getByTestId("crosshair");
+    return { left: parseFloat(element.style.left), top: parseFloat(element.style.top) };
+  };
+  const typeA = async () => {
+    await openDemo();
+    fireEvent.click(screen.getByRole("button", { name: S.quickAccess.new }));
+    await waitFor(() => expect(document.querySelectorAll(".region")).toHaveLength(0));
+    const area = screen.getByTestId("worksheet-area");
+    const start = crosshair();
+    fireEvent.keyDown(area, { key: "a", code: "KeyA" });
+    await waitFor(() => expect(region("__new")?.classList.contains("editing")).toBe(true));
+    return { area, start };
+  };
+
+  it("goes where a click on the sheet lands, not below the region", async () => {
+    await typeA();
+    await act(async () => {
+      fireEvent.pointerDown(document.querySelector('.page[data-page="1"]')!, { button: 0, clientX: 400, clientY: 600 });
+      fireEvent.pointerUp(window, { button: 0, clientX: 400, clientY: 600 });
+    });
+    await waitFor(() => expect(document.querySelector(".region.editing")).toBeNull());
+    await waitFor(() => expect(document.querySelectorAll(".region")).toHaveLength(1));
+    const clicked = crosshair();
+    // The commit of the new region has finished and the crosshair stayed at the click.
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(crosshair()).toEqual(clicked);
+    expect(clicked.top).toBeGreaterThan(400);
+  });
+
+  it("goes one line below the region with Enter", async () => {
+    const { area, start } = await typeA();
+    await act(async () => {
+      fireEvent.keyDown(area, { key: "Enter", code: "Enter" });
+    });
+    await waitFor(() => expect(document.querySelector(".region.editing")).toBeNull());
+    await waitFor(() => expect(crosshair().top).toBe(start.top + 20));
+    expect(crosshair().left).toBe(start.left);
   });
 });

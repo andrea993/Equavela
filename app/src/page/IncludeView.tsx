@@ -9,15 +9,17 @@ import { S } from "../strings";
 
 type Props = {
   path: string;
-  /** The included worksheet was not found, or its include is a cycle: the warning mark is drawn. */
+  /** The included worksheet was not found. */
   missing: boolean;
+  /** Another problem of the include (a cycle, different calculation settings): the mark says it. */
+  problem?: string | null;
   /** The path was edited: the typed text, trimmed and never empty. */
   onPath?: (path: string) => void;
   /** Browse… was pressed. */
   onBrowse?: () => void;
 };
 
-export function IncludeView({ path, missing, onPath, onBrowse }: Props) {
+export function IncludeView({ path, missing, problem = null, onPath, onBrowse }: Props) {
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(path);
   const input = useRef<HTMLInputElement>(null);
@@ -69,7 +71,7 @@ export function IncludeView({ path, missing, onPath, onBrowse }: Props) {
           {path}
         </span>
       )}
-      {missing && <span className="warning-mark" title={S.page.includeMissing}>!</span>}
+      {(missing || problem) && <span className="warning-mark" title={missing ? S.page.includeMissing : problem ?? ""}>!</span>}
       {!editing && (
         <span className="include-tools no-print">
           <button type="button" aria-label={S.page.includeEdit} title={S.page.includeEdit} data-testid="include-edit" onClick={begin} {...own}>

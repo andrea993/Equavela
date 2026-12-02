@@ -848,12 +848,12 @@ fn a_destructuring_cell_that_is_a_matrix_unpacks_one_level() {
          (__t9,) = eq_unpack(__t8, 1, 1)\n\
          f_v1 = __t9"
     );
-    // In a program, the last cell in reading order carries the value of the statement.
+    // In a program, the statement's value is the whole right side, not its last cell.
     let text = code("S(M) := program\n  [x, [y, z]] ← M\n  x");
     assert!(
         text.contains(
-            "            __t1, __t2 = eq_unpack(eq_val(M), 1, 2)\n            x = __t1\n            \
-             __t3, __t4 = eq_unpack(__t2, 1, 2)\n            y = __t3\n            __v = (z = __t4)\n"
+            "            __t3 = eq_val(M)\n            __t1, __t2 = eq_unpack(__t3, 1, 2)\n            x = __t1\n            \
+             __t6 = __t2\n            __t4, __t5 = eq_unpack(__t6, 1, 2)\n            y = __t4\n            z = __t5\n            __v = __t3\n"
         ),
         "{text}"
     );
@@ -1238,7 +1238,7 @@ fn program_assignments_into_arrays_and_parameters() {
         "{text}"
     );
     assert!(
-        text.contains("__t2, __t3 = eq_unpack(eq_val(L), 1, 2)\n            a = __t2\n            __v = (b = eq_setindex_o!(b, __t3, 0.0, __o))"),
+        text.contains("__t4 = eq_val(L)\n            __t2, __t3 = eq_unpack(__t4, 1, 2)\n            a = __t2\n            b = eq_setindex_o!(b, __t3, 0.0, __o)\n            __v = __t4"),
         "{text}"
     );
 }
@@ -2120,7 +2120,8 @@ mod end_to_end {
         assert_eq!(value(3), "4.0");
         assert_eq!(value(4), "33.0");
         assert_eq!(value(5), "4.0");
-        assert_eq!(value(6), "4.0");
+        // A program ending with a destructuring returns the whole right side.
+        assert_eq!(value(6), "[[1.0 2.0] [3.0; 4.0;;]]");
         assert_eq!(value(7), "-1.0");
         assert_eq!(value(8), "-1.0");
     }
@@ -2231,6 +2232,70 @@ mod end_to_end {
         assert_close(&results[0].1, &[&[10.0], &[99.0]], 0.0);
         assert_close(&results[1].1, &[&[1.0], &[2.0]], 0.0);
         assert_close(&results[2].1, &[&[0.0], &[6.0]], 0.0);
+    }
+
+    #[test]
+    fn a_program_ending_with_a_multiple_assignment_returns_the_whole_array() {
+        let Some((results, _)) = run(&[
+            "Circle(R, xc, yc) := program { θ ← [0; 1; 2]; [x_c, y_c] ← [xc + R·cos(θ), yc + R·sin(θ)] }",
+            "[X_cu, Y_cu] := Circle(2, 1, 0)",
+            "X_cu =",
+            "Y_cu =",
+        ]) else {
+            return;
+        };
+        let x: Vec<f64> = [0.0f64, 1.0, 2.0]
+            .iter()
+            .map(|t| 1.0 + 2.0 * t.cos())
+            .collect();
+        let y: Vec<f64> = [0.0f64, 1.0, 2.0].iter().map(|t| 2.0 * t.sin()).collect();
+        assert_close(&results[0].1, &[&[x[0]], &[x[1]], &[x[2]]], 1e-12);
+        assert_close(&results[1].1, &[&[y[0]], &[y[1]], &[y[2]]], 1e-12);
+    }
+
+    #[test]
+    fn vectorize_passes_each_element_of_a_nested_matrix_whole() {
+        let Some((results, _)) = run(&[
+            "A := [1, 2; 3, 4]",
+            "Array(a) := if(IsArray(a), a, [a])",
+            "\\vec(IsArray([A, 1; 2, 3])) =",
+            "\\vec(rows(Array([A, 1; 2, 3]))) =",
+            "\\vec(IsString([A, \"a\"; \"b\", \"c\"])) =",
+            "\\vec([1, 2; 3, 4]^2) =",
+            "\\vec(A·[1, 2; 3, 4]) =",
+        ]) else {
+            return;
+        };
+        assert_close(&results[0].1, &[&[1.0, 0.0], &[0.0, 0.0]], 0.0);
+        assert_close(&results[1].1, &[&[2.0, 1.0], &[1.0, 1.0]], 0.0);
+        assert_close(&results[2].1, &[&[0.0, 1.0], &[1.0, 1.0]], 0.0);
+        // A literal is an operand like a name: elementwise, not a matrix power or product.
+        assert_close(&results[3].1, &[&[1.0, 4.0], &[9.0, 16.0]], 0.0);
+        assert_close(&results[4].1, &[&[1.0, 4.0], &[9.0, 16.0]], 0.0);
+    }
+
+    #[test]
+    fn dirac_and_kronecker_deltas_evaluate_and_sift_in_integrals() {
+        let Some((results, _)) = run(&[
+            "δ_ℤ(0) =",
+            "δ_ℤ(3) =",
+            "δ_ℝ(2) =",
+            "∫[x ∈ 0..3] x^2·δ_ℝ(x - 2) =",
+            "∫[x ∈ 0..3] (1 + 3·δ_ℝ(2·x - 2)) =",
+            "∫[x ∈ 0..3] (x - δ_ℝ(x - 1)·x^2) =",
+            "∫[x ∈ 0..1] δ_ℝ(x - 2) =",
+            "δ(2, 2) =",
+        ]) else {
+            return;
+        };
+        assert_eq!(results[0].1, "1.0");
+        assert_eq!(results[1].1, "0.0");
+        assert_eq!(results[2].1, "0.0");
+        assert_close(&results[3].1, &[&[4.0]], 1e-9);
+        assert_close(&results[4].1, &[&[4.5]], 1e-9);
+        assert_close(&results[5].1, &[&[3.5]], 1e-9);
+        assert_eq!(results[6].1, "0.0");
+        assert_eq!(results[7].1, "1.0");
     }
 
     #[test]

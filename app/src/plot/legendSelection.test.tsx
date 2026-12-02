@@ -187,3 +187,23 @@ describe("legend selection", () => {
     expect(entries(container)).toHaveLength(2);
   });
 });
+
+describe("legend line samples", () => {
+  it("draw the dash of reference lines and dashed traces", async () => {
+    const calls: Calls = { selectTrace: [], selectRegion: [] };
+    const plot = spec();
+    plot.traces[0].legend_label = "Output";
+    plot.traces[0].line = { color: "#0055aa", style: "dashdot", width: 1.5 };
+    plot.traces[1].show_in_legend = false;
+    plot.reference_lines = [
+      { id: "reference-1", axis: "y", value: 1, line: { color: "#00aa00", style: "dash", width: 1 }, show_in_legend: true, legend_label: "Set point" },
+      { id: "reference-2", axis: "x", value: 3, line: { color: "#00aaaa", style: "dot", width: 1 }, show_in_legend: true, legend_label: "Rise time" },
+    ];
+    const drawn: PlotFrame = { ...frame, reference_lines: [{ id: "reference-1", axis: "y", value: 1 }, { id: "reference-2", axis: "x", value: 3 }] };
+    const { container } = renderPlot(plot, env(calls, {}, drawn));
+    await waitFor(() => expect(entries(container)).toHaveLength(3));
+    const lines = entries(container).map((entry) => entry.querySelector(".plot-legend-swatch line"));
+    expect(lines.map((line) => line?.getAttribute("stroke"))).toEqual(["#0055aa", "#00aa00", "#00aaaa"]);
+    expect(lines.map((line) => line?.getAttribute("stroke-dasharray"))).toEqual(["6 2 2 2", "6 4", "2 2"]);
+  });
+});

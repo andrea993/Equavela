@@ -128,3 +128,22 @@ end
     @test_throws EqError eq_derivative(x -> x, 1.0; derivatives="magic")
     @test_throws EqError eq_derivative(x -> x, 1.0; derivatives="finite-differences", tolerance=-1)
 end
+
+@testset "integrals of Dirac impulses" begin
+    # ∫ x²·δ_ℝ(x − 2) dx over [0, 3] = 4; a regular part adds its integral
+    @test eq_impulse_integral(nothing, 0.0, 3.0, [(x -> x^2, x -> x - 2)]) ≈ 4.0
+    @test eq_impulse_integral(x -> 1.0, 0.0, 3.0, [(x -> x^2, x -> x - 2)]) ≈ 7.0
+    # scaled argument: δ_ℝ(2x − 2) = δ_ℝ(x − 1)/2
+    @test eq_impulse_integral(nothing, 0.0, 3.0, [(x -> 3.0, x -> 2x - 2)]) ≈ 1.5
+    # outside the limits, at a limit (half), reversed limits, infinite limits
+    @test eq_impulse_integral(nothing, 0.0, 1.0, [(x -> 1.0, x -> x - 2)]) == 0.0
+    @test eq_impulse_integral(nothing, 0.0, 1.0, [(x -> 1.0, x -> x)]) ≈ 0.5
+    @test eq_impulse_integral(nothing, 3.0, 0.0, [(x -> x, x -> x - 2)]) ≈ -2.0
+    @test eq_impulse_integral(nothing, -Inf, Inf, [(x -> cos(x), x -> x)]) ≈ 1.0
+    @test eq_impulse_integral(nothing, 0.0, Inf, [(x -> exp(-x), x -> x - 1)]) ≈ exp(-1)
+    # units: ∫ δ_ℝ(t − 1 s) dt = 1
+    @test eq_impulse_integral(nothing, 0.0u"s", 3.0u"s", [(t -> 1.0, t -> t - 1.0u"s")]) ≈ 1.0
+    # an argument that is not linear, or a delta at a constant 0, is an error
+    @test_throws EqError eq_impulse_integral(nothing, 0.0, 3.0, [(x -> 1.0, x -> x^2 - 1)])
+    @test_throws EqError eq_impulse_integral(nothing, 0.0, 3.0, [(x -> 1.0, x -> 0.0)])
+end

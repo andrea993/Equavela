@@ -6,7 +6,9 @@
 //!
 //! `XMCD_VALUES_OUT=<file>` writes every mismatch and error there (one line each); the summary goes
 //! to standard error. `XMCD_VALUES` may also be a `.txt` list of worksheet paths, one per line. The
-//! files are only read.
+//! files are only read. An include whose saved path is not found near the worksheet is looked up by
+//! file name in the corpus folder (`XMCD_VALUES`, or `XMCD_VALUES_CORPUS` for a list). A worksheet that
+//! calculates longer than `XMCD_VALUES_TIMEOUT` seconds (300) is interrupted and listed as `TIMEOUT`.
 
 use std::collections::HashMap;
 use std::io::Write;
@@ -226,6 +228,53 @@ struct Tally {
     other: usize,
 }
 
+/// The includes of an imported worksheet with the file each one reads: the ones the importer found,
+/// and the ones it did not find near the worksheet, looked up by file name in the corpus.
+fn includes_of(
+    report: &equavela_core::mcdx::ImportReport,
+    by_name: &HashMap<String, PathBuf>,
+) -> Vec<(String, PathBuf)> {
+    let mut includes = report.includes.clone();
+    for issue in report
+        .issues
+        .iter()
+        .filter(|issue| issue.code == "include-not-found")
+    {
+        // "the included worksheet `<href>` was not found; the include names `<path>`"
+        let quoted: Vec<&str> = issue.message.split('`').skip(1).step_by(2).collect();
+        let [href, path] = quoted[..] else { continue };
+        let name = href
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or(href)
+            .to_lowercase();
+        if let Some(file) = by_name.get(&name) {
+            includes.push((path.to_owned(), file.clone()));
+        }
+    }
+    // An `.mcd` library saved by a later version is encrypted and cannot be read: its `.xmcd`
+    // conversion of the same name in the corpus stands in for it.
+    for (_, file) in includes.iter_mut() {
+        let is_mcd = file
+            .extension()
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("mcd"));
+        if !is_mcd {
+            continue;
+        }
+        let stem = file
+            .file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase();
+        if let Some(converted) = by_name.get(&format!("{stem}.xmcd")) {
+            if equavela_core::mcdx::import_mcd(file).is_err() {
+                *file = converted.clone();
+            }
+        }
+    }
+    includes
+}
+
 #[test]
 #[ignore]
 fn recalculated_values_match_saved_results() {
@@ -245,6 +294,19 @@ fn recalculated_values_match_saved_results() {
         files(Path::new(&root), &mut paths);
     }
     paths.sort();
+    // Every worksheet of the corpus by file name: an include whose saved path points to another
+    // computer is looked up here when the importer does not find it near the worksheet.
+    let mut corpus = Vec::new();
+    let corpus_root = std::env::var("XMCD_VALUES_CORPUS").unwrap_or_else(|_| root.clone());
+    if Path::new(&corpus_root).is_dir() {
+        files(Path::new(&corpus_root), &mut corpus);
+    }
+    corpus.sort();
+    let by_name: HashMap<String, PathBuf> = corpus
+        .into_iter()
+        .rev()
+        .filter_map(|path| Some((path.file_name()?.to_string_lossy().to_lowercase(), path)))
+        .collect();
     // `XMCD_VALUES_SHARD=i/n` checks every n-th worksheet from the i-th, so several processes can
     // share the corpus, each with its own kernel.
     if let Some((i, n)) = std::env::var("XMCD_VALUES_SHARD").ok().and_then(|s| {
@@ -293,7 +355,7 @@ fn recalculated_values_match_saved_results() {
         project.insert(loaded.document).unwrap();
         // The included worksheets, imported too, depth first.
         let mut pending: Vec<(DocumentId, Vec<(String, PathBuf)>)> =
-            vec![(id.clone(), imported.report.includes.clone())];
+            vec![(id.clone(), includes_of(&imported.report, &by_name))];
         while let Some((owner, includes)) = pending.pop() {
             for (include_path, file) in includes {
                 let Ok(target) = owner.resolve(&include_path) else {
@@ -302,7 +364,7 @@ fn recalculated_values_match_saved_results() {
                 if project.document(&target).is_some() {
                     continue;
                 }
-                let Ok(library) = equavela_core::mcdx::import_xmcd(&file) else {
+                let Ok(library) = import_worksheet(&file) else {
                     writeln!(
                         log,
                         "INCLUDE-FAILED\t{}\t{}",
@@ -316,7 +378,7 @@ fn recalculated_values_match_saved_results() {
                     continue;
                 };
                 if project.insert(loaded.document).is_ok() {
-                    pending.push((target, library.report.includes.clone()));
+                    pending.push((target, includes_of(&library.report, &by_name)));
                 }
             }
         }
@@ -332,7 +394,27 @@ fn recalculated_values_match_saved_results() {
             writeln!(log, "SESSION-FAILED\t{}", path.display()).unwrap();
             continue;
         };
-        if let Err(error) = session.recalculate(RecalcMode::Changed, &mut |_| {}) {
+        // A worksheet that calculates longer than the limit is interrupted and listed; what it
+        // calculated until then is still compared.
+        let limit = std::env::var("XMCD_VALUES_TIMEOUT")
+            .ok()
+            .and_then(|s| s.parse::<u64>().ok())
+            .unwrap_or(300);
+        let handle = session.interrupt_handle();
+        let (finished, watch) = std::sync::mpsc::channel::<()>();
+        let watchdog = std::thread::spawn(move || {
+            let timed_out = watch.recv_timeout(Duration::from_secs(limit)).is_err();
+            if timed_out {
+                handle.interrupt();
+            }
+            timed_out
+        });
+        let recalculated = session.recalculate(RecalcMode::Changed, &mut |_| {});
+        let _ = finished.send(());
+        if watchdog.join().unwrap_or(false) {
+            writeln!(log, "TIMEOUT\t{}\t{limit}s", path.display()).unwrap();
+        }
+        if let Err(error) = recalculated {
             writeln!(log, "RECALC-FAILED\t{}\t{error}", path.display()).unwrap();
             continue;
         }
@@ -503,4 +585,18 @@ fn recalculated_values_match_saved_results() {
         total.errors,
         total.other
     );
+}
+
+/// An included worksheet in either format: the oldest one, `.mcd`, has its own importer.
+fn import_worksheet(
+    path: &std::path::Path,
+) -> Result<equavela_core::mcdx::Imported, equavela_core::mcdx::ImportError> {
+    let mcd = path
+        .extension()
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("mcd"));
+    if mcd {
+        equavela_core::mcdx::import_mcd(path)
+    } else {
+        equavela_core::mcdx::import_xmcd(path)
+    }
 }

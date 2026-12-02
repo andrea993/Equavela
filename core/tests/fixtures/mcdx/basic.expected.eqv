@@ -14,7 +14,7 @@ regions:
     page: 1
     at: [36, 86.17]
     text:
-      width: 300
+      width: 324
       text: |
         {size=11}**Simply supported** beam, *++units in SI*++{size=16} \*x\*{size}
 
@@ -63,7 +63,7 @@ regions:
     page: 1
     at: [50.17, 511.37]
     text:
-      width: 375
+      width: 405
       text: "Let $n$ be the number of bars and $m := n + 1$ the next one."
   - id: r13
     page: 1
@@ -73,7 +73,7 @@ regions:
     page: 2
     at: [64.35, 100.35]
     text:
-      width: 225
+      width: 243
       text: One note.
   - id: r15
     page: 3

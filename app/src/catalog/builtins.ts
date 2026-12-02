@@ -25,6 +25,9 @@ export const BUILTIN_ENTRIES: readonly BuiltinEntry[] = [
   ...entries(specialForms).filter((entry) => !regularNames.has(entry.name)),
 ];
 
+/** Built-in names written with a literal subscript, spelled `base_sub` in the catalogue (`δ_ℝ`). */
+export const SUBSCRIPTED_BUILTINS: ReadonlySet<string> = new Set(["δ_ℝ", "δ_ℤ"]);
+
 const BY_NAME = new Map(BUILTIN_ENTRIES.map((entry) => [entry.name, entry]));
 
 export function builtinEntry(name: string): BuiltinEntry | undefined {

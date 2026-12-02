@@ -1670,7 +1670,8 @@ fn stored_results_show_again_until_a_region_changes() {
     ];
     let mut first = session(Arc::clone(&kernel), &math);
     first.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
-    let stored = decode(&encode(&first.stored_results())).unwrap();
+    let root = first.stored_results()[0].key.document.clone();
+    let stored = decode(&encode(&first.stored_results(), &root), &root).unwrap();
     assert_eq!(stored.len(), math.len());
 
     let reopened = session(Arc::clone(&kernel), &math);
@@ -1746,4 +1747,184 @@ fn interrupt_from_other_session_does_not_stop_shared_kernel_pass() {
     assert!(!summary.incomplete, "ws_b should complete uninterrupted");
     assert_eq!(summary.failed, 0);
     assert!(real(&state(&ws_b, "out")) > 0.0);
+}
+
+/// The transforms of the older format, written by the importer with `dft`, `idft`, `dftr` and
+/// `idftr`, give the values the reference application shows for the same vector.
+#[test]
+fn the_imported_transform_compositions_give_the_reference_values() {
+    use equavela_core::mcdx::import_xmcd_bytes;
+    let Some(kernel) = kernel() else { return };
+    let ml = "xmlns:ml=\"http://schemas.mathsoft.com/math30\"";
+    let id = |name: &str| format!("<ml:id>{name}</ml:id>");
+    let call = |name: &str, arg: String| format!("<ml:apply>{}{arg}</ml:apply>", id(name));
+    let vector: String = [1, 2, 5, 10, 17, 26, 37, 50]
+        .iter()
+        .map(|x| format!("<ml:real>{x}</ml:real>"))
+        .collect();
+    let mut regions = vec![format!(
+        "<ml:define {ml}>{}<ml:matrix rows=\"8\" cols=\"1\">{vector}</ml:matrix></ml:define>",
+        id("v")
+    )];
+    for (name, function) in [("a", "FFT"), ("b", "fft"), ("c", "CFFT")] {
+        regions.push(format!(
+            "<ml:define {ml}>{}{}</ml:define>",
+            id(name),
+            call(function, id("v"))
+        ));
+    }
+    for (name, inverse, forward) in [
+        ("p", "IFFT", "FFT"),
+        ("q", "ifft", "fft"),
+        ("r", "ICFFT", "CFFT"),
+    ] {
+        regions.push(format!(
+            "<ml:define {ml}>{}{}</ml:define>",
+            id(name),
+            call(inverse, call(forward, id("v")))
+        ));
+    }
+    let body: String = regions
+        .iter()
+        .enumerate()
+        .map(|(i, math)| {
+            format!(
+                "<region region-id=\"{i}\" left=\"0\" top=\"{}\"><math>{math}</math></region>",
+                i * 30
+            )
+        })
+        .collect();
+    let sheet = format!(
+        "<worksheet xmlns=\"http://schemas.mathsoft.com/worksheet30\" {ml}><regions>{body}</regions></worksheet>"
+    );
+    let imported = import_xmcd_bytes(sheet.as_bytes(), "transforms.xmcd").unwrap();
+    // The definitions the import wrote, then the values the reference application shows.
+    let mut math: Vec<(String, String)> = imported
+        .text
+        .split("math: ")
+        .skip(1)
+        .enumerate()
+        .map(|(i, block)| {
+            let text = block.split("\n  - id:").next().unwrap();
+            let text = if let Some(rest) = text.strip_prefix("|\n") {
+                rest.lines()
+                    .map(|line| line.strip_prefix("      ").unwrap_or(line))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            } else {
+                text.trim().trim_matches('"').to_owned()
+            };
+            (format!("d{i}"), text)
+        })
+        .collect();
+    let checks = [
+        ("Re(a[0]) =", 18.5),
+        ("Im(a[1]) =", 9.657),
+        ("rows(a) =", 5.0),
+        ("Re(b[0]) =", 52.326),
+        ("Im(b[1]) =", -27.314),
+        ("Im(c[7]) =", -9.657),
+        ("rows(c) =", 8.0),
+        ("p[7] =", 50.0),
+        ("q[3] =", 10.0),
+        ("Re(r[6]) =", 37.0),
+    ];
+    for (i, (text, _)) in checks.iter().enumerate() {
+        math.push((format!("e{i}"), (*text).to_owned()));
+    }
+    let math: Vec<(&str, &str)> = math.iter().map(|(a, b)| (a.as_str(), b.as_str())).collect();
+    let mut session = session_with_settings(kernel, &math, &[("ORIGIN", "0")]);
+    recalc(&mut session, RecalcMode::All);
+    for (i, (text, expected)) in checks.iter().enumerate() {
+        let value = real(&state(&session, &format!("e{i}")));
+        assert!(
+            (value - expected).abs() < 5e-4,
+            "{text} {value} (expected {expected})"
+        );
+    }
+}
+
+/// `CreateSpace` and `CreateMesh` take worksheet functions by name and give nested coordinates.
+#[test]
+fn create_space_and_create_mesh_give_the_coordinates_of_curves_and_surfaces() {
+    let Some(kernel) = kernel() else { return };
+    let math = [
+        ("f", "F(t) := [t; 2·t; t^2]"),
+        ("g", "G(x, y) := x·y"),
+        ("c", "C := CreateSpace(F, 0, 1, 3)"),
+        ("m", "M := CreateMesh(G, 0, 1, 0, 2, 2, 3)"),
+        ("e0", "rows(C[0]) ="),
+        ("e1", "C[2][1] ="),
+        ("e2", "C[1][2] ="),
+        ("e3", "cols(M[2]) ="),
+        ("e4", "M[2][1, 2] ="),
+        ("e5", "M[1][0, 1] ="),
+    ];
+    let mut session = session_with_settings(kernel, &math, &[("ORIGIN", "0")]);
+    recalc(&mut session, RecalcMode::All);
+    for (region, expected) in [
+        ("e0", 3.0),
+        ("e1", 0.25),
+        ("e2", 2.0),
+        ("e3", 3.0),
+        ("e4", 2.0),
+        ("e5", 1.0),
+    ] {
+        let value = real(&state(&session, region));
+        assert!((value - expected).abs() < 1e-9, "{region}: {value}");
+    }
+}
+
+/// `correl` of the older format, as the importer writes it, gives the values the reference
+/// application shows: lag 0 first, then the negative lags, then the positive ones.
+#[test]
+fn the_imported_correlation_gives_the_reference_values() {
+    use equavela_core::mcdx::import_xmcd_bytes;
+    let Some(kernel) = kernel() else { return };
+    let sheet = "<worksheet xmlns=\"http://schemas.mathsoft.com/worksheet30\" xmlns:ml=\"http://schemas.mathsoft.com/math30\"><regions><region region-id=\"1\" left=\"0\" top=\"0\"><math><ml:define><ml:id>r</ml:id><ml:apply><ml:id>correl</ml:id><ml:id>a</ml:id><ml:id>b</ml:id></ml:apply></ml:define></math></region></regions></worksheet>";
+    let imported = import_xmcd_bytes(sheet.as_bytes(), "correl.xmcd").unwrap();
+    let start = imported.text.find("math: ").unwrap() + 6;
+    let block = &imported.text[start..];
+    let definition = match block.strip_prefix("|\n") {
+        Some(rest) => rest
+            .lines()
+            .take_while(|line| line.starts_with("      "))
+            .map(|line| &line[6..])
+            .collect::<Vec<_>>()
+            .join("\n"),
+        None => block
+            .lines()
+            .next()
+            .unwrap()
+            .trim()
+            .trim_matches('"')
+            .to_owned(),
+    };
+    for origin in ["0", "1"] {
+        let math = [
+            ("a", "a := [1; 2; 3]"),
+            ("b", "b := [1; 0; 2; 5]"),
+            ("r", definition.as_str()),
+            ("e", "r ="),
+        ];
+        let mut session = session_with_settings(Arc::clone(&kernel), &math, &[("ORIGIN", origin)]);
+        recalc(&mut session, RecalcMode::All);
+        let RegionState::Value {
+            value: Some(value), ..
+        } = state(&session, "e")
+        else {
+            panic!("no value: {:?}", state(&session, "e"));
+        };
+        let text = format!("{value:?}");
+        let order: Vec<f64> = text
+            .split("Finite(")
+            .skip(1)
+            .filter_map(|part| part.split(')').next()?.parse().ok())
+            .collect();
+        assert_eq!(
+            order,
+            [7.0, 2.0, 3.0, 5.0, 12.0, 19.0],
+            "ORIGIN {origin}: {text}"
+        );
+    }
 }

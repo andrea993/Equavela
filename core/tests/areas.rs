@@ -316,6 +316,7 @@ fn an_area_always_starts_at_the_left_margin() {
 const CROSSING: &str = r#"format: equavela-worksheet/3
 page:
   size: A4
+  margins: {top: 72, right: 54, bottom: 72, left: 54}
 regions:
   - id: band
     page: 1

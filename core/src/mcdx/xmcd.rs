@@ -93,7 +93,7 @@ fn import_xmcd_in(bytes: &[u8], name: &str, base: Option<&Path>) -> Result<Impor
     let mut page = settings_node
         .and_then(|s| s.descendants().find(|n| n.has_tag_name_local("pageModel")))
         .map(|model| page_setup(model, &mut report))
-        .unwrap_or_default();
+        .unwrap_or_else(super::import_default_page);
     if let Some(model) =
         settings_node.and_then(|s| s.descendants().find(|n| n.has_tag_name_local("pageModel")))
     {
@@ -107,18 +107,10 @@ fn import_xmcd_in(bytes: &[u8], name: &str, base: Option<&Path>) -> Result<Impor
         })
         .map(|calc| calculation_settings(&text[calc.range()], &mut report))
         .unwrap_or_default();
-    let styles = settings_node.map(text_styles).unwrap_or_default();
 
     let mut resources = crate::image::Resources::new();
-    let (regions, page_breaks) = convert_regions(
-        root,
-        base,
-        &page,
-        &styles,
-        &items,
-        &mut report,
-        &mut resources,
-    );
+    let (regions, page_breaks) =
+        convert_regions(root, base, &page, &items, &mut report, &mut resources);
 
     let document = ProjectDocument {
         id: DocumentId::new("Imported.eqv").expect("a plain file name is a valid id"),
@@ -259,6 +251,7 @@ fn page_setup(model: Node, report: &mut ImportReport) -> PageSetup {
             PageSetup::named("A4", landscape).expect("A4 is known")
         }
     };
+    page.margins = super::IMPORT_DEFAULT_MARGINS;
     if let Some(m) = child(model, "margins") {
         let side = |name: &str, default: f64| attr_f64(m, name).map(round2).unwrap_or(default);
         page.margins = Margins {
@@ -432,7 +425,7 @@ pub(super) fn rtf_plain_text(rtf: &str) -> String {
 }
 
 /// A Windows-1252 byte as a character.
-fn windows_1252(byte: u8) -> char {
+pub(super) fn windows_1252(byte: u8) -> char {
     const HIGH: [char; 32] = [
         '€', '\u{81}', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\u{8d}', 'Ž',
         '\u{8f}', '\u{90}', '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\u{9d}',
@@ -484,7 +477,6 @@ fn convert_regions(
     root: Node,
     base: Option<&Path>,
     page: &PageSetup,
-    styles: &TextStyles,
     items: &HashMap<String, (bool, &str)>,
     report: &mut ImportReport,
     resources: &mut crate::image::Resources,
@@ -523,6 +515,7 @@ fn convert_regions(
     let (placements, page_breaks) = place(&sources, page, report);
     let definitions = Definitions::of(&sources);
     let mut regions = Vec::new();
+    let mut boxes = Vec::new();
     for (index, source) in sources.iter().enumerate() {
         let kind = kind_of(source);
         if kind == "pageBreak" {
@@ -531,6 +524,14 @@ fn convert_regions(
         report.regions_total += 1;
         let id = format!("r{}", regions.len() + 1);
         let mut at = placements[index];
+        let mut source_box = super::SourceBox {
+            id: None,
+            page: at.page,
+            x: at.x,
+            y: at.y,
+            width: attr_f64(source.region, "width").unwrap_or(0.0),
+            height: attr_f64(source.region, "height").unwrap_or(0.0),
+        };
         // the reference application lines regions up, and orders their calculation, by
         // the anchor of their math (`align-y`), not by the top of the box; a stored `y` is that
         // anchor too. A tall result beside its definition therefore stays
@@ -545,7 +546,7 @@ fn convert_regions(
         }
         let created = match kind {
             "math" => math_region(source, at, &id, &definitions, report),
-            "text" => text_region(source, at, &id, page, styles, &definitions, report),
+            "text" => text_region(source, at, &id, page, &definitions, report),
             "picture" => picture_region(source, at, &id, items, resources, report),
             "include" => include_region(source, at, &id, base, report),
             "fileInput" => file_input_region(source, at, &id, items, base, report),
@@ -570,6 +571,7 @@ fn convert_regions(
             }
         };
         if let Some(region) = created {
+            source_box.id = Some(region.id().to_owned());
             match &region {
                 DocumentRegion::Math(m) => {
                     report
@@ -594,7 +596,9 @@ fn convert_regions(
             regions.push(region);
             report.regions_imported += 1;
         }
+        boxes.push(source_box);
     }
+    super::widen_texts(&mut regions, &boxes, page);
     (regions, page_breaks)
 }
 
@@ -1087,7 +1091,9 @@ fn math_statement(math: Node, definitions: &Definitions) -> Result<String, (Stri
         return Err(("math-empty".into(), "the math region is empty".into()));
     };
     let (linear, dropped) = math::with_xmcd_overrides(|| {
-        math::with_implicit_labels(definitions.units_in(math), || math::statement_text(content))
+        math::with_xmcd_functions(|| {
+            math::with_implicit_labels(definitions.units_in(math), || math::statement_text(content))
+        })
     });
     if dropped > 0 {
         DROPPED_DISPLAY.with(|c| c.set(c.get() + dropped));
@@ -1359,6 +1365,8 @@ struct Fmt {
     sup: bool,
     size: Option<f64>,
     color: Option<String>,
+    /// The text is in the Symbol font, whose Latin letters draw Greek ones.
+    symbol: bool,
 }
 
 impl Fmt {
@@ -1401,77 +1409,8 @@ impl Fmt {
     }
 }
 
-/// A named text style: its paragraph alignment and character formatting.
-#[derive(Debug, Clone, Default)]
-struct TextStyle {
-    align: Option<String>,
-    fmt: Fmt,
-}
-
-#[derive(Debug, Default)]
-struct TextStyles {
-    styles: HashMap<String, TextStyle>,
-}
-
-impl TextStyles {
-    /// The size of the Normal style: text of that size is written without a size.
-    fn base_size(&self) -> f64 {
-        self.styles
-            .get("Normal")
-            .and_then(|s| s.fmt.size)
-            .unwrap_or(10.0)
-    }
-}
-
-fn text_styles(settings: Node) -> TextStyles {
-    let mut raw: HashMap<String, (Option<String>, Node, Option<Node>)> = HashMap::new();
-    for style in settings
-        .descendants()
-        .filter(|n| n.has_tag_name_local("textStyle"))
-    {
-        let Some(name) = style.attribute("name") else {
-            continue;
-        };
-        raw.insert(
-            name.to_owned(),
-            (
-                style.attribute("base-style").map(str::to_owned),
-                style,
-                None,
-            ),
-        );
-    }
-    let mut styles = HashMap::new();
-    for name in raw.keys() {
-        // The chain from the base down to the style (a cycle stops it).
-        let mut chain = Vec::new();
-        let mut current = Some(name.clone());
-        while let Some(n) = current {
-            if chain.contains(&n) || chain.len() > 16 {
-                break;
-            }
-            let Some((base, _, _)) = raw.get(&n) else {
-                break;
-            };
-            chain.push(n.clone());
-            current = base.clone();
-        }
-        let mut style = TextStyle::default();
-        for n in chain.iter().rev() {
-            let node = raw[n].1;
-            if let Some(block) = child(node, "blockAttr") {
-                if let Some(a) = block.attribute("text-align").filter(|a| *a != "inherit") {
-                    style.align = Some(a.to_owned());
-                }
-            }
-            if let Some(inline) = child(node, "inlineAttr") {
-                style.fmt = style.fmt.with_attrs(inline);
-            }
-        }
-        styles.insert(name.clone(), style);
-    }
-    TextStyles { styles }
-}
+/// Our default text size, in points: text of that size is written without a size.
+const DEFAULT_TEXT_PT: f64 = 10.0;
 
 fn paragraph_style(name: &str) -> Option<ParagraphStyle> {
     match name.to_ascii_lowercase().as_str() {
@@ -1516,7 +1455,26 @@ impl TextState<'_> {
     fn inlines(&mut self, node: Node, fmt: &Fmt, runs: &mut Vec<Run>) {
         for c in node.children() {
             if c.is_text() {
-                let text = c.text().unwrap_or("").replace(['\r', '\n'], "");
+                // A line break in the XML is its indentation, never text: the break goes with the
+                // spaces and tabs after it. Text breaks are `br` elements.
+                let raw = c.text().unwrap_or("").replace('\r', "");
+                let mut text = String::new();
+                for (i, line) in raw.split('\n').enumerate() {
+                    text.push_str(if i == 0 {
+                        line
+                    } else {
+                        line.trim_start_matches([' ', '\t'])
+                    });
+                }
+                if fmt.symbol {
+                    text = text
+                        .chars()
+                        .map(|ch| {
+                            super::mcd::symbol_font_char(ch)
+                                .map_or_else(|| ch.to_string(), str::to_owned)
+                        })
+                        .collect();
+                }
                 if !text.is_empty() {
                     runs.push(fmt.run(text, self.base_size));
                 }
@@ -1536,10 +1494,14 @@ impl TextState<'_> {
                 }
                 "tab" | "br" => runs.push(fmt.run(" ".into(), self.base_size)),
                 "f" => {
-                    if c.attribute("family").is_some() {
-                        self.style_dropped = true;
+                    let mut inner = fmt.with_attrs(c);
+                    if let Some(family) = c.attribute("family") {
+                        inner.symbol = family.eq_ignore_ascii_case("Symbol");
+                        if !inner.symbol {
+                            self.style_dropped = true;
+                        }
                     }
-                    self.inlines(c, &fmt.with_attrs(c), runs);
+                    self.inlines(c, &inner, runs);
                 }
                 "inlineAttr" => self.inlines(c, &fmt.with_attrs(c), runs),
                 "b" => self.inlines(
@@ -1642,14 +1604,13 @@ fn text_region(
     at: Placement,
     id: &str,
     page: &PageSetup,
-    styles: &TextStyles,
     definitions: &Definitions,
     report: &mut ImportReport,
 ) -> Option<DocumentRegion> {
     let element = source.primary?;
     let mut state = TextState {
         definitions,
-        base_size: styles.base_size(),
+        base_size: DEFAULT_TEXT_PT,
         math_issues: Vec::new(),
         style_dropped: false,
     };
@@ -1659,21 +1620,17 @@ fn text_region(
         .filter(|n| n.tag_name().name() == "p")
     {
         let style_name = p.attribute("style").unwrap_or("Normal");
-        let named = styles.styles.get(style_name).cloned().unwrap_or_default();
+        // A named style becomes ours of that name; the file's definition of a style is never
+        // copied, so a style we do not have is a Normal paragraph.
         let style = paragraph_style(style_name);
         if style.is_none() {
             state.style_dropped = true;
         }
-        // A heading keeps our heading look; any other style gives its character format.
-        let fmt = match style {
-            Some(ParagraphStyle::Normal) | None => named.fmt.clone(),
-            Some(_) => Fmt::default(),
-        };
+        let fmt = Fmt::default();
         let align = p
             .attribute("text-align")
             .filter(|a| *a != "inherit")
             .map(str::to_owned)
-            .or(named.align.clone())
             .unwrap_or_default();
         let mut runs = Vec::new();
         if p.attribute("list-style-type")
@@ -1709,9 +1666,12 @@ fn text_region(
         return None;
     }
     let full = element.attribute("use-page-width") == Some("true");
+    // A text drawn on one line (one paragraph, less than two lines of Normal text high) keeps no
+    // width of its own: our fonts are a little wider, and the width that held it would wrap it.
+    let one_line = rich.0.len() == 1 && attr_f64(source.region, "height").is_some_and(|h| h < 20.0);
     let width = attr_f64(source.region, "width")
         .map(round2)
-        .filter(|w| *w > 0.0 && *w < page.content_width() - 0.5);
+        .filter(|w| !one_line && *w > 0.0 && *w < page.content_width() - 0.5);
     let canonical = RichText::parse(&linear).print();
     Some(DocumentRegion::Text(TextRegion {
         id: id.to_owned(),

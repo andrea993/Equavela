@@ -713,6 +713,40 @@ else
             @test value_expr(run_symbolic(Add(Pw(x, N("2")), N("1")); keywords=Any[kw("factor")]))["type"] == "Add"
         end
 
+        @testset "Dirac delta δ_ℝ and Kronecker delta δ_ℤ" begin
+            t, s, n = V("t"), V("s"), V("n")
+            dirac(x) = Dict{String,Any}("type" => "Call", "callee" => Dict{String,Any}("type" => "Ident", "name" => nm("δ", "ℝ")),
+                "args" => Any[Dict{String,Any}("type" => "Expr", "expr" => x)])
+            kron(x) = Dict{String,Any}("type" => "Call", "callee" => Dict{String,Any}("type" => "Ident", "name" => nm("δ", "ℤ")),
+                "args" => Any[Dict{String,Any}("type" => "Expr", "expr" => x)])
+            text(value) = sprint(show, value)
+            # invlaplace of a polynomial gives impulses, written with δ_ℝ and d/dt
+            result = value_expr(run_symbolic(Add(Mul(N("3"), s), N("1")); keywords=Any[kw("invlaplace")]))
+            @test same(result, Add(Mul(N("3"), deriv("t", dirac(t))), dirac(t)))
+            @test !occursin("DiracDelta", text(result)) && occursin("Deriv", text(result)) && occursin("ℝ", text(result))
+            @test same(value_expr(run_symbolic(N("1"); keywords=Any[kw("invlaplace")])), dirac(t))
+            @test same(value_expr(run_symbolic(dirac(t); keywords=Any[kw("laplace")])), N("1"))
+            # the value at 0 stays unevaluated; elsewhere it is 0
+            @test occursin("ℝ", text(value_expr(run_symbolic(dirac(N("0"))))))
+            @test value_expr(run_symbolic(dirac(N("1")))) == N("0")
+            # sifting: ∫ t·δ_ℝ(t − 1/2) dt over [-1, 1] = 1/2
+            sift = Dict{String,Any}("type" => "Integral", "var" => Dict{String,Any}("name" => nm("t")),
+                "bounds" => Dict{String,Any}("lo" => Neg(N("1")), "hi" => N("1")), "algorithm" => nothing,
+                "body" => Mul(t, dirac(Sub(t, Div(N("1"), N("2"))))))
+            @test same(value_expr(run_symbolic(sift)), Div(N("1"), N("2")))
+            # a derivative of a scaled argument keeps its factor: δ_ℝ⁽¹⁾(2t) = (1/2)·d/dt δ_ℝ(2t)
+            result = value_expr(run_symbolic(deriv("t", dirac(Mul(N("2"), t)))))
+            @test same(result, deriv("t", dirac(Mul(N("2"), t))))
+            # δ_ℤ: 1 at 0, else 0; symbolic results keep the name
+            @test value_expr(run_symbolic(kron(N("0")))) == N("1")
+            @test value_expr(run_symbolic(kron(N("3")))) == N("0")
+            result = value_expr(run_symbolic(kron(n)))
+            @test result["type"] == "Call" && result["callee"]["name"] == nm("δ", "ℤ")
+            # the two-argument δ(m, n) stays as it is
+            result = value_expr(run_symbolic(call("δ", V("m"), n)))
+            @test result["type"] == "Call" && result["callee"]["name"] == nm("δ")
+        end
+
         @testset "calculus constructs" begin
             x = V("x")
             integral = Dict{String,Any}("type" => "Integral", "var" => Dict{String,Any}("name" => nm("x")),

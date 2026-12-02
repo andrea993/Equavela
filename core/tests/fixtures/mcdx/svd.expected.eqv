@@ -13,7 +13,7 @@ regions:
     math: |
       [s; U; V] := program
         [U; S; V] ← svd(A)
-        [S; U; Vᵀ]
+        [S; U; \conj(V)ᵀ]
   - id: r3
     page: 1
     at: [54, 132]
@@ -21,5 +21,5 @@ regions:
       F(M) := program
         [a; b; c] ← program
           [U; S; V] ← svd(M)
-          [S; U; Vᵀ]
+          [S; U; \conj(V)ᵀ]
         c

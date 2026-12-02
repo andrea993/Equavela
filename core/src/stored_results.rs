@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use crate::kernel::{BinaryDType, BinaryDescriptor, BinaryOrder};
 use crate::kernel_value::{KernelValue, MatrixStorage, BINARY_MATRIX_ELEMENT_THRESHOLD};
+use crate::project::DocumentId;
 use crate::session::{CellOutput, DisplayUnit, RegionFailure, RegionKey};
 
 /// The extension of a results file.
@@ -20,8 +21,10 @@ pub const EXTENSION: &str = "eqeval";
 pub const PROJECT_FOLDER: &str = ".equavela/results";
 
 const MAGIC: &[u8; 8] = b"EQEVAL\0\x01";
-/// The version of the header. A file of another version is ignored.
-const FORMAT: u32 = 1;
+/// The version of the header. A file of another version is ignored. Version 2 writes the document
+/// of each key relative to the worksheet's folder; version 1 wrote it absolute and is still read.
+const FORMAT: u32 = 2;
+const FORMATS_READ: [u32; 2] = [1, 2];
 
 /// The stored result of one region.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -72,8 +75,10 @@ pub fn results_path(worksheet: &Path, project: Option<&Path>) -> PathBuf {
     }
 }
 
-/// The bytes of a results file holding `entries`.
-pub fn encode(entries: &[StoredEntry]) -> Vec<u8> {
+/// The bytes of a results file holding `entries` of the worksheet `root`. The document of each key
+/// is written relative to the worksheet's folder, so the results still match when the worksheet and
+/// its includes are moved, copied or opened through another spelling of their path.
+pub fn encode(entries: &[StoredEntry], root: &DocumentId) -> Vec<u8> {
     let mut binary = Vec::new();
     let mut payloads: Vec<u8> = Vec::new();
     let entries: Vec<StoredEntry> = entries
@@ -90,6 +95,11 @@ pub fn encode(entries: &[StoredEntry]) -> Vec<u8> {
                     display_unit: display_unit.clone(),
                 },
                 error => error.clone(),
+            },
+            key: RegionKey {
+                document: DocumentId::new(&entry.key.document.relative_to(root))
+                    .unwrap_or_else(|_| entry.key.document.clone()),
+                ..entry.key.clone()
             },
             ..entry.clone()
         })
@@ -109,9 +119,10 @@ pub fn encode(entries: &[StoredEntry]) -> Vec<u8> {
     bytes
 }
 
-/// The entries of a results file. `Err` for a file that is not a results file of this format and
-/// version, or whose values are not valid.
-pub fn decode(bytes: &[u8]) -> Result<Vec<StoredEntry>, String> {
+/// The entries of a results file of the worksheet `root`, each key's document resolved against the
+/// worksheet's folder. `Err` for a file that is not a results file of this format and version, or
+/// whose values are not valid.
+pub fn decode(bytes: &[u8], root: &DocumentId) -> Result<Vec<StoredEntry>, String> {
     let rest = bytes
         .strip_prefix(MAGIC.as_slice())
         .ok_or("not a results file")?;
@@ -122,7 +133,7 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<StoredEntry>, String> {
     }
     let (header, mut data) = rest.split_at(length);
     let header: Header = serde_json::from_slice(header).map_err(|error| error.to_string())?;
-    if header.format != FORMAT || header.app != env!("CARGO_PKG_VERSION") {
+    if !FORMATS_READ.contains(&header.format) || header.app != env!("CARGO_PKG_VERSION") {
         return Err("results of another version".into());
     }
     let mut payloads = Vec::with_capacity(header.binary.len());
@@ -153,7 +164,17 @@ pub fn decode(bytes: &[u8]) -> Result<Vec<StoredEntry>, String> {
                 },
                 other => other,
             };
-            Ok(StoredEntry { state, ..entry })
+            let document = root
+                .resolve(entry.key.document.as_str())
+                .map_err(|error| error.to_string())?;
+            Ok(StoredEntry {
+                state,
+                key: RegionKey {
+                    document,
+                    ..entry.key
+                },
+                ..entry
+            })
         })
         .collect()
 }
@@ -313,24 +334,84 @@ mod tests {
                 },
             ),
         ];
-        let bytes = encode(&entries);
+        let root = DocumentId::new("/w/sheet.eqv").unwrap();
+        let bytes = encode(&entries, &root);
         // The real matrix travels as 600 doubles, not as JSON.
         assert!(bytes.len() < 600 * 8 + 600 * 40, "{} bytes", bytes.len());
-        assert_eq!(decode(&bytes).unwrap(), entries);
+        assert_eq!(decode(&bytes, &root).unwrap(), entries);
     }
 
     #[test]
     fn other_files_are_refused() {
-        assert!(decode(b"format: equavela-worksheet/3").is_err());
+        let root = DocumentId::new("/w/sheet.eqv").unwrap();
+        assert!(decode(b"format: equavela-worksheet/3", &root).is_err());
         let mut bytes = encode(&[entry(
             "a",
             StoredState::Value {
                 value: Some(KernelValue::real(1.0)),
                 display_unit: None,
             },
-        )]);
+        )], &root);
         bytes.truncate(bytes.len() - 3);
-        assert!(decode(&bytes).is_err());
+        assert!(decode(&bytes, &root).is_err());
+    }
+
+    #[test]
+    fn keys_follow_the_worksheet_to_another_folder() {
+        let value = StoredState::Value {
+            value: Some(KernelValue::real(1.0)),
+            display_unit: None,
+        };
+        let at = |document: &str| StoredEntry {
+            key: RegionKey {
+                document: DocumentId::new(document).unwrap(),
+                region_id: "r".into(),
+                instance: 1,
+            },
+            ..entry("r", value.clone())
+        };
+        // The worksheet and an include beside it in another folder: the file names them relatively.
+        let original = DocumentId::new("E:/Users/me/project/worksheets/notes.eqv").unwrap();
+        let bytes = encode(
+            &[at("E:/Users/me/project/worksheets/notes.eqv"), at("E:/Users/me/project/lib/x.eqv")],
+            &original,
+        );
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(!text.contains("Users"), "{text}");
+        // Opened from a copy elsewhere, the keys are the copy's documents.
+        let copy = DocumentId::new("/home/me/copy/worksheets/notes.eqv").unwrap();
+        let read = decode(&bytes, &copy).unwrap();
+        assert_eq!(read[0].key.document.as_str(), "/home/me/copy/worksheets/notes.eqv");
+        assert_eq!(read[1].key.document.as_str(), "/home/me/copy/lib/x.eqv");
+    }
+
+    #[test]
+    fn a_path_relative_to_a_worksheet_resolves_back() {
+        let base = DocumentId::new("E:/a/b/sheet.eqv").unwrap();
+        for (path, relative) in [
+            ("E:/a/b/sheet.eqv", "sheet.eqv"),
+            ("e:/a/b/c/inc.eqv", "c/inc.eqv"),
+            ("E:/a/lib/x.eqv", "../lib/x.eqv"),
+            ("D:/other/y.eqv", "D:/other/y.eqv"),
+        ] {
+            let document = DocumentId::new(path).unwrap();
+            assert_eq!(document.relative_to(&base), relative);
+            if relative != path {
+                assert_eq!(
+                    base.resolve(relative).unwrap().as_str().to_lowercase(),
+                    path.to_lowercase()
+                );
+            }
+        }
+        let unc = DocumentId::new("//server/share/p/sheet.eqv").unwrap();
+        assert_eq!(
+            DocumentId::new("//server/share/q/x.eqv").unwrap().relative_to(&unc),
+            "../q/x.eqv"
+        );
+        assert_eq!(
+            DocumentId::new("//other/share/q/x.eqv").unwrap().relative_to(&unc),
+            "//other/share/q/x.eqv"
+        );
     }
 
     #[test]

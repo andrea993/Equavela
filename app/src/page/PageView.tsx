@@ -127,7 +127,8 @@ type Props = {
   /** Click (without a drag) on a math region: edit it with the caret at the hit. */
   onEditRegion?: (id: string, hit: MathHit | null) => void;
   /** Pointer down on empty page space (leaves editing). */
-  onBackground?: () => void;
+  /** A press on the sheet leaves the edit; `crosshair` is where the press puts the crosshair. */
+  onBackground?: (crosshair?: Crosshair) => void;
   /** Mouse drag inside the math being edited, from the pressed node to the current one. */
   /** A drag inside the math being edited selects from `from` to `to`; `word` selects the name or
    *  number at `from`. */
@@ -788,15 +789,17 @@ export default function PageView({
    */
   const pressBackground = useCallback(
     (clientX: number, clientY: number, additive: boolean) => {
-      onBackground?.();
       const point = toSheet(clientX, clientY);
       const target = draft ? sheetToDraftPage(layout, point.x, point.y) : sheetToPage(layout, point.x, point.y);
       const printable = printableArea(setup);
-      onCrosshair({
+      const crosshair = {
         page: target.page,
         x: draft ? Math.max(0, snapToGrid(target.x)) : Math.min(Math.max(snapToGrid(target.x), printable.left), printable.right),
         y: draft ? Math.max(0, snapToGrid(target.y)) : Math.min(Math.max(snapToGrid(target.y), printable.top), printable.bottom),
-      });
+      };
+      // The edit that the press leaves ends with the crosshair at the press, not below the region.
+      onBackground?.(crosshair);
+      onCrosshair(crosshair);
       // The rubber band is the only selection of the gesture: a native text selection that starts here
       // would run on over every text between the press and the pointer, the header included.
       const next: Band = { x0: point.x, y0: point.y, x1: point.x, y1: point.y, additive };

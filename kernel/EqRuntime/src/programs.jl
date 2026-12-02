@@ -115,9 +115,9 @@
 # happened). `return` inside the `try` body is fine in Julia.
 #
 # Workworksheet level. An indexed assignment on the sheet (`x[2] := 7`) uses
-# `eq_sheet_setindex!`, which differs from the program form only by .
-# a defined scalar is an error. Inside programs a local scalar is promoted to
-# a 1x1 array.
+# `eq_sheet_setindex!`, which differs from the program form in one point: a
+# value that is not an array is replaced by a new array filled with 0. Inside
+# programs a local scalar is promoted to a 1x1 array.
 
 """
     eq_result(v)
@@ -208,10 +208,9 @@ eq_locate(exception::Exception, statement::Integer) =
     eq_sheet_setindex!(target, value, indices...)
 
 Indexed assignment at worksheet level (`x[i] := e`): like `eq_setindex!`, but a
-defined scalar target is an error. An undefined target is `nothing`.
+target that is not an array (a scalar, a string, a range) is redefined: the assignment
+starts from a new array filled with 0, as for an undefined target (`nothing`), and the
+old value is not kept.
 """
-function eq_sheet_setindex!(target, value, indices...)
-    target === nothing || target isa AbstractMatrix ||
-        eqerror("cannot assign an element of a scalar")
-    eq_setindex!(target, value, indices...)
-end
+eq_sheet_setindex!(target, value, indices...) =
+    eq_setindex!(target isa AbstractMatrix ? target : nothing, value, indices...)

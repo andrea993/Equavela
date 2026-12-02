@@ -514,7 +514,7 @@ function _compare_scalars(operation, left, right)
     left_string = left isa AbstractString
     right_string = right isa AbstractString
     left_string == right_string ||
-        eqerror("a comparison needs two values of the same type")
+        eqerror("only values of the same type can be ordered")
     if !left_string && (left isa AbstractMatrix || right isa AbstractMatrix)
         operation in _ORDERING && eqerror("nested arrays cannot be ordered")
         return _boolean(operation(left, right))
@@ -568,8 +568,13 @@ function _values_equal(left, right)
         isarr(left) && isarr(right) && size(left) == size(right) || return false
         return all(pair -> _values_equal(pair...), zip(left, right))
     end
-    _compare_scalars(==, left, right) == 1.0
+    _scalars_equal(left, right)
 end
+
+"Two scalars are equal; a string never equals a number. Only ordering needs one type."
+_scalars_equal(left, right) =
+    (left isa AbstractString) == (right isa AbstractString) &&
+    _compare_scalars(==, left, right) == 1.0
 
 eq_eq(left, right) = _boolean(_values_equal(left, right))
 eq_ne(left, right) = _boolean(!_values_equal(left, right))
@@ -616,7 +621,7 @@ eq_if(condition, then_branch::Function, else_branch::Function) =
 "`x ∈ v`: 1 if `x` equals an element of the array `v`."
 function eq_in(value, collection)
     isarr(collection) || eqerror("the right side of ∈ must be an array")
-    _boolean(any(element -> eq_true(_compare_scalars(==, value, element)), collection))
+    _boolean(any(element -> _scalars_equal(value, element), collection))
 end
 
 function eq_identity(size_value)

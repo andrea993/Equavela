@@ -50,7 +50,7 @@ import {
 import { calculationSettingEdits, calculationSettingsOf, clearCalculationSettings } from "./calculation/settings";
 import { clearLabelStyle, labelStyleEdits, labelStylesOf } from "./math/labels";
 import { guardWindowClose, type CloseGuard } from "./windowClose";
-import { activityOf, kernelOf, useWorkbench, type DocState, type MathHit } from "./workbench/useWorkbench";
+import { activityOf, kernelOf, useWorkbench, type Crosshair, type DocState, type MathHit } from "./workbench/useWorkbench";
 import { runningRegionOf } from "./workbench/runningRegion";
 import type { Inspection, RegionEntry, RegionKey, ViewRegion } from "./equavelaApi";
 import SidePanel, { PANEL_TABS, type PanelTab } from "./components/SidePanel";
@@ -90,7 +90,7 @@ import { Ribbon } from "./components/Ribbon";
 import { applyPlotCommand, isPlotCommand, ribbonContext } from "./workbench/commandContext";
 import { buildCommandItems, commandApplies, equationInsertionItems, REGION_INSERTIONS, type CommandItem } from "./catalog/commands";
 import { usePalettes } from "./workbench/usePalettes";
-import { applyPaletteAction } from "./catalog/run";
+import { applyPaletteAction, nameAction } from "./catalog/run";
 import type { PaletteAction } from "./catalog/palettes";
 import { handleKey } from "./editor/controller";
 import {
@@ -1908,6 +1908,12 @@ export default function Workbench({ backend }: { backend: Backend }) {
         case "newDocument":
           if (await actions.commitEdit()) void actions.create();
           return;
+        case "newFromTemplate":
+          if (await actions.commitEdit()) void actions.createFromTemplate();
+          return;
+        case "saveAsTemplate":
+          if (active && (await actions.commitEdit())) void actions.saveAsTemplate();
+          return;
         case "openDocument":
           if (await actions.commitEdit()) void actions.openWithDialog();
           return;
@@ -2344,8 +2350,8 @@ export default function Workbench({ backend }: { backend: Backend }) {
     (direction: 1 | -1) => actions.setZoom(stepZoom(state.zoom, direction)),
     [actions, state.zoom],
   );
-  const onBackground = useCallback(() => {
-    void actions.commitEdit();
+  const onBackground = useCallback((crosshair?: Crosshair) => {
+    void actions.commitEdit(crosshair);
   }, [actions]);
 
   const updateFromRibbon = useCallback(
@@ -3230,7 +3236,7 @@ export default function Workbench({ backend }: { backend: Backend }) {
           canInsert={active !== null}
           onInsert={(entry) => {
             setCatalogue(null);
-            runPaletteAction({ kind: "text", text: entry.name });
+            runPaletteAction(nameAction(entry.name));
           }}
           onClose={() => setCatalogue(null)}
         />
@@ -3433,6 +3439,7 @@ export default function Workbench({ backend }: { backend: Backend }) {
       {optionsDialog && (
         <OptionsDialog
           initial={settings}
+          onChooseTemplate={(current) => backend.chooseTemplateFile(S.options.templateChooseTitle, current ?? undefined)}
           onApply={(next) => {
             setOptionsDialog(false);
             void actions.setSettings(next);

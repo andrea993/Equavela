@@ -733,6 +733,7 @@ fn worksheet_diagnostics(session: &WorksheetSession) -> Vec<SessionDiagnostic> {
             document: session.root().clone(),
             region_id: String::new(),
             message,
+            missing: false,
         });
     }
     let Some(document) = session.project().document(session.root()) else {
@@ -758,6 +759,7 @@ fn worksheet_diagnostics(session: &WorksheetSession) -> Vec<SessionDiagnostic> {
                 document: document.id.clone(),
                 region_id: image.id.clone(),
                 message,
+                missing: false,
             });
         }
     }
@@ -3455,6 +3457,67 @@ impl Service {
         self.open_session(project, root, HashMap::new(), None)
     }
 
+    /// Creates a new untitled worksheet initialized from a template file (`.eqvt` or `.eqv`),
+    /// preserving its page setup, headers/footers, margins, document settings, and regions
+    /// without linking the new worksheet to the template path on disk.
+    pub fn new_worksheet_from_template(
+        self: &Arc<Self>,
+        path: &Path,
+    ) -> Result<OpenedWorksheet, CommandError> {
+        let text = std::fs::read_to_string(path).map_err(|error| {
+            CommandError::new(
+                "load",
+                format!("cannot read template `{}`: {error}", path.display()),
+            )
+        })?;
+        let number = self.next_id.load(Ordering::SeqCst);
+        let root = DocumentId::new(&format!("Untitled-{number}.eqv"))
+            .map_err(|error| CommandError::new("internal", error.to_string()))?;
+        let loaded = load_project_text(root, &text)?;
+        self.open_session(loaded.project, loaded.root, loaded.texts, None)
+    }
+
+    /// Writes a copy of the open worksheet `id` as a template file (`.eqvt`) without changing
+    /// the worksheet's own file path or dirty state.
+    pub fn save_worksheet_as_template(
+        self: &Arc<Self>,
+        id: &str,
+        path: &Path,
+    ) -> Result<String, CommandError> {
+        let path = if path.extension().is_none() {
+            path.with_extension("eqvt")
+        } else {
+            path.to_path_buf()
+        };
+        let worksheet = self.worksheet(id)?;
+        let document = {
+            let session = lock(&worksheet.session);
+            let root = session.root().clone();
+            session
+                .project()
+                .document(&root)
+                .expect("the root document is loaded")
+                .clone()
+        };
+        let text = write_document(&document)
+            .map_err(|error| CommandError::new("save", error.to_string()))?;
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| {
+                CommandError::new(
+                    "save",
+                    format!("cannot create `{}`: {error}", parent.display()),
+                )
+            })?;
+        }
+        write_file_atomic(&path, &text).map_err(|error| {
+            CommandError::new(
+                "save",
+                format!("cannot write template `{}`: {error}", path.display()),
+            )
+        })?;
+        Ok(slash_path(&path))
+    }
+
     /// Imports an .mcdx worksheet or an older `.xmcd`,
     /// chosen by the extension, as a new
     /// **untitled** worksheet: the file is only read, nothing is written next to it, and Save asks
@@ -3528,7 +3591,7 @@ impl Service {
         if let Some(file) = Self::results_file(&root, archive.is_some()) {
             if let Some(entries) = std::fs::read(&file)
                 .ok()
-                .and_then(|bytes| stored_results::decode(&bytes).ok())
+                .and_then(|bytes| stored_results::decode(&bytes, &root).ok())
             {
                 session.restore_results(entries);
             }
@@ -3598,7 +3661,7 @@ impl Service {
         if entries.is_empty() {
             return;
         }
-        let bytes = stored_results::encode(&entries);
+        let bytes = stored_results::encode(&entries, &worksheet.root);
         let written = file
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)
@@ -9968,7 +10031,7 @@ mod tests {
         let opened = service.new_worksheet().unwrap();
         let id = &opened.id;
         let added = service
-            .add_image_file(id, &dir.join("a.png"), 1, 54.0, 100.0)
+            .add_image_file(id, &dir.join("a.png"), 1, 56.69, 100.0)
             .unwrap();
         let region_id = added.edit.created.clone().unwrap();
         let image = |service: &Service| {
@@ -9999,7 +10062,7 @@ mod tests {
         assert_eq!(restored.label.as_deref(), Some("Original size"));
         assert_eq!(image(&service)["size"], json!([300.0, 150.0]));
         // Position and resource do not change, and one undo brings the dragged size back.
-        assert_eq!(image(&service)["x"], json!(54.0));
+        assert_eq!(image(&service)["x"], json!(56.69));
         assert_eq!(image(&service)["resource"], json!("img1"));
         service.undo(id).unwrap();
         assert_eq!(image(&service)["size"], json!([150.0, 75.0]));
@@ -10019,7 +10082,7 @@ mod tests {
             .unwrap();
         assert_eq!(replaced.removed_parts, 0);
         let region = image(&service);
-        assert_eq!(region["x"], json!(54.0));
+        assert_eq!(region["x"], json!(56.69));
         assert_eq!(region["y"], json!(100.0));
         assert_eq!(region["page"], json!(1));
         // 80 x 40 px = 60 x 30 pt: the new picture's natural size, the aspect ratio kept.
@@ -10290,6 +10353,50 @@ mod tests {
     /// GitHub : every open worksheet of a project is its own module of `Project`, also
     /// when two files of the project share a name (numbered in path order), on every platform.
     #[test]
+    fn stored_results_come_back_when_the_worksheet_is_opened_from_another_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        std::fs::create_dir_all(first.join("lib")).unwrap();
+        std::fs::write(
+            first.join("lib/inc.eqv"),
+            "format: equavela-worksheet/3\nregions:\n  - id: d\n    page: 1\n    at: [54, 72]\n    math: \"b := 2\"\n  - id: e\n    page: 1\n    at: [54, 100]\n    math: \"b =\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            first.join("sheet.eqv"),
+            "format: equavela-worksheet/3\nregions:\n  - id: i\n    page: 1\n    at: [54, 72]\n    include: lib/inc.eqv\n  - id: v\n    page: 1\n    at: [54, 120]\n    math: \"b + 1 =\"\n",
+        )
+        .unwrap();
+        let (service, events) = service(None);
+        service.set_environments_dir(temp.path().join("environments"));
+        let opened = service.open_worksheet(&first.join("sheet.eqv")).unwrap();
+        service.recalculate(&opened.id, true).unwrap();
+        collect_until(&events, "pass_finished");
+        // The results file is written as the pass ends, just after the event.
+        let results = first.join("sheet.eqeval");
+        let deadline = std::time::Instant::now() + Duration::from_secs(20);
+        while !results.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(results.exists());
+        service.close_worksheet(&opened.id).unwrap();
+
+        // The worksheet, its include and its results moved to another folder together.
+        let second = temp.path().join("second");
+        std::fs::rename(&first, &second).unwrap();
+        let reopened = service.open_worksheet(&second.join("sheet.eqv")).unwrap();
+        let value = reopened
+            .regions
+            .iter()
+            .find(|entry| entry.key.region_id == "v")
+            .map(|entry| entry.state.clone());
+        assert!(
+            matches!(value, Some(equavela_core::session::RegionState::Value { value: Some(_), .. })),
+            "{value:?}"
+        );
+    }
+
+    #[test]
     fn project_worksheets_are_modules_of_project() {
         if !julia_available() {
             eprintln!("skipping: julia is not on PATH");
@@ -10433,9 +10540,59 @@ regions:
         assert!(opened.view.regions.is_empty());
         assert_eq!(opened.view.page.size, "A4");
         service
-            .add_region(&opened.id, "math", 1, 54.0, 72.0, Some("x := 1"))
+            .add_region(&opened.id, "math", 1, 56.69, 56.69, Some("x := 1"))
             .unwrap();
         assert_eq!(full_results(&service, &opened.id).len(), 1);
+    }
+
+    #[test]
+    fn save_as_template_and_new_from_template_preserve_page_settings_and_regions() {
+        let (service, _events) = service(Some(PathBuf::from("no-such-julia")));
+        let opened = service.new_worksheet().unwrap();
+        let mut page = opened.view.page.clone();
+        page.margins = equavela_core::layout::Margins::uniform(42.0);
+        page.footer.right = "Page {page}".into();
+        service.set_page_setup(&opened.id, page).unwrap();
+        service
+            .set_calculation_settings(
+                &opened.id,
+                BTreeMap::from([
+                    ("ORIGIN".into(), Some("1".into())),
+                    ("TOL".into(), Some("1e-5".into())),
+                ]),
+            )
+            .unwrap();
+        service
+            .add_region(&opened.id, "text", 1, 42.0, 42.0, Some("Header note"))
+            .unwrap();
+
+        let dir = std::env::temp_dir().join(format!("equavela-tpl-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let tpl_path = dir.join("standard.eqvt");
+        let saved = service
+            .save_worksheet_as_template(&opened.id, &tpl_path)
+            .unwrap();
+        assert!(Path::new(&saved).is_file());
+        assert!(opened.root.as_str().starts_with("Untitled-"));
+
+        let from_tpl = service.new_worksheet_from_template(&tpl_path).unwrap();
+        assert!(from_tpl.root.as_str().starts_with("Untitled-"));
+        assert_ne!(from_tpl.id, opened.id);
+        assert_eq!(
+            from_tpl.view.page.margins,
+            equavela_core::layout::Margins::uniform(42.0)
+        );
+        assert_eq!(from_tpl.view.page.footer.right, "Page {page}");
+        assert_eq!(
+            from_tpl.view.settings.get("ORIGIN").map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            from_tpl.view.settings.get("TOL").map(String::as_str),
+            Some("1e-5")
+        );
+        assert_eq!(from_tpl.view.regions.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -11865,8 +12022,8 @@ regions: []
         let view = serde_json::to_value(full_view(&service, id)).unwrap();
         let block = view["regions"].as_array().unwrap().last().unwrap().clone();
         assert_eq!(block["full_width"], json!(true));
-        // Inserted with the crosshair at x = 99: the block starts at the left margin (54).
-        assert_eq!(block["x"], json!(54.0));
+        // Inserted with the crosshair at x = 99: the block starts at the left margin (56.69).
+        assert_eq!(block["x"], json!(56.69));
         assert_eq!(block["y"], json!(150.0));
         assert!(service.set_region_width(id, &region, Some(200.0)).is_err());
         // A drag moves it vertically only.
@@ -11886,7 +12043,7 @@ regions: []
         let block = view["regions"].as_array().unwrap().last().unwrap().clone();
         assert_eq!(
             (block["x"].clone(), block["y"].clone()),
-            (json!(54.0), json!(400.0))
+            (json!(56.69), json!(400.0))
         );
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }

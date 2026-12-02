@@ -17,11 +17,14 @@ export type AppSettings = {
   };
   /** The spell checker of the text regions. */
   spelling: { enabled: boolean };
+  /** Default worksheet template loaded by File > New worksheet. */
+  template: { defaultPath: string | null };
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
   autosave: { enabled: true, intervalSeconds: AUTOSAVE_DEFAULT_SECONDS },
   spelling: { enabled: true },
+  template: { defaultPath: null },
 };
 
 /** Clamps an interval to the allowed range; a non-number gives the default. */
@@ -34,6 +37,8 @@ export function clampInterval(value: unknown): number {
 /** A complete, valid settings object from anything (missing or wrong fields take the defaults). */
 export function sanitizeSettings(value: unknown): AppSettings {
   const autosave = (value as { autosave?: { enabled?: unknown; intervalSeconds?: unknown } } | null)?.autosave;
+  const rawTemplate = (value as { template?: { defaultPath?: unknown } } | null)?.template?.defaultPath;
+  const defaultPath = typeof rawTemplate === "string" && rawTemplate.trim() ? rawTemplate.trim() : null;
   return {
     autosave: {
       enabled: typeof autosave?.enabled === "boolean" ? autosave.enabled : DEFAULT_SETTINGS.autosave.enabled,
@@ -44,5 +49,6 @@ export function sanitizeSettings(value: unknown): AppSettings {
         ? Boolean((value as { spelling: { enabled: boolean } }).spelling.enabled)
         : true,
     },
+    template: { defaultPath },
   };
 }

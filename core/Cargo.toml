@@ -29,6 +29,9 @@ toml = "1"
 sha2 = "0.10"
 tempfile = "3"
 zip = { version = "9.2.2", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Converts the Windows metafile pictures of imported .mcd worksheets to SVG images. Pinned:
+# the crate is young, so a new version is taken only after it is checked.
+wmf-core = { version = "=0.1.2", default-features = false, features = ["svg"] }
 
 [dev-dependencies]
 proptest = "1"

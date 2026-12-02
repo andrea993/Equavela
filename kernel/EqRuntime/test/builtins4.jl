@@ -146,6 +146,17 @@ end
     @test eq_δ(2.0, 2.0) === 1.0
     @test eq_δ(2.0, 3.0) === 0.0
     @test_throws EqError eq_δ(2.5, 2.5)
+    @test eq_dirac(1.5) === 0.0
+    @test eq_dirac(eq_vec(-1, 2)) == eq_vec(0, 0)
+    @test eq_dirac(2.0u"s") == 0.0u"s^-1"
+    @test_throws EqError eq_dirac(0.0)
+    @test_throws EqError eq_dirac(0.0u"s")
+    @test_throws EqError eq_dirac(1.0 + 2.0im)
+    @test eq_kronecker0(0.0) === 1.0
+    @test eq_kronecker0(3.0) === 0.0
+    @test eq_kronecker0(eq_vec(-1, 0, 1)) == eq_vec(0, 1, 0)
+    @test_throws EqError eq_kronecker0(0.5)
+    @test_throws EqError eq_kronecker0(1.0u"m")
     @test eq_Φ(-1.0) === 0.0
     @test eq_Φ(2.0) === 1.0
     @test eq_Φ(0.0) === 0.5

@@ -654,9 +654,11 @@ function FileCommands(props: RibbonProps) {
     <>
       <Group title="Worksheet">
         {item("New worksheet", "newDocument", "newSheet")}
+        {item("New from template…", "newFromTemplate", "newSheet")}
         {item("Open worksheet…", "openDocument", "openSheet")}
         {item("Save worksheet", "save", "saveSheet", !props.hasDoc)}
         {item("Save worksheet as…", "saveAs", "saveAs", !props.hasDoc)}
+        {item("Save as template…", "saveAsTemplate", "saveAs", !props.hasDoc)}
         {item("Close worksheet", "closeDocument", "closeSheet", !props.hasDoc)}
       </Group>
       <Group title="Projects">

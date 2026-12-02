@@ -28,6 +28,7 @@ import {
   setYAxis,
   sharedX,
   shownAxes,
+  toggleHideAxisExpressions,
   usesRightAxis,
   withNewReferenceLine,
 } from "../plot/edit";
@@ -360,6 +361,18 @@ export function PlotTab({ section = "plot", context, onCommand, onPlotSpec, onPl
         {/* one toggle for the x axis and the left y axis, pressed while both cross. */}
         {command("plotToggleAxes", C.axesAtOrigin, "┼", spec.axes.x.position === "origin" && spec.axes.y.position === "origin")}
         {command("plotToggleGrid", C.showGrid, "▦", spec.axes.x.show_grid !== false && spec.axes.y.show_grid !== false)}
+        <ToolButton
+          label={P.hideXExpressions}
+          icon={<Icon>x̸</Icon>}
+          active={Boolean(spec.axes.x.hide_expressions)}
+          onClick={() => onPlotSpec(toggleHideAxisExpressions(spec, "x"))}
+        />
+        <ToolButton
+          label={P.hideYExpressions}
+          icon={<Icon>y̸</Icon>}
+          active={Boolean(spec.axes.y.hide_expressions)}
+          onClick={() => onPlotSpec(toggleHideAxisExpressions(spec, "y"))}
+        />
         <Field label={P.gridSpacing}>
           <select
             aria-label={P.gridSpacing}

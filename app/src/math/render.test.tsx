@@ -1010,6 +1010,14 @@ describe("an exponent on a tall base", () => {
     expect(pow!.querySelector(".fenced .frac")).not.toBeNull();
   });
 
+  it("puts the transpose sign of a matrix of several rows at its top right", () => {
+    const matrix = { type: "Matrix", rows: 2, cols: 1, cells: [num("1"), num("2")] };
+    const pow = renderStatement({ type: "ExprRegion", expr: { type: "Transpose", expr: matrix } }).querySelector(".pow.tall");
+    expect(pow).not.toBeNull();
+    expect(pow!.querySelector(":scope > .sup")?.textContent).toBe("T");
+    expect(renderStatement({ type: "ExprRegion", expr: { type: "Transpose", expr: ident("A") } }).querySelector(".pow")).toBeNull();
+  });
+
   it("keeps the ordinary raise for a base one line high", () => {
     expect(renderStatement(power(ident("x"))).querySelector(".pow")).toBeNull();
     expect(renderStatement(power({ type: "Paren", expr: { type: "Add", left: ident("x"), right: num("1") } })).querySelector(".pow")).toBeNull();

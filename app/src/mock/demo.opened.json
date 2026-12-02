@@ -303,7 +303,8 @@
     {
       "document": "/demo/demo.eqv",
       "region_id": "inc1",
-      "message": "included worksheet `/demo/libs/helpers.eqv` was not found"
+      "message": "included worksheet `/demo/libs/helpers.eqv` was not found",
+      "missing": true
     }
   ],
   "view": {

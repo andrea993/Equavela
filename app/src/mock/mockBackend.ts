@@ -415,6 +415,20 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
   const projectTextRecoveries = new Map<string, { root: string; path: string; text: string; saved: string; version: string; modified_ms: number }>();
   let unreadableProjectRecoveries = 0;
   let settings: AppSettings = clone(DEFAULT_SETTINGS);
+  const savedTemplates = new Map<string, DocumentView>();
+  const createFromTemplateView = (tpl: DocumentView): OpenedWorksheet => {
+    const number = counter + 1;
+    const root = `Untitled-${number}.eqv`;
+    const view: DocumentView = {
+      ...clone(tpl),
+      document: root,
+      can_undo: false,
+      can_redo: false,
+      undo_label: null,
+      redo_label: null,
+    };
+    return create({ id: "", root, regions: [], texts: [], diagnostics: [], view, revision: 0 });
+  };
   const recoveryKey = (root: string) =>
     /^([a-zA-Z]:)?[\/]/.test(root) ? `${root}.recovery` : `/mock-app-data/recovery/${root}.recovery`;
   const projectTextRecoveryKey = (root: string, path: string) =>
@@ -1437,6 +1451,9 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       return { ...clone(project), worksheet: null };
     },
     newWorksheet: async () => {
+      if (settings.template.defaultPath && savedTemplates.has(settings.template.defaultPath)) {
+        return createFromTemplateView(savedTemplates.get(settings.template.defaultPath)!);
+      }
       const number = counter + 1;
       const root = `Untitled-${number}.eqv`;
       const view: DocumentView = {
@@ -1453,6 +1470,19 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       // The mock sends whole states, never deltas: its revision is always 0.
       return create({ id: "", root, regions: [], texts: [], diagnostics: [], view, revision: 0 });
     },
+    newWorksheetFromTemplate: async (path) => {
+      const tpl = savedTemplates.get(path);
+      if (!tpl) throw { kind: "load", message: `cannot read template \`${path}\`` };
+      return createFromTemplateView(tpl);
+    },
+    saveWorksheetAsTemplate: async (id, path) => {
+      const doc = document(id);
+      const target = /\.[a-z0-9]+$/i.test(path) ? path : `${path}.eqvt`;
+      savedTemplates.set(target, clone(withHistory(doc)));
+      return target;
+    },
+    chooseTemplateFile: async () => null,
+    chooseSaveTemplatePath: async () => null,
     saveWorksheet: async (id) => {
       const doc = document(id);
       if (!/^([a-zA-Z]:)?[\/]/.test(doc.root)) throw { kind: "untitled", message: "the worksheet has no file yet: use Save As" };

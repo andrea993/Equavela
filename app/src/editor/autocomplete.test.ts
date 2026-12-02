@@ -6,8 +6,11 @@ import {
   completionPrefix,
   GIVEN_COMPLETION,
   completions,
+  nameAtFocus,
   type Completion,
 } from "./autocomplete";
+import { applyPaletteAction, nameAction } from "../catalog/run";
+import { toWire } from "./tree";
 import { sexpr } from "./tree";
 
 const catalog: Completion[] = [
@@ -101,5 +104,23 @@ describe("the Given keyword", () => {
     expect(offered.map((x) => x.name)).toContain("Given");
     const accepted = acceptCompletion(editor, GIVEN_COMPLETION);
     expect(sexpr(accepted.root)).toBe("Given");
+  });
+});
+
+describe("built-ins written with a literal subscript", () => {
+  const segments = (state: ReturnType<typeof initialState>) => (toWire(state.root) as unknown as { expr: { name: { segments: unknown } } }).expr.name.segments;
+
+  it("the catalogue inserts δ_ℝ as δ with the subscript ℝ, and F1 finds it", () => {
+    const inserted = applyPaletteAction(initialState(), nameAction("δ_ℝ"));
+    expect(segments(inserted)).toEqual([{ text: "δ", subscript: false }, { text: "ℝ", subscript: true }]);
+    expect(nameAtFocus(inserted)).toBe("δ_ℝ");
+    // A name with `_` as a character stays one plain name.
+    expect(nameAction("READ_IMAGE")).toEqual({ kind: "text", text: "READ_IMAGE" });
+  });
+
+  it("accepting the completion types the subscript", () => {
+    const typed = typeText(initialState(), "δ");
+    const accepted = acceptCompletion({ ...typed }, { name: "δ_ℤ", kind: "builtin" });
+    expect(segments(accepted)).toEqual([{ text: "δ", subscript: false }, { text: "ℤ", subscript: true }]);
   });
 });

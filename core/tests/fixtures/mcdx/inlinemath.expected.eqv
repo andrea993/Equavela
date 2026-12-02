@@ -7,13 +7,13 @@ regions:
     page: 1
     at: [36, 86.17]
     text:
-      width: 300
+      width: 324
       text: "**Total seen at **$a$ \n\n$b := 2·a =$$V@unit$"
   - id: r2
     page: 1
     at: [36, 142.87]
     text:
-      width: 300
+      width: 324
       text: "With $a := 3$ and  $a + 1 =$"
   - id: r3
     page: 1

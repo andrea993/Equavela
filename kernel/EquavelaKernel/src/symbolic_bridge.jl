@@ -184,6 +184,8 @@ function _install_builtins!()
     BUILTINS["mhyper"] = (a, b, x) -> sp.hyper(pylist((a,)), pylist((b,)), x)
     BUILTINS["Φ"] = (x,) -> sp.Heaviside(x)
     BUILTINS["δ"] = (m, n) -> sp.KroneckerDelta(m, n)
+    BUILTINS["δ_ℝ"] = (t,) -> sp.DiracDelta(t)
+    BUILTINS["δ_ℤ"] = (n,) -> sp.KroneckerDelta(n, sp.Integer(0))
     BUILTINS["max"] = (args...) -> sp.Max(args...)
     BUILTINS["min"] = (args...) -> sp.Min(args...)
     BUILTINS["mod"] = (a, b) -> sp.Mod(a, b)
@@ -653,6 +655,13 @@ binary(kind, a, b) = node(kind; left=a, right=b, split=false)
 binary_plain(kind, a, b) = node(kind; left=a, right=b)
 call_node(name, args) = node("Call"; callee=const_ident(name),
     args=Any[Dict{String,Any}("type" => "Expr", "expr" => a) for a in args])
+"A name with one literal subscript, `δ_ℝ`."
+subscript_name(base, sub) = Dict{String,Any}(
+    "segments" => Any[Dict{String,Any}("text" => String(base), "subscript" => false),
+        Dict{String,Any}("text" => String(sub), "subscript" => true)],
+    "label" => nothing)
+subscript_call_node(base, sub, args) = node("Call"; callee=ident_node(subscript_name(base, sub)),
+    args=Any[Dict{String,Any}("type" => "Expr", "expr" => a) for a in args])
 imag_node(text) = node("Imag"; text=String(text), symbol="i")
 
 pyname(e) = pyconvert(String, pytype(e).__name__)
@@ -877,6 +886,13 @@ end
 
 function other_expr(ctx::Context, e, name::String)
     args = pyhasattr(e, "args") ? sympy_list(e.args) : Py[]
+    if name == "DiracDelta" && 1 <= length(args) <= 2
+        return dirac_expr(ctx, args)
+    elseif name == "KroneckerDelta" && length(args) == 2
+        pytruth(args[2] == sp.Integer(0)) && return subscript_call_node("δ", "ℤ", Any[to_expr(ctx, args[1])])
+        pytruth(args[1] == sp.Integer(0)) && return subscript_call_node("δ", "ℤ", Any[to_expr(ctx, args[2])])
+        return call_node("δ", Any[to_expr(ctx, a) for a in args])
+    end
     if name == "beta" && length(args) == 2
         return beta_expr(ctx, args[1], args[2])
     elseif name == "betainc" && length(args) == 4
@@ -959,6 +975,29 @@ function other_expr(ctx::Context, e, name::String)
         return generic_call(ctx, pyconvert(String, e.func.__name__), args)
     end
     return generic_call(ctx, name, args)
+end
+
+"""
+SymPy's `DiracDelta(x)` is `δ_ℝ(x)`; its k-th derivative `DiracDelta(x, k)` is written as the
+derivative `dᵏ/dtᵏ δ_ℝ(x)` of the variable `t` of `x`, scaled by `c⁻ᵏ` when `x = c·t + b`.
+"""
+function dirac_expr(ctx::Context, args)
+    x = args[1]
+    delta = subscript_call_node("δ", "ℝ", Any[to_expr(ctx, x)])
+    order = length(args) == 2 ? pyconvert(Int, args[2]) : 0
+    order == 0 && return delta
+    variables = sympy_list(sp.Tuple(x.free_symbols...))
+    if length(variables) == 1
+        variable = variables[1]
+        slope = sp.diff(x, variable)
+        if pytruth(sp.diff(slope, variable) == sp.Integer(0))
+            derivative = node("Deriv"; var=ident_binder(ctx, variable),
+                order=order == 1 ? nothing : num_node(string(order)), body=delta)
+            pytruth(slope == sp.Integer(1)) && return derivative
+            return binary_plain("Mul", to_expr(ctx, sp.Pow(slope, sp.Integer(-order))), derivative)
+        end
+    end
+    return subscript_call_node("δ", "ℝ", Any[num_node(string(order)), to_expr(ctx, x)])
 end
 
 function generic_call(ctx::Context, name::AbstractString, args)

@@ -12,18 +12,16 @@ regions:
   - id: r1
     page: 1
     at: [102, 72]
-    text:
-      width: 200
-      text: "{style=heading1}Titolo"
+    text: "{style=heading1}Titolo"
   - id: r2
     page: 1
     at: [102, 102]
     text:
-      width: 300
+      width: 324
       text: |
         Testo **grassetto**,  {size=12}*corsivo*{size} e {color=#ff0000}rosso{color} con $x_0 := 2$ in linea.
 
-        {align=center}*Nota centrata*
+        Nota centrata
   - id: r3
     page: 1
     at: [102, 152]

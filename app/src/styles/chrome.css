@@ -1370,21 +1370,74 @@ textarea {
   color: var(--error);
 }
 
-/* The page setup dialog and its header and footer section: a label and the three slots
-   of one line on a row of their own. */
+/* The page setup dialog and its header and footer section: aligned grids for paper,
+   margins, and the fixed-label header/footer rows. */
 .dialog.page-setup {
-  width: 560px;
+  width: min(600px, calc(100vw - 32px));
+}
+
+.dialog.page-setup label {
+  min-width: 0;
+}
+
+.dialog.page-setup input,
+.dialog.page-setup select {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+}
+
+.dialog.page-setup .page-paper-row {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin-bottom: 10px;
+}
+
+.dialog.page-setup .page-size-row {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.dialog.page-setup .page-margins-row {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.dialog.page-setup .dialog-help {
+  margin: 0 0 8px;
+  font-size: 12px;
+  color: var(--chrome-muted);
 }
 
 .dialog .dialog-row.chrome-row {
-  grid-template-columns: auto 1fr 1fr 1fr;
+  grid-template-columns: 64px repeat(3, minmax(0, 1fr));
   align-items: end;
+  margin-bottom: 8px;
+}
+
+.dialog .dialog-row.chrome-insert-row {
+  align-items: center;
+  margin-top: 4px;
+  margin-bottom: 0;
 }
 
 .dialog .dialog-label {
   align-self: center;
   font-size: 12px;
   color: var(--chrome-muted);
+  white-space: nowrap;
+}
+
+.dialog.options-dialog {
+  width: min(500px, calc(100vw - 32px));
+}
+
+.dialog.options-dialog .template-picker-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.dialog.options-dialog .template-picker-row input {
+  flex: 1 1 auto;
+  min-width: 0;
 }
 
 .dialog.import-report {
