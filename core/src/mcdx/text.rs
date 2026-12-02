@@ -339,9 +339,9 @@ mod tests {
     #[test]
     fn a_paragraph_without_runs_keeps_its_text() {
         let (text, outcome) = convert_xaml(
-            "<Paragraph>Issued by A. Drius</Paragraph>\n<Paragraph>\n  <Bold>bold</Bold> plain\n</Paragraph>",
+            "<Paragraph>Issued by J. Smith</Paragraph>\n<Paragraph>\n  <Bold>bold</Bold> plain\n</Paragraph>",
         );
-        assert_eq!(text.print(), "Issued by A. Drius\n\n**bold** plain");
+        assert_eq!(text.print(), "Issued by J. Smith\n\n**bold** plain");
         assert!(!outcome.style_dropped);
     }
 

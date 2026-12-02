@@ -734,7 +734,7 @@ fn mcdx_header_and_footer_regions_become_the_page_lines() {
     assert_eq!(page.header.right, "Sheet 1");
     assert_eq!(
         page.footer.left,
-        "Issued by A. Drius Uncontrolled when printed"
+        "Issued by J. Smith Uncontrolled when printed"
     );
     assert_eq!(page.footer.center, "{page}");
     // The unknown field keeps the text the reference application saved, in x order before the date field.
