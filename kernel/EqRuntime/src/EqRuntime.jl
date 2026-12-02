@@ -18,6 +18,10 @@ export DEFAULT_ORIGIN,
     ORIGIN,
     OpaqueHandle,
     decode_value,
+    state_bytes,
+    state_table,
+    state_value,
+    state_values,
     encode_value,
     eq_abs,
     eq_unit,
@@ -893,6 +897,7 @@ include("calculus.jl")
 include("programs.jl")
 include("fastpaths.jl")
 include("interop.jl")
+include("state.jl")
 include("precompile.jl")
 
 end # module

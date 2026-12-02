@@ -1670,9 +1670,9 @@ fn stored_results_show_again_until_a_region_changes() {
     ];
     let mut first = session(Arc::clone(&kernel), &math);
     first.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
-    let root = first.stored_results()[0].key.document.clone();
+    let root = first.stored_results().entries[0].key.document.clone();
     let stored = decode(&encode(&first.stored_results(), &root), &root).unwrap();
-    assert_eq!(stored.len(), math.len());
+    assert_eq!(stored.entries.len(), math.len());
 
     let reopened = session(Arc::clone(&kernel), &math);
     assert_eq!(reopened.restore_results(stored.clone()), math.len());
@@ -1689,6 +1689,116 @@ fn stored_results_show_again_until_a_region_changes() {
         "{:?}",
         pending[2].state
     );
+}
+
+#[test]
+fn a_reopened_worksheet_binds_its_stored_state_instead_of_calculating() {
+    use equavela_core::stored_results::{decode, encode, StoredState};
+    let Some(kernel) = kernel() else { return };
+    // A random number shows whether a region was calculated again or restored.
+    let math = [
+        ("r", "r := rnd(1)"),
+        ("rv", "r = "),
+        ("m", "m := [1, 2; 3, 4]·r"),
+        ("i", "i := 0..3"),
+        ("f", "f(x) := x·r"),
+    ];
+    let mut first = session(Arc::clone(&kernel), &math);
+    recalc(&mut first, RecalcMode::Changed);
+    let stored_r = real(&state(&first, "rv"));
+    let results = first.stored_results();
+    let root = results.entries[0].key.document.clone();
+    let stored = decode(&encode(&results, &root), &root).unwrap();
+    let restore = |id: &str| {
+        stored
+            .entries
+            .iter()
+            .find(|entry| entry.key.region_id == id)
+            .and_then(|entry| entry.restore.clone())
+    };
+    assert_eq!(restore("r").unwrap().bindings.len(), 1);
+    assert_eq!(restore("i").unwrap().bindings.len(), 1);
+    assert!(restore("f").unwrap().code);
+    // The value shown by `r =` is the one `r` is bound to: the table holds it once.
+    let rv = stored
+        .entries
+        .iter()
+        .find(|e| e.key.region_id == "rv")
+        .unwrap();
+    assert!(matches!(
+        rv.state,
+        StoredState::Value { value_ref: Some(index), .. } if index == restore("r").unwrap().bindings[0].1
+    ));
+
+    // Reopened with two regions more: the stored ones are bound, the new ones read them.
+    let mut more = math.to_vec();
+    more.push(("u", "f(1) = "));
+    more.push(("mv", "m = "));
+    let mut reopened = session(Arc::clone(&kernel), &more);
+    assert_eq!(reopened.restore_results(stored), math.len());
+    let (events, reset) = recalc(&mut reopened, RecalcMode::Changed);
+    assert!(reset);
+    assert!(!events.is_empty());
+    assert_eq!(real(&state(&reopened, "rv")), stored_r);
+    assert_eq!(real(&state(&reopened, "u")), stored_r);
+    match state(&reopened, "mv") {
+        RegionState::Value {
+            value: Some(KernelValue::Matrix { storage, .. }),
+            ..
+        } => {
+            let equavela_core::kernel_value::MatrixStorage::Inline { values } = storage else {
+                panic!("inline matrix expected")
+            };
+            assert_eq!(values[0], KernelValue::real(stored_r));
+        }
+        other => panic!("{other:?}"),
+    }
+    // Ctrl+F5 calculates everything again: a new random number.
+    recalc(&mut reopened, RecalcMode::All);
+    assert_ne!(real(&state(&reopened, "rv")), stored_r);
+}
+
+#[test]
+fn a_reopened_worksheet_keeps_its_symbolic_results_without_loading_the_symbolic_engine() {
+    use equavela_core::stored_results::{decode, encode};
+    let Some(kernel) = kernel() else { return };
+    let math = [("g", "g(x) := ⅆ[x] x^3 →"), ("d", "ⅆ[x] x^2·sin(x) →")];
+    let mut first = session(Arc::clone(&kernel), &math);
+    recalc(&mut first, RecalcMode::Changed);
+    let symbolic = |session: &WorksheetSession, id: &str| match state(session, id) {
+        RegionState::Value {
+            value: Some(value @ KernelValue::Symbolic { .. }),
+            ..
+        } => Some(value),
+        _ => None,
+    };
+    let Some(stored_d) = symbolic(&first, "d") else {
+        eprintln!("skipping: the symbolic engine is not available");
+        return;
+    };
+    let results = first.stored_results();
+    let root = results.entries[0].key.document.clone();
+    let stored = decode(&encode(&results, &root), &root).unwrap();
+    assert!(stored.entries.iter().all(|entry| entry.restore.is_some()));
+
+    // A kernel of its own, with the background warm-up on: it stays idle only if nothing asks
+    // for the symbolic engine.
+    let mut config = KernelConfig::new(repo_root().join("kernel/EquavelaKernel"));
+    config.startup_timeout = Duration::from_secs(180);
+    let fresh = Arc::new(KernelManager::new(config));
+    let mut more = math.to_vec();
+    more.push(("g2", "g(2) = "));
+    let mut reopened = session(Arc::clone(&fresh), &more);
+    assert_eq!(reopened.restore_results(stored), math.len());
+    let (events, reset) = recalc(&mut reopened, RecalcMode::Changed);
+    assert!(reset);
+    assert!(!events.is_empty());
+    assert_eq!(symbolic(&reopened, "d"), Some(stored_d));
+    assert!(symbolic(&reopened, "g").is_some());
+    // The definition generated from the stored result is usable in numeric regions.
+    assert_eq!(real(&state(&reopened, "g2")), 12.0);
+    assert_eq!(fresh.symbolic_status().unwrap().state, "idle");
+    fresh.shutdown();
 }
 
 #[test]
