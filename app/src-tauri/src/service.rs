@@ -3589,11 +3589,11 @@ impl Service {
             .set_trusted(!is_absolute_path(root.as_str()) || self.is_trusted_path(root.as_str()));
         // The results of the last calculation, as long as the regions still calculate the same.
         if let Some(file) = Self::results_file(&root, archive.is_some()) {
-            if let Some(entries) = std::fs::read(&file)
+            if let Some(results) = std::fs::read(&file)
                 .ok()
                 .and_then(|bytes| stored_results::decode(&bytes, &root).ok())
             {
-                session.restore_results(entries);
+                session.restore_results(results);
             }
         }
         let results = session.results();
@@ -3655,13 +3655,13 @@ impl Service {
         let Ok(session) = worksheet.session.try_lock() else {
             return;
         };
-        let entries = session.stored_results();
+        let results = session.stored_results();
         drop(session);
         // A worksheet that was never calculated has nothing to keep: no file is created for it.
-        if entries.is_empty() {
+        if results.entries.is_empty() {
             return;
         }
-        let bytes = stored_results::encode(&entries, &worksheet.root);
+        let bytes = stored_results::encode(&results, &worksheet.root);
         let written = file
             .parent()
             .map_or(Ok(()), std::fs::create_dir_all)

@@ -176,6 +176,15 @@ describe("statements of the demo worksheet", () => {
     expect(css).toMatch(/\.frac > \.bar-wrap > \.bar\s*\{/);
   });
 
+  it("aligns a program on the baseline of its first line, whatever is taller beside it", async () => {
+    const { readFileSync } = await import("node:fs");
+    const css = readFileSync(`${process.cwd()}/src/styles/math.css`, "utf8");
+    const rule = /\.prog,\s*\.prog-body\s*\{([^}]*)\}/.exec(css)?.[1] ?? "";
+    expect(rule).toMatch(/display\s*:\s*inline-flex/);
+    expect(rule).toMatch(/flex-direction\s*:\s*column/);
+    expect(rule).toMatch(/vertical-align\s*:\s*baseline/);
+  });
+
   it("breaks the line at an equation break, the operator first, inside its fence", () => {
     const id = (name: string) => ({ type: "Ident", name: { segments: [{ text: name, subscript: false }] } });
     // a·(b - c + d), broken before `-` and before `+`.

@@ -16,10 +16,19 @@ const SHEET_NAMES = Dict{String,Symbol}()
 # Names a worksheet no longer has: Project clears them on the next update.
 const _RETIRED_NAMES = Set{Symbol}()
 
+# The value each region of a worksheet showed in its last calculation, by region id: a snapshot of
+# the worksheet's state stores it with the names the regions bound.
+const RESULT_OBJECTS = Dict{String,Dict{String,Any}}()
+# The values of a stored state loaded for restoring a worksheet, by worksheet id.
+const LOADED_STATE = Dict{String,Vector{Any}}()
+
+_result_objects(key::AbstractString) = get!(Dict{String,Any}, RESULT_OBJECTS, String(key))
+
 function worksheet_module(name::AbstractString; reset::Bool=false, module_name=nothing)
     key = String(name)
     if reset || !haskey(WORKSHEETS, key)
         reset && release_handles!(key)
+        delete!(RESULT_OBJECTS, key)
         _MODULE_COUNTER[] += 1
         symbol = module_name === nothing ? Symbol("Worksheet", _MODULE_COUNTER[]) : Symbol(module_name)
         mod = Module(symbol)
@@ -187,15 +196,17 @@ function _captured(f)
     return result, fetch(reader)
 end
 
-function _evaluate_region(mod::Module, region, descriptors, payloads)
+function _evaluate_region(mod::Module, region, descriptors, payloads, worksheet::AbstractString)
+    restore = _field(region, :restore)
+    restore === nothing || return _restore_region(mod, region, restore, worksheet)
     capture = _field(region, :capture, false) === true
-    capture || return _evaluate_region_plain(mod, region, descriptors, payloads)
+    capture || return _evaluate_region_plain(mod, region, descriptors, payloads, worksheet)
     started = time()
     trace = Ref{Any}(nothing)
     # In the latest world, as an uncaptured region runs: names an earlier cell defined are
     # current here (Julia 1.12 world age).
     entry, output = _captured() do
-        Base.invokelatest(_evaluate_region_plain, mod, region, descriptors, payloads; trace)
+        Base.invokelatest(_evaluate_region_plain, mod, region, descriptors, payloads, worksheet; trace)
     end
     entry["output"] = _limited(output)
     entry["duration"] = time() - started
@@ -205,9 +216,11 @@ function _evaluate_region(mod::Module, region, descriptors, payloads)
     return entry
 end
 
-function _evaluate_region_plain(mod::Module, region, descriptors, payloads; trace=nothing)
+function _evaluate_region_plain(mod::Module, region, descriptors, payloads, worksheet::AbstractString; trace=nothing)
     id = String(region.id)
     entry = Dict{String,Any}("id" => id)
+    shown = _result_objects(worksheet)
+    delete!(shown, id)
     try
         code = _field(region, :code)
         code === nothing || isempty(code) || _eval_text(mod, String(code))
@@ -224,6 +237,7 @@ function _evaluate_region_plain(mod::Module, region, descriptors, payloads; trac
             end
         end
         entry["status"] = "ok"
+        encoded === nothing || (shown[id] = result)
         display_unit = _field(region, :display_unit)
         if encoded !== nothing && display_unit !== nothing && !isempty(display_unit)
             # A unit override: the value stays in SI, the unit goes with the result.
@@ -246,12 +260,135 @@ function _evaluate_region_plain(mod::Module, region, descriptors, payloads; trac
         end
     catch exception
         exception isa InterruptException && rethrow()
+        delete!(shown, id)
         entry["status"] = "error"
         entry["error"] = _region_error(exception)
         # In the latest world: the trace names functions the cell itself just defined.
         trace === nothing || (trace[] = Base.invokelatest(_user_trace))
     end
     return entry
+end
+
+# A worksheet name a stored state may bind: a versioned sheet identifier, never a name of the
+# module's own (`EqRuntime`, `Project`) or of Julia.
+_state_name(name) = name isa AbstractString && occursin(r"_v\d+$", name) && _plain_name(name)
+
+_state_index(index, table) =
+    index isa Integer && 0 <= index < length(table) ? table[index+1] :
+    throw(EqError("the stored state of this region is not valid"))
+
+# A region restored from the stored state: its names are bound to the stored values instead of
+# being calculated, and a region that defines functions runs its code (a definition calculates
+# nothing). Its shown value stays the stored one: nothing is sent back but the status.
+function _restore_region(mod::Module, region, restore, worksheet::AbstractString)
+    id = String(region.id)
+    entry = Dict{String,Any}("id" => id)
+    shown = _result_objects(worksheet)
+    delete!(shown, id)
+    try
+        table = get(LOADED_STATE, String(worksheet), nothing)
+        table === nothing && throw(EqError("the stored state of this worksheet is not loaded"))
+        bindings = _field(restore, :bindings, [])
+        bindings isa AbstractVector || throw(EqError("the stored state of this region is not valid"))
+        for binding in bindings
+            binding isa AbstractVector && length(binding) == 2 && _state_name(binding[1]) ||
+                throw(EqError("the stored state of this region is not valid"))
+            value = _state_index(binding[2], table)
+            Core.eval(mod, Expr(:global, Expr(:(=), Symbol(binding[1]), QuoteNode(value))))
+        end
+        code = _field(region, :code)
+        code === nothing || isempty(code) || _eval_text(mod, String(code))
+        result = _field(restore, :result)
+        result === nothing || (shown[id] = _state_index(result, table))
+        entry["status"] = "restored"
+    catch exception
+        exception isa InterruptException && rethrow()
+        entry["status"] = "error"
+        entry["error"] = _region_error(exception)
+    end
+    return entry
+end
+
+"""
+Loads (one binary payload: a table of state values) or forgets (no payload) the stored state a
+worksheet's next regions are restored from.
+"""
+function state_load_request(params, binaries)
+    name = _field(params, :worksheet)
+    name isa AbstractString && !isempty(name) ||
+        throw(KernelFailure(-32602, "`worksheet` must be a non-empty string"))
+    if isempty(binaries)
+        delete!(LOADED_STATE, String(name))
+        return Dict{String,Any}("values" => 0)
+    end
+    length(binaries) == 1 || throw(KernelFailure(-32602, "the state is one binary payload"))
+    values = try
+        state_values(binaries[1])
+    catch exception
+        exception isa ArgumentError || rethrow()
+        throw(KernelFailure(-32602, "invalid state: " * exception.msg))
+    end
+    LOADED_STATE[String(name)] = values
+    return Dict{String,Any}("values" => length(values))
+end
+
+"""
+The state of a worksheet: for each region, the value each name it defines is bound to and the
+value it showed, as indices into one table of state values (the binary payload). A value held by
+several names or shown by several regions is written once. A name bound to a function is marked as
+such; a name that is not bound, or whose value has no state bytes, is marked as missing.
+"""
+function state_snapshot_request(params)
+    name = _field(params, :worksheet)
+    name isa AbstractString && !isempty(name) ||
+        throw(KernelFailure(-32602, "`worksheet` must be a non-empty string"))
+    regions = _field(params, :regions)
+    regions isa AbstractVector ||
+        throw(KernelFailure(-32602, "`regions` must be an array"))
+    mod = get(WORKSHEETS, String(name), nothing)
+    shown = get(RESULT_OBJECTS, String(name), Dict{String,Any}())
+    table = Vector{UInt8}[]
+    indices = IdDict{Any,Union{Int,Nothing}}()
+    function index_of(value)
+        get!(indices, value) do
+            bytes = state_bytes(value)
+            bytes === nothing && return nothing
+            push!(table, bytes)
+            length(table) - 1
+        end
+    end
+    out = Dict{String,Any}[]
+    for region in regions
+        id = _field(region, :id)
+        defined = _field(region, :defined, [])
+        id isa AbstractString && defined isa AbstractVector ||
+            throw(KernelFailure(-32602, "every region needs a string `id` and a `defined` array"))
+        bindings = Dict{String,Any}[]
+        for ident in defined
+            ident isa AbstractString || continue
+            binding = Dict{String,Any}("name" => String(ident))
+            symbol = Symbol(ident)
+            if mod === nothing || !Base.invokelatest(isdefined, mod, symbol)
+                binding["missing"] = true
+            else
+                value = Base.invokelatest(getglobal, mod, symbol)
+                if value isa Function
+                    binding["function"] = true
+                else
+                    index = index_of(value)
+                    index === nothing ? (binding["missing"] = true) : (binding["value"] = index)
+                end
+            end
+            push!(bindings, binding)
+        end
+        entry = Dict{String,Any}("id" => String(id), "bindings" => bindings)
+        haskey(shown, String(id)) && (entry["result"] = index_of(shown[String(id)]))
+        push!(out, entry)
+    end
+    bytes = state_table(table)
+    descriptor = Dict{String,Any}(
+        "bytes" => length(bytes), "dtype" => "u8", "shape" => [length(bytes)], "order" => "column-major")
+    return BinaryResult(Dict{String,Any}("regions" => out), [descriptor], [bytes])
 end
 
 # The project module files load once per kernel into one shared module: the
@@ -485,7 +622,7 @@ function evaluate_request(params, context)
         total = length(regions)
         step = max(1, total ÷ 100)
         for (index, region) in enumerate(regions)
-            push!(results, _evaluate_region(mod, region, descriptors, payloads))
+            push!(results, _evaluate_region(mod, region, descriptors, payloads, String(name)))
             if index % step == 0 || index == total
                 progress!(context; fraction=index / total, message=String(region.id))
             end
@@ -510,6 +647,8 @@ function discard_request(params)
         throw(KernelFailure(-32602, "`worksheet` must be a string"))
     key = String(name)
     delete!(WORKSHEETS, key)
+    delete!(RESULT_OBJECTS, key)
+    delete!(LOADED_STATE, key)
     release_handles!(key)
     retired = pop!(SHEET_NAMES, key, nothing)
     retired === nothing || push!(_RETIRED_NAMES, retired)

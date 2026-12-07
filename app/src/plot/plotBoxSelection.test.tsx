@@ -170,6 +170,10 @@ describe("box geometry (stylesheet contract; jsdom does not apply the stylesheet
     expect(limit).toMatch(/background\s*:\s*#fff/);
   });
 
+  it("leaves the whole x row to the x expressions outside edit mode, so a narrow plot does not clip them", () => {
+    expect(declarations(".plot-region:not(.editing) .plot-slots.x .plot-slot.limit")).toMatch(/display\s*:\s*none/);
+  });
+
   it("makes every box at least 24 px wide and 20 px high, filled by its math, so an empty box is a usable target", () => {
     const box = declarations(".plot-slot");
     expect(Number(/min-width\s*:\s*(\d+)px/.exec(box)?.[1])).toBeGreaterThanOrEqual(24);

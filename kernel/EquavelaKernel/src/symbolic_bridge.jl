@@ -321,7 +321,10 @@ function tosympy(ctx::Context, e)
             if bounds === nothing
                 sp.integrate(body, x)
             else
-                sp.integrate(body, pytuple((x, tosympy(ctx, bounds["lo"]), tosympy(ctx, bounds["hi"]))))
+                lo, hi = tosympy(ctx, bounds["lo"]), tosympy(ctx, bounds["hi"])
+                (_is_matrix(lo) || _is_matrix(hi)) &&
+                    invalid("the limits of an integral must be scalars, not arrays")
+                sp.integrate(body, pytuple((x, lo, hi)))
             end
         end
     elseif kind in ("Sum", "Prod")

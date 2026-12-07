@@ -36,7 +36,7 @@ use crate::graph::{DependencyGraph, FailureTracker, GraphError};
 use crate::kernel::{ProgressParams, RpcId};
 use crate::kernel_manager::{
     EvaluateRequest, EvaluateResponse, InstallResult, KernelError, KernelInfo, KernelManager,
-    RegionError, RegionInput, RegionOutcome, RequestOptions,
+    RegionError, RegionInput, RegionOutcome, RequestOptions, RestoreInput, SnapshotRegion,
 };
 use crate::kernel_value::KernelValue;
 use crate::layout::PageSetup;
@@ -46,7 +46,7 @@ use crate::project::{
     ProjectDocument, ProjectError,
 };
 use crate::richtext::RichText;
-use crate::stored_results::{StoredEntry, StoredState};
+use crate::stored_results::{StoredEntry, StoredRestore, StoredResults, StoredState};
 use crate::symbolic::{
     region_request_in, request_json, statements_by_id, SymbolicOutcome, SymbolicRequest,
 };
@@ -968,6 +968,37 @@ struct PassState {
     missing_packages: BTreeSet<String>,
     /// Project module files that failed to load, with the reason.
     module_errors: BTreeMap<String, String>,
+    /// What the kernel module held at the end of the last pass: the state a results file keeps.
+    snapshot: Option<Arc<KernelState>>,
+    /// The stored state the next pass on a fresh module restores regions from, read with the
+    /// results file.
+    pending: Option<Arc<PendingRestore>>,
+}
+
+/// The kernel's answer to `state_snapshot`, by region. The graph ids the kernel knows the regions
+/// by are renumbered by edits, so the snapshot is kept by the region key, which an edit keeps.
+struct KernelState {
+    table: Vec<u8>,
+    regions: HashMap<RegionKey, SnapshotRegion>,
+}
+
+/// The stored state of a worksheet read with its results file, until a pass restores it.
+struct PendingRestore {
+    table: Vec<u8>,
+    /// The calculation settings the state was stored with (see `stored_context`).
+    context: String,
+    /// The regions whose stored results were shown, by region key.
+    regions: HashMap<RegionKey, PendingRegion>,
+}
+
+struct PendingRegion {
+    /// What the region calculated when its results were stored.
+    fingerprint: Fingerprint,
+    /// The result shown, put back when the region is restored.
+    state: RegionState,
+    /// How the region is restored, and whether its code runs (it defines functions); `None` when
+    /// it is calculated.
+    restore: Option<(RestoreInput, bool)>,
 }
 
 #[derive(Clone)]
@@ -982,6 +1013,8 @@ impl Default for SharedPassState {
             package_errors: HashMap::new(),
             module_errors: BTreeMap::new(),
             missing_packages: BTreeSet::new(),
+            snapshot: None,
+            pending: None,
         })))
     }
 }
@@ -1288,16 +1321,85 @@ impl WorksheetSession {
     /// The results to keep in the worksheet's results file: every value and every failure of a
     /// region's own calculation (or of one it depends on), with the fingerprint of the calculation
     /// that produced it. Out-of-date and pending regions are left out, and so are values that only
-    /// live in this kernel (Julia handles).
-    pub fn stored_results(&self) -> Vec<StoredEntry> {
+    /// live in this kernel (Julia handles). With them goes the kernel state of the regions: the
+    /// value of each name a region defines, so that opening the worksheet binds it again instead
+    /// of calculating it. A region whose stored state was not restored yet keeps the stored one.
+    pub fn stored_results(&self) -> StoredResults {
         let context = self.stored_context();
+        let (snapshot, pending) = {
+            let state = self.pass_state.lock();
+            (state.snapshot.clone(), state.pending.clone())
+        };
+        // One table: the values of the stored state still to restore, then those of the kernel.
+        let pending_values = pending
+            .as_ref()
+            .and_then(|p| crate::stored_results::table_values(&p.table).ok())
+            .unwrap_or_default();
+        let snapshot_values = snapshot
+            .as_ref()
+            .and_then(|s| crate::stored_results::table_values(&s.table).ok())
+            .unwrap_or_default();
+        let offset = pending_values.len() as u64;
         let store = self.results.lock();
-        self.derived
+        let entries = self
+            .derived
             .order
             .iter()
             .filter_map(|gid| {
                 let key = &self.derived.keys[gid];
                 let entry = &store.entries[*store.index.get(key)?];
+                // The state of the region: from the stored state while it waits to be restored
+                // (its shown result is still the stored one), else from the kernel.
+                let (result, restore) = match pending.as_ref().and_then(|p| p.regions.get(key)) {
+                    Some(region) => match &region.restore {
+                        Some((input, code)) => (
+                            input.result,
+                            Some(StoredRestore {
+                                bindings: input.bindings.clone(),
+                                code: *code,
+                            }),
+                        ),
+                        None => (None, None),
+                    },
+                    _ => {
+                        let region = snapshot.as_ref().and_then(|s| s.regions.get(key));
+                        (
+                            // A symbolic result is not a kernel value: the entry keeps it.
+                            region
+                                .and_then(|r| r.result)
+                                .filter(|_| !self.derived.symbolic.contains_key(gid))
+                                .map(|index| index + offset),
+                            region.and_then(|r| self.restore_of(gid, r, offset)),
+                        )
+                    }
+                };
+                // A value is written as its index only when the table holds the value the region
+                // shows; otherwise the entry keeps the value itself.
+                let shown = match &entry.state {
+                    RegionState::Value {
+                        value: Some(value), ..
+                    } => Some(value),
+                    _ => None,
+                };
+                let result = result.filter(|&index| {
+                    let values = if index < offset {
+                        &pending_values
+                    } else {
+                        &snapshot_values
+                    };
+                    let local = if index < offset {
+                        index
+                    } else {
+                        index - offset
+                    };
+                    shown.is_some_and(|shown| {
+                        usize::try_from(local)
+                            .ok()
+                            .and_then(|local| values.get(local))
+                            .and_then(|bytes| crate::stored_results::display_value(bytes).ok())
+                            .is_some_and(|stored| &stored == shown)
+                    })
+                });
                 let state = match &entry.state {
                     RegionState::Value {
                         value,
@@ -1305,6 +1407,7 @@ impl WorksheetSession {
                     } if !value.as_ref().is_some_and(holds_handle) => StoredState::Value {
                         value: value.clone(),
                         display_unit: display_unit.clone(),
+                        value_ref: value.as_ref().and(result),
                     },
                     RegionState::Error { failure }
                         if matches!(
@@ -1318,27 +1421,101 @@ impl WorksheetSession {
                     }
                     _ => return None,
                 };
+                let restore = restore.filter(|_| matches!(state, StoredState::Value { .. }));
                 Some(StoredEntry {
                     key: key.clone(),
                     fingerprint: self.stored_fingerprint(gid, &context),
                     state,
                     output: entry.output.clone(),
+                    restore,
                 })
             })
-            .collect()
+            .collect();
+        let values: Vec<&[u8]> = pending_values.into_iter().chain(snapshot_values).collect();
+        StoredResults {
+            entries,
+            state: if values.is_empty() {
+                Vec::new()
+            } else {
+                crate::stored_results::state_table(&values)
+            },
+        }
+    }
+
+    /// How region `gid` is restored from a kernel snapshot, its value indices moved by `offset`:
+    /// its names bound to their values, or its code run again when all it defines are functions.
+    /// A definition by a symbolic result runs the code generated from its stored result, and a
+    /// symbolic evaluation only shows its stored result. `None` for a region that must be
+    /// calculated: a Julia cell, a name the snapshot could not keep, or values and functions
+    /// together.
+    fn restore_of(
+        &self,
+        gid: &str,
+        snapshot: &SnapshotRegion,
+        offset: u64,
+    ) -> Option<StoredRestore> {
+        let region = &self.derived.generated.regions[*self.derived.generated_index.get(gid)?];
+        if region.julia_cell
+            || snapshot
+                .bindings
+                .iter()
+                .map(|b| &b.name)
+                .ne(region.defined.iter())
+        {
+            return None;
+        }
+        if region.symbolic_target.is_some() {
+            return Some(StoredRestore {
+                bindings: Vec::new(),
+                code: true,
+            });
+        }
+        if snapshot.bindings.iter().any(|binding| binding.missing) {
+            return None;
+        }
+        if snapshot
+            .bindings
+            .iter()
+            .all(|binding| binding.value.is_some())
+        {
+            Some(StoredRestore {
+                bindings: snapshot
+                    .bindings
+                    .iter()
+                    .map(|binding| {
+                        (
+                            binding.name.clone(),
+                            binding.value.unwrap_or_default() + offset,
+                        )
+                    })
+                    .collect(),
+                code: false,
+            })
+        } else if snapshot.bindings.iter().all(|binding| binding.function) {
+            Some(StoredRestore {
+                bindings: Vec::new(),
+                code: true,
+            })
+        } else {
+            None
+        }
     }
 
     /// Shows the stored results that still hold, in evaluation order, and returns how many. A
     /// result holds while its region would calculate exactly as when it was stored; the first one
     /// that does not (or is missing or invalid) ends the restore, since every region after it may
-    /// read what changed. Restored results are not in the kernel: a pass calculates them again.
-    pub fn restore_results(&self, entries: Vec<StoredEntry>) -> usize {
-        let mut stored: HashMap<RegionKey, StoredEntry> = entries
+    /// read what changed. Restored results are not in the kernel yet: the next pass on a fresh
+    /// module binds the stored state of these regions instead of calculating them, and
+    /// calculates the regions whose state was not stored.
+    pub fn restore_results(&self, results: StoredResults) -> usize {
+        let mut stored: HashMap<RegionKey, StoredEntry> = results
+            .entries
             .into_iter()
             .map(|entry| (entry.key.clone(), entry))
             .collect();
         let context = self.stored_context();
         let mut store = self.results.lock();
+        let mut pending = HashMap::new();
         let mut restored = 0;
         for gid in &self.derived.order {
             let key = &self.derived.keys[gid];
@@ -1348,10 +1525,15 @@ impl WorksheetSession {
             if entry.fingerprint != self.stored_fingerprint(gid, &context) {
                 break;
             }
+            let result = match &entry.state {
+                StoredState::Value { value_ref, .. } => *value_ref,
+                StoredState::Error { .. } => None,
+            };
             let state = match entry.state {
                 StoredState::Value {
                     value,
                     display_unit,
+                    ..
                 } => {
                     if value
                         .as_ref()
@@ -1366,11 +1548,44 @@ impl WorksheetSession {
                 }
                 StoredState::Error { failure } => RegionState::Error { failure },
             };
-            if store.set(key, state).is_none() {
+            if store.set(key, state.clone()).is_none() {
                 break;
             }
             store.set_output(key, entry.output);
             restored += 1;
+            if let Some(&index) = self.derived.generated_index.get(gid) {
+                let region = &self.derived.generated.regions[index];
+                pending.insert(
+                    key.clone(),
+                    PendingRegion {
+                        fingerprint: fingerprint(region, self.derived.symbolic.get(gid)),
+                        state,
+                        restore: entry.restore.map(|restore| {
+                            (
+                                RestoreInput {
+                                    bindings: restore.bindings,
+                                    result,
+                                },
+                                restore.code,
+                            )
+                        }),
+                    },
+                );
+            }
+        }
+        drop(store);
+        if pending.values().any(|region| region.restore.is_some()) {
+            // Regions that bind no value (symbolic results, functions) restore from an empty table.
+            let table = if results.state.is_empty() {
+                crate::stored_results::state_table(&[])
+            } else {
+                results.state
+            };
+            self.pass_state.lock().pending = Some(Arc::new(PendingRestore {
+                table,
+                context,
+                regions: pending,
+            }));
         }
         restored
     }
@@ -1566,6 +1781,10 @@ impl WorksheetSession {
         // Then the axis display units, in `unit_expressions` order.
         for axis in region.plot.unit_expressions() {
             results.push(read(plot::unit_region_id(plot_id, axis)));
+        }
+        // Then the reference lines whose value is an expression, in their order.
+        for line in region.plot.reference_line_expressions() {
+            results.push(read(plot::reference_line_region_id(plot_id, &line.id)));
         }
         for trace in &region.plot.traces {
             for axis in plot::plot_trace_axes(region.plot.kind, trace, &scope) {
@@ -2223,6 +2442,7 @@ impl WorksheetSession {
             untrusted_references: Arc::clone(&self.untrusted_references),
             julia_modules: Arc::clone(&self.julia_modules),
             module_name: self.module_name.clone(),
+            stored_context: self.stored_context(),
             environment_directory: self.environment_directory(),
             missing_hint: self.missing_package_hint(),
             // The directory of the saved worksheet, for a built-in that reads a file with a
@@ -2278,6 +2498,9 @@ pub struct Pass {
     untrusted_references: Arc<BTreeMap<DocumentId, String>>,
     julia_modules: Arc<JuliaModules>,
     module_name: Option<String>,
+    /// The calculation settings of the worksheet as a results file keeps them: a stored state is
+    /// restored only under the same ones.
+    stored_context: String,
     environment_directory: Option<PathBuf>,
     /// Added to a missing-package message.
     missing_hint: Option<String>,
@@ -2332,12 +2555,6 @@ impl Pass {
         progress(&SessionEvent::Kernel {
             status: KernelStatus::Ready { info },
         });
-        // SymPy loads in the background only for a worksheet that uses it: it costs about 300 MB
-        //. The request answers at once and does nothing once the warm-up has started; a
-        // failure here only means the first symbolic region loads SymPy itself.
-        if !self.derived.symbolic.is_empty() {
-            let _ = self.kernel.symbolic_warmup();
-        }
         let generation = self.kernel.generation();
         let (affected, reset) = {
             let mut state = self.state.lock();
@@ -2355,6 +2572,37 @@ impl Pass {
             };
             (affected, state.needs_reset)
         };
+        // A fresh module restores the regions whose state was stored instead of calculating them,
+        // under the settings the state was stored with. Any other pass drops the stored state.
+        let mut pending =
+            self.state.lock().pending.take().filter(|p| {
+                reset && self.mode != RecalcMode::All && p.context == self.stored_context
+            });
+        if let Some(p) = &pending {
+            if self
+                .kernel
+                .state_load(&self.worksheet_id, Some(&p.table))
+                .is_err()
+            {
+                pending = None;
+            }
+        }
+        let loaded = pending.is_some();
+        // SymPy loads in the background only for a worksheet that calculates a symbolic region:
+        // it costs about 300 MB. A symbolic region restored from the stored state needs none. The
+        // request answers at once and does nothing once the warm-up has started; a failure here
+        // only means the first symbolic region loads SymPy itself.
+        if self.derived.symbolic.keys().any(|gid| {
+            !pending.as_ref().is_some_and(|p| {
+                p.regions
+                    .get(&self.derived.keys[gid])
+                    .is_some_and(|region| region.restore.is_some())
+            })
+        }) {
+            let _ = self.kernel.symbolic_warmup();
+        }
+        // Regions are restored up to the first one whose stored result no longer holds.
+        let mut restoring = loaded;
         let derived = Arc::clone(&self.derived);
         // Everything in the affected set is out of date now.
         {
@@ -2451,6 +2699,38 @@ impl Pass {
                 self.publish(&key, RegionState::Error { failure }, progress);
                 continue;
             }
+            let mut restore = None;
+            if restoring {
+                match pending
+                    .as_ref()
+                    .and_then(|p| p.regions.get(&derived.keys[gid]))
+                {
+                    Some(stored)
+                        if stored
+                            .fingerprint
+                            .matches(region, derived.symbolic.get(gid)) =>
+                    {
+                        restore = stored.restore.clone().and_then(|(input, code)| {
+                            let code = match &region.symbolic_target {
+                                // A definition by a symbolic result runs the code generated
+                                // from its stored result.
+                                Some(target) => match &stored.state {
+                                    RegionState::Value {
+                                        value: Some(KernelValue::Symbolic { expr, .. }),
+                                        ..
+                                    } => Some(symbolic_definition_code(target, expr)),
+                                    _ => return None,
+                                },
+                                None => {
+                                    (code && !region.code.is_empty()).then(|| region.code.clone())
+                                }
+                            };
+                            Some((input, code))
+                        });
+                    }
+                    _ => restoring = false,
+                }
+            }
             // Packages and the environment are set up once per pass, and only for a
             // trusted worksheet (importing a package runs its code).
             let setup = first && self.trusted;
@@ -2485,12 +2765,25 @@ impl Pass {
                 },
                 base_dir: self.base_dir.clone(),
                 module_name: self.module_name.clone(),
-                regions: vec![RegionInput {
-                    id: region.id.clone(),
-                    code: (!region.code.is_empty()).then(|| region.code.clone()),
-                    value: region.value.clone(),
-                    display_unit: region.display_unit.as_ref().map(|unit| unit.code.clone()),
-                    capture: region.julia_cell,
+                regions: vec![match restore {
+                    // A restored region binds its names; it runs its code only when it defines
+                    // functions, and shows the stored result.
+                    Some((input, code)) => RegionInput {
+                        id: region.id.clone(),
+                        code,
+                        value: None,
+                        display_unit: None,
+                        capture: false,
+                        restore: Some(input),
+                    },
+                    None => RegionInput {
+                        id: region.id.clone(),
+                        code: (!region.code.is_empty()).then(|| region.code.clone()),
+                        value: region.value.clone(),
+                        display_unit: region.display_unit.as_ref().map(|unit| unit.code.clone()),
+                        capture: region.julia_cell,
+                        restore: None,
+                    },
                 }],
             };
             progress(&SessionEvent::RegionStarted { key: key.clone() });
@@ -2557,13 +2850,27 @@ impl Pass {
                             duration_ms: r.duration.unwrap_or_default() * 1000.0,
                             trace: match &r.outcome {
                                 RegionOutcome::Error(error) => error.trace.clone(),
-                                RegionOutcome::Value(_) => None,
+                                RegionOutcome::Value(_) | RegionOutcome::Restored => None,
                             },
                         });
                         self.results.lock().set_output(&key, output);
                     }
                     let result = response.region(gid).map(|r| r.outcome.clone());
                     match result {
+                        Some(RegionOutcome::Restored) => {
+                            let stored = pending
+                                .as_ref()
+                                .and_then(|p| p.regions.get(&key))
+                                .map(|stored| stored.state.clone());
+                            self.state.lock().sent.insert(
+                                key.clone(),
+                                fingerprint(region, derived.symbolic.get(gid)),
+                            );
+                            summary.evaluated += 1;
+                            if let Some(state) = stored {
+                                self.publish(&key, state, progress);
+                            }
+                        }
                         Some(RegionOutcome::Value(value)) => {
                             // A region with a symbolic evaluation shows the symbolic result.
                             let mut value = value;
@@ -2713,6 +3020,16 @@ impl Pass {
                 }
             }
         }
+        if loaded {
+            let _ = self.kernel.state_load(&self.worksheet_id, None);
+        }
+        // What the module holds now, for the results file. A crashed kernel holds nothing.
+        let snapshot = if crashed.is_none() {
+            self.state_snapshot(&derived)
+        } else {
+            None
+        };
+        self.state.lock().snapshot = snapshot;
         if summary.incomplete && !outdated {
             // Regions that were not reached must be retried, not trusted. `Pending` means
             // that no calculation has ever been attempted; after a stopped pass they are
@@ -2747,6 +3064,31 @@ impl Pass {
         }
         progress(&SessionEvent::PassFinished { summary });
         Ok(summary)
+    }
+
+    /// The kernel's state of the worksheet's regions (`state_snapshot`); `None` when the kernel
+    /// cannot give it.
+    fn state_snapshot(&self, derived: &Derived) -> Option<Arc<KernelState>> {
+        let regions: Vec<(String, Vec<String>)> = derived
+            .order
+            .iter()
+            .filter_map(|gid| {
+                let region = &derived.generated.regions[*derived.generated_index.get(gid)?];
+                Some((region.id.clone(), region.defined.clone()))
+            })
+            .collect();
+        let snapshot = self
+            .kernel
+            .state_snapshot(&self.worksheet_id, &regions)
+            .ok()?;
+        Some(Arc::new(KernelState {
+            table: snapshot.table,
+            regions: snapshot
+                .regions
+                .into_iter()
+                .filter_map(|region| Some((derived.keys.get(&region.id)?.clone(), region)))
+                .collect(),
+        }))
     }
 
     /// Sends an `evaluate` request tagged with a fresh id recorded in `active_request`, so
@@ -2817,6 +3159,7 @@ impl Pass {
                             value: None,
                             display_unit: None,
                             capture: false,
+                            restore: None,
                         }],
                     };
                     match self.evaluate_request(&definition, &mut |_| {}) {
