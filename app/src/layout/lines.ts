@@ -1,7 +1,14 @@
 // Inserting worksheet lines at the crosshair and the
-// flow shifts of the page breaks and of Add/Remove Space:
-// one line, or the space a page break frees, moves everything at or
-// below a point of the flow. Pure, so the page arithmetic can be tested without a DOM.
+// flow shifts of the page breaks and of Add/Remove Space.
+//
+// The content of the sheet is one strip: the printable areas of the pages one after the other,
+// each page as long as its flow (down to its end, or to the bottom margin). Inserting or removing
+// space moves everything after a point along the strip, so the distances between the regions never
+// change and removing the space puts everything back. The pages are then cut from the strip again:
+// a row that would reach past the bottom margin starts the next page, and the page before it ends
+// there (an automatic end, stored with the author's breaks). An author's page break is a cut that
+// moves with the content. A region outside the printable area is never moved by these commands.
+// Pure, so the page arithmetic can be tested without a DOM.
 
 import type { PageSetup } from "../equavelaApi";
 import { AREA_HEADER_PT, MIN_AREA_PT } from "./areas";
@@ -14,25 +21,44 @@ import { GRID_PT, printableArea, snapToGrid } from "./geometry";
  */
 export const WORKSHEET_LINE_PT = 15;
 
-/** A region as the line insertion needs it: its stored place in points (`page` 1-based). */
-/** A region as the line commands move it; `h`, its height in points, when it is known. */
-export type LineRegion = { id: string; page: number; y: number; h?: number; rise?: number; selectionY?: number; isArea?: boolean };
+/**
+ * A region as the line commands move it: its stored place in points (`page` 1-based), `h` its height
+ * when it is known, `x` and `w` its horizontal extent when it is known.
+ */
+export type LineRegion = {
+  id: string;
+  page: number;
+  y: number;
+  h?: number;
+  rise?: number;
+  selectionY?: number;
+  isArea?: boolean;
+  x?: number;
+  w?: number;
+};
 
 /** A new stored place of a region (page 1-based, y in points). */
 export type FlowPlace = { id: string; page: number; y: number };
 
+/** Where a page ends before its bottom margin: an author's break, or an automatic end (`auto`). */
+export type PageEnd = { page: number; y: number; auto?: boolean };
+
 export type FlowShift = {
-  /** The new stored places of the regions at or after the shift point (the ones above keep theirs). */
+  /** The new stored places of the regions that moved. */
   moves: FlowPlace[];
-  /** Where the shift point itself ends up: a break's caret line lands on the next page's boundary. */
+  /** Where the shift point itself ends up. */
   at: { page: number; y: number };
+  /** Every page end of the sheet after the shift, the author's breaks and the automatic ends. */
+  breaks: PageEnd[];
 };
 
 export type LineInsertion = {
-  /** The new stored places of the regions at or below the crosshair (the regions above keep theirs). */
+  /** The new stored places of the regions that moved. */
   moves: FlowPlace[];
-  /** Where the crosshair goes: one line below the inserted one, on the next page past the break. */
+  /** Where the crosshair goes: one line below the inserted one, on the next page past an end. */
   crosshair: { page: number; y: number };
+  /** Every page end of the sheet after the insertion. */
+  breaks: PageEnd[];
 };
 
 /** An area band of the sheet: the page and the vertical span it covers. */
@@ -50,17 +76,13 @@ export function lineInsertionPoint(bands: readonly LineBand[], page: number, y: 
 
 const EPS = 1e-6;
 
-/**
- * The page setup the line commands read, with the page breaks of the worksheet: a page with a break
- * ends at the break's line, so the flow continues on the next page there instead of at the bottom
- * margin.
- */
-export type FlowSetup = PageSetup & { breaks?: readonly { page: number; y: number }[] };
+/** The page setup the line commands read, with the page ends of the worksheet. */
+export type FlowSetup = PageSetup & { breaks?: readonly PageEnd[] };
 
 /**
- * The flow frame of the sheet: a region at `y` of `page` sits `start(page) + (y - origin)` points
- * into it, and a flow offset maps back to a page and a y. A page is `bottomOf(page) - origin` points
- * of flow: the printable height, or down to its page break.
+ * The strip of the sheet: a region at `y` of `page` sits `startOf(page) + (y - origin)` points into
+ * it, and a strip offset maps back to a page and a y. A page is `bottomOf(page) - origin` points of
+ * strip: the printable height, or down to its end.
  */
 function flowFrame(setup: FlowSetup, _view: "page" | "draft") {
   // Both views flow through the printable area: the margins are never filled by moving lines,
@@ -72,54 +94,195 @@ function flowFrame(setup: FlowSetup, _view: "page" | "draft") {
   for (const entry of setup.breaks ?? []) {
     ends.set(Math.round(entry.page), Math.min(area.bottom, Math.max(origin, entry.y)));
   }
-  const lastBreak = Math.max(0, ...ends.keys());
-  /** Where the flow of `page` ends: its page break, else the bottom margin. */
+  const lastEnd = Math.max(0, ...ends.keys());
+  /** Where the strip of `page` ends: its end, else the bottom margin. */
   const bottomOf = (page: number) => ends.get(page) ?? area.bottom;
-  /** The flow offset of the top of `page`: every page before it, each as long as its own flow. */
+  /** The strip offset of the top of `page`: every page before it, each as long as its own strip. */
   const startOf = (page: number) => {
     let start = (page - 1) * stride;
-    for (const [broken, end] of ends) if (broken < page) start -= area.bottom - end;
+    for (const [ended, end] of ends) if (ended < page) start -= area.bottom - end;
     return start;
   };
-  /** The page a flow offset falls on; a page with no flow at all (a break on its top) is skipped. */
+  /** The page a strip offset falls on; a page with no strip at all (an end on its top) is skipped. */
   const pageOf = (offset: number) => {
     let page = 1;
-    while (page <= lastBreak && offset >= startOf(page + 1) - EPS) page++;
-    if (page > lastBreak) page = Math.max(page, Math.floor((offset - startOf(lastBreak + 1)) / stride + EPS) + lastBreak + 1);
+    while (page <= lastEnd && offset >= startOf(page + 1) - EPS) page++;
+    if (page > lastEnd) page = Math.max(page, Math.floor((offset - startOf(lastEnd + 1)) / stride + EPS) + lastEnd + 1);
     return page;
   };
   return {
+    area,
     origin,
     stride,
     bottomOf,
     startOf,
-    /** The flow offset of a stored place. */
+    pageOf,
+    /** The strip offset of a stored place. */
     flowOf: (page: number, y: number) => startOf(Math.max(1, Math.round(page))) + (y - origin),
-    /**
-     * The stored place of a flow offset. The origin snaps to the 3 pt grid the regions live on
-     * (rule R6) and the sheet never starts above its first page, so a shift that would leave the
-     * top of the worksheet stops there.
-     */
-    placeOf: (offset: number) => {
-      const page = Math.max(1, pageOf(offset));
-      const y = snapToGrid(Math.max(origin, origin + (offset - startOf(page))));
-      // Snapping never puts a region past the end of its page: there it would read as placed in the
-      // margin on purpose and stop moving while the content after it passed it.
-      return y > bottomOf(page) + EPS ? { page: page + 1, y: snapToGrid(origin) } : { page, y };
-    },
   };
 }
 
 /**
- * The effect of shifting the flow by `amount` points at `at` (a stored position).
- *
- * The regions are read as one flow; everything at or after `at` moves `amount` points along it, so
- * the distances between the regions are kept and nothing is moved on top of anything else. A region
- * that no longer fits on its page continues on the next one, and pages are added as needed; a
- * negative `amount` pulls content up across page boundaries the same way. Every new origin is
- * snapped to the 3 pt grid (rule R6), so crossing a page break can change a gap by up to 1.5 pt.
- * `at` itself moves with the flow, which is how the crosshair advances onto a new line and how the
- * break of a page lands exactly on the next page's boundary.
+ * Whether a region is outside the printable area: wholly in the top or bottom margin, or wholly beside
+ * the printable area. It was put there on purpose and the line commands never move it nor count it.
+ * One that only reaches into a margin flows with the rest; one less than a grid step past the bottom
+ * margin was rounded there, not placed there, and flows as well.
+ */
+function outsideMargins(area: ReturnType<typeof printableArea>, region: LineRegion): boolean {
+  const top = region.y - (region.rise ?? 0);
+  if (top > area.bottom + GRID_PT - EPS) return true;
+  if (top < area.top - EPS && top + (region.h ?? 0) <= area.top + EPS) return true;
+  if (region.x !== undefined && region.w !== undefined && region.w > EPS) {
+    if (region.x + region.w <= area.left + EPS || region.x >= area.right - EPS) return true;
+  }
+  return false;
+}
+
+/** A change of the author's breaks that comes with a shift. */
+type BreakChange = { add?: { page: number; y: number }; removePage?: number };
+
+/**
+ * Moves the content at or after `at` by `amount` points along the strip, with the author's breaks
+ * after it, applies `change` to the breaks, and cuts the pages again from the first page that can
+ * differ. Every region keeps its place in the strip, so its distance to every other region.
+ */
+function relayout(
+  setup: FlowSetup,
+  regions: readonly LineRegion[],
+  at: { page: number; y: number },
+  amount: number,
+  view: "page" | "draft",
+  change: BreakChange = {},
+): FlowShift {
+  const { area, origin, stride, startOf, pageOf, flowOf } = flowFrame(setup, view);
+  const insertion = flowOf(at.page, at.y);
+  const atPage = Math.max(1, Math.round(at.page));
+  const breaks = setup.breaks ?? [];
+  const removed = (entry: PageEnd) => !entry.auto && change.removePage !== undefined && Math.round(entry.page) === change.removePage;
+  // The first page whose cut can change: the one the point is on, or the one the content is pulled
+  // back to. The pages before it keep their ends.
+  const firstPage = Math.max(1, Math.min(atPage, amount < 0 ? pageOf(insertion + amount) : atPage));
+  const firstStart = startOf(firstPage);
+  // Nothing moves above the top of the sheet.
+  const moved = (offset: number) => (offset >= insertion - EPS ? Math.max(0, offset + amount) : offset);
+  const authored = breaks
+    .filter((entry) => !entry.auto && !removed(entry) && Math.round(entry.page) >= firstPage)
+    .map((entry) => moved(flowOf(entry.page, entry.y)));
+  if (change.add) authored.push(flowOf(change.add.page, change.add.y));
+  authored.sort((a, b) => a - b);
+
+  // The rows of the strip from the first page on: regions side by side whose drawn extents overlap,
+  // in the order of their drawn tops. A row is never split across two pages when it fits on one.
+  type Placed = { region: LineRegion; offset: number; top: number; bottom: number };
+  const placed: Placed[] = [];
+  for (const region of regions) {
+    if (outsideMargins(area, region)) continue;
+    const stored = flowOf(region.page, region.y);
+    const offset = flowOf(region.page, region.selectionY ?? region.y) >= insertion - EPS ? Math.max(0, stored + amount) : stored;
+    const top = offset - (region.rise ?? 0);
+    if (top < firstStart - EPS && stored < firstStart - EPS) continue;
+    placed.push({ region, offset, top, bottom: Math.max(top + (region.h ?? 0), offset) });
+  }
+  placed.sort((a, b) => a.top - b.top || a.offset - b.offset);
+  type Row = { top: number; bottom: number; members: Placed[] };
+  const rows: Row[] = [];
+  for (const entry of placed) {
+    const last = rows[rows.length - 1];
+    if (last && entry.top < last.bottom - EPS) {
+      last.members.push(entry);
+      last.bottom = Math.max(last.bottom, entry.bottom);
+    } else {
+      rows.push({ top: entry.top, bottom: entry.bottom, members: [entry] });
+    }
+  }
+
+  // Cut the pages: a page ends at the bottom margin, at an author's break, or before the first row
+  // that would reach past either (an automatic end). A row taller than a page starts at a top.
+  const ends: PageEnd[] = breaks
+    .filter((entry) => Math.round(entry.page) < firstPage && !removed(entry))
+    .map((entry) => ({ page: Math.round(entry.page), y: entry.y, ...(entry.auto ? { auto: true } : {}) }));
+  const spans: { page: number; start: number; end: number }[] = [];
+  const pageOfRow = new Map<Row, { page: number; start: number }>();
+  let page = firstPage;
+  let start = firstStart;
+  let row = 0;
+  let next = 0;
+  while (next < authored.length && authored[next] < start - EPS) next++;
+  while (row < rows.length || next < authored.length) {
+    let end = start + stride;
+    let byBreak = false;
+    if (next < authored.length && authored[next] <= end + EPS) {
+      end = Math.max(start, authored[next]);
+      byBreak = true;
+    }
+    let cut = false;
+    for (; row < rows.length; row++) {
+      const current = rows[row];
+      if (current.top >= end - EPS) break;
+      if (current.bottom > end + EPS && current.top > start + EPS && current.bottom - current.top <= stride + EPS) {
+        end = current.top;
+        cut = true;
+        byBreak = false;
+        break;
+      }
+      pageOfRow.set(current, { page, start });
+    }
+    if (byBreak) {
+      ends.push({ page, y: tidy(origin + end - start) });
+      next++;
+    } else if (cut) {
+      ends.push({ page, y: tidy(origin + end - start), auto: true });
+    }
+    spans.push({ page, start, end });
+    start = end;
+    page++;
+  }
+
+  const moves: FlowPlace[] = [];
+  for (const current of rows) {
+    const home = pageOfRow.get(current);
+    if (!home) continue;
+    for (const member of current.members) {
+      const y = tidy(origin + member.offset - home.start);
+      if (home.page !== Math.round(member.region.page) || Math.abs(y - member.region.y) > EPS) {
+        moves.push({ id: member.region.id, page: home.page, y });
+      }
+    }
+  }
+
+  /** The page and y of a strip offset after the cut, the crosshair's place. */
+  const placeOf = (offset: number): { page: number; y: number } => {
+    let place: { page: number; y: number };
+    if (offset < firstStart - EPS) {
+      const before = pageOf(offset);
+      place = { page: before, y: origin + offset - startOf(before) };
+    } else {
+      const span = spans.find((candidate) => offset < candidate.end - EPS);
+      if (span) place = { page: span.page, y: origin + offset - span.start };
+      else {
+        const last = spans[spans.length - 1];
+        const from = last ? last.end : firstStart;
+        const after = Math.floor((offset - from) / stride + EPS);
+        place = { page: (last ? last.page + 1 : firstPage) + after, y: origin + offset - from - after * stride };
+      }
+    }
+    const y = snapToGrid(Math.max(origin, place.y));
+    // The crosshair never stays past the end of the printable area: it goes on to the next page.
+    return y > area.bottom + EPS ? { page: place.page + 1, y: snapToGrid(origin) } : { page: place.page, y };
+  };
+
+  ends.sort((a, b) => a.page - b.page);
+  return { moves, at: placeOf(insertion + amount), breaks: ends };
+}
+
+/** Rounds away the binary noise of the strip arithmetic. */
+const tidy = (value: number) => Math.round(value * 1e6) / 1e6;
+
+/**
+ * The effect of shifting the content at or after `at` (a stored position) by `amount` points along the
+ * strip: everything after the point moves, the author's breaks with it, and the pages are cut again.
+ * The distances between the regions are kept, so a negative shift of the same amount puts everything
+ * back. `at` itself moves with the strip, which is how the crosshair advances onto a new line.
  */
 export function shiftFlow(
   setup: FlowSetup,
@@ -128,106 +291,15 @@ export function shiftFlow(
   amount: number,
   view: "page" | "draft" = "page",
 ): FlowShift {
-  const { flowOf, placeOf, bottomOf, startOf } = flowFrame(setup, view);
-  const insertion = flowOf(at.page, at.y);
-  // A zero shift moves nothing at all: a page break on the bottom margin only marks the page, and
-  // snapping the regions there would quietly tidy them onto the grid.
-  if (amount === 0) return { moves: [], at: { page: Math.max(1, Math.round(at.page)), y: snapToGrid(at.y) } };
-  const area = printableArea(setup);
-  // A region wholly in a margin is there on purpose and stays; one that only reaches into a margin
-  // flows with the rest, or the content below would pass it. A region less than one grid step past
-  // the bottom margin was rounded there, not placed there, and flows on as well.
-  const inMargin = (region: LineRegion) =>
-    region.y > area.bottom + GRID_PT - EPS || (region.y < area.top - EPS && region.y + (region.h ?? 0) <= area.top + EPS);
-  const moving = regions
-    .filter((region) => !inMargin(region) && flowOf(region.page, region.selectionY ?? region.y) >= insertion - EPS)
-    .sort((a, b) => flowOf(a.page, a.y) - flowOf(b.page, b.y));
-  const moves: FlowPlace[] = [];
-  const movedPlaces = new Map<string, FlowPlace>();
-  const ordered = [...regions].sort((a, b) => flowOf(a.page, a.y) - flowOf(b.page, b.y));
-  let earlierIndex = 0;
-  let earlierBottom = 0;
-  // How far the content after a region that jumped to the next page goes on with it.
-  let extra = 0;
-  /** Whether a region of height `h` placed at `place` reaches past the end of its page's flow. */
-  const overflows = (place: { page: number; y: number }, h: number) =>
-    h > 0 && h <= bottomOf(place.page) - area.top + EPS && place.y + h > bottomOf(place.page) + EPS && place.y > area.top + EPS;
-  const top = (region: LineRegion) => flowOf(region.page, region.y) - (region.rise ?? 0);
-  for (let first = 0; first < moving.length; ) {
-    // A row: the regions side by side whose extents overlap. Pushed down, a row that no longer fits
-    // on its page continues whole on the next one, so text and math beside it stay together.
-    let last = first + 1;
-    if (amount > 0) {
-      let rowBottom = top(moving[first]) + (moving[first].h ?? 0);
-      while (last < moving.length && top(moving[last]) < rowBottom - EPS) {
-        rowBottom = Math.max(rowBottom, top(moving[last]) + (moving[last].h ?? 0));
-        last++;
-      }
-      const row = moving.slice(first, last);
-      const offsets = row.map((region) => flowOf(region.page, region.y) + amount + extra);
-      const lowest = Math.min(...offsets);
-      const lowestPage = placeOf(lowest).page;
-      if (row.some((region, i) => overflows(placeOf(offsets[i]), region.h ?? 0) || placeOf(offsets[i]).page !== lowestPage)) {
-        const next = startOf(lowestPage + 1);
-        const span = rowBottom - Math.min(...row.map(top));
-        // The row starts at the top of the next page and keeps its shape there; a row taller than a
-        // page stays in the flow, as it would start at a top anyway.
-        if (span <= bottomOf(lowestPage + 1) - area.top + EPS) {
-          const shift = next - lowest;
-          if (shift > 0) {
-            extra += shift;
-            for (let i = 0; i < offsets.length; i++) offsets[i] += shift;
-          }
-        }
-      }
-      row.forEach((region, i) => {
-        const move = { id: region.id, ...placeOf(offsets[i]) };
-        moves.push(move);
-        movedPlaces.set(region.id, move);
-      });
-      first = last;
-      continue;
-    }
-    const region = moving[first];
-    first = last;
-    let offset = flowOf(region.page, region.y) + amount + extra;
-    let place = placeOf(offset);
-    // A region that would reach into the end of its page never does, unless it is taller than a
-    // page and has to start at a top anyway.
-    const h = region.h ?? 0;
-    if (overflows(place, h)) {
-      const original = flowOf(region.page, region.y);
-      // Pulled up past the top of its page, it goes on up onto the page above, as low as it fits
-      // whole (its bottom on the end of that page), even above the crosshair: from there it is no
-      // longer below the crosshair and stops. What follows it only moves by the line.
-      const rise = region.rise ?? 0;
-      const lowest = startOf(place.page) + Math.floor((bottomOf(place.page) - h + rise - area.top) / GRID_PT + EPS) * GRID_PT;
-      while (earlierIndex < ordered.length && flowOf(ordered[earlierIndex].page, ordered[earlierIndex].y) < original - EPS) {
-        const previous = ordered[earlierIndex++];
-        if (previous.isArea) continue;
-        const position = movedPlaces.get(previous.id) ?? previous;
-        earlierBottom = Math.max(earlierBottom, flowOf(position.page, position.y) + Math.max(0, (previous.h ?? 0) - (previous.rise ?? 0)));
-      }
-      if (lowest < original - EPS && lowest - rise >= earlierBottom - EPS) {
-        offset = lowest;
-      } else {
-        // No place above where it was: it stays, and what follows stays below it.
-        extra += original - offset;
-        offset = original;
-      }
-      place = placeOf(offset);
-    }
-    const move = { id: region.id, ...place };
-    moves.push(move);
-    movedPlaces.set(region.id, move);
-  }
-  return { moves, at: placeOf(insertion + amount) };
+  // A zero shift moves nothing at all.
+  if (amount === 0) return { moves: [], at: { page: Math.max(1, Math.round(at.page)), y: snapToGrid(at.y) }, breaks: [...(setup.breaks ?? [])] };
+  return relayout(setup, regions, at, amount, view);
 }
 
 /**
  * The effect of inserting one worksheet line at `at` (a crosshair position, points): the regions at
  * or below it move `WORKSHEET_LINE_PT` down and the crosshair follows onto the new line, on the next
- * page when the line falls past the bottom margin (GitHub ).
+ * page when the line falls past the end of its page.
  */
 export function insertWorksheetLine(
   setup: FlowSetup,
@@ -236,7 +308,7 @@ export function insertWorksheetLine(
   view: "page" | "draft" = "page",
 ): LineInsertion {
   const shifted = shiftFlow(setup, regions, at, WORKSHEET_LINE_PT, view);
-  return { moves: shifted.moves, crosshair: shifted.at };
+  return { moves: shifted.moves, crosshair: shifted.at, breaks: shifted.breaks };
 }
 
 /**
@@ -250,21 +322,23 @@ export function insertWorksheetLines(
   count: number,
   view: "page" | "draft" = "page",
 ): LineInsertion {
-  return repeatInsertion(regions, at, count, (current, point) => insertWorksheetLine(setup, current, point, view));
+  return repeatInsertion(setup, regions, at, count, (current, point, ends) => insertWorksheetLine(ends, current, point, view));
 }
 
-/** Applies `step` `count` times, each on the places the previous step left, and merges the moves. */
+/** Applies `step` `count` times, each on the places and page ends the previous step left, and merges the moves. */
 function repeatInsertion(
+  setup: FlowSetup,
   regions: readonly LineRegion[],
   at: { page: number; y: number },
   count: number,
-  step: (regions: readonly LineRegion[], at: { page: number; y: number }) => LineInsertion,
+  step: (regions: readonly LineRegion[], at: { page: number; y: number }, setup: FlowSetup) => LineInsertion,
 ): LineInsertion {
   let current = regions;
   let point = at;
+  let ends = setup;
   const moved = new Map<string, FlowPlace>();
   for (let i = 0; i < Math.max(1, count); i++) {
-    const insertion = step(current, point);
+    const insertion = step(current, point, ends);
     for (const move of insertion.moves) moved.set(move.id, move);
     const stepMoves = new Map(insertion.moves.map((move) => [move.id, move]));
     current = current.map((region) => {
@@ -273,14 +347,14 @@ function repeatInsertion(
       return { ...region, ...move, ...(region.selectionY === undefined ? {} : { selectionY: move.y + region.selectionY - region.y }) };
     });
     point = insertion.crosshair;
+    ends = { ...ends, breaks: insertion.breaks };
   }
-  return { moves: [...moved.values()], crosshair: point };
+  return { moves: [...moved.values()], crosshair: point, breaks: [...(ends.breaks ?? [])] };
 }
 
 /**
- * The blank space below `at`, in points: the distance along the flow to the nearest region at or
- * after it, or `null` when there is nothing below
- * . Never negative.
+ * The blank space below `at`, in points: the distance along the strip to the nearest region at or
+ * after it, or `null` when there is nothing below. Never negative.
  */
 export function blankSpaceBelow(
   setup: FlowSetup,
@@ -288,10 +362,11 @@ export function blankSpaceBelow(
   at: { page: number; y: number },
   view: "page" | "draft" = "page",
 ): number | null {
-  const { flowOf } = flowFrame(setup, view);
+  const { area, flowOf } = flowFrame(setup, view);
   const insertion = flowOf(at.page, at.y);
   let blank = Infinity;
   for (const region of regions) {
+    if (outsideMargins(area, region)) continue;
     const flow = flowOf(region.page, region.selectionY ?? region.y);
     if (flow < insertion - EPS) continue;
     blank = Math.min(blank, flow - insertion);
@@ -313,7 +388,7 @@ export function removeWorksheetLine(
 ): FlowShift {
   const blank = blankSpaceBelow(setup, regions, at, view);
   const amount = Math.min(WORKSHEET_LINE_PT, blank ?? 0);
-  if (amount <= 0) return { moves: [], at };
+  if (amount <= 0) return { moves: [], at, breaks: [...(setup.breaks ?? [])] };
   return shiftFlow(setup, regions, at, -amount, view);
 }
 
@@ -321,7 +396,7 @@ export function removeWorksheetLine(
 export type SizedLineRegion = LineRegion & { h: number };
 
 /**
- * The blank space above `at`, in points: the distance along the flow from the
+ * The blank space above `at`, in points: the distance along the strip from the
  * lowest bottom edge of the regions that start above it, or from the top of the sheet when none does.
  * Never negative: a region that reaches down to the line, or past it, leaves no space.
  */
@@ -331,10 +406,11 @@ export function blankSpaceAbove(
   at: { page: number; y: number },
   view: "page" | "draft" = "page",
 ): number {
-  const { flowOf } = flowFrame(setup, view);
+  const { area, flowOf } = flowFrame(setup, view);
   const insertion = flowOf(at.page, at.y);
   let bottom = 0;
   for (const region of regions) {
+    if (outsideMargins(area, region)) continue;
     const flow = flowOf(region.page, region.selectionY ?? region.y);
     if (flow >= insertion - EPS) continue;
     bottom = Math.max(bottom, flow + (region.selectionY === undefined ? Math.max(0, region.h - (region.rise ?? 0)) : region.h));
@@ -356,7 +432,7 @@ export function removeWorksheetLineAbove(
   view: "page" | "draft" = "page",
 ): FlowShift {
   const amount = Math.min(WORKSHEET_LINE_PT, blankSpaceAbove(setup, regions, at, view));
-  if (amount <= 0) return { moves: [], at };
+  if (amount <= 0) return { moves: [], at, breaks: [...(setup.breaks ?? [])] };
   return shiftFlow(setup, regions, at, -amount, view);
 }
 
@@ -397,8 +473,8 @@ const wholeSteps = (amount: number): number => Math.floor(amount / GRID_PT + EPS
 
 /**
  * A worksheet line inserted inside the body of `area`: the content at or below the point moves one
- * line down, as anywhere else, and the band grows by the same line so its members stay inside it
- *. The crosshair follows onto the new line.
+ * line down, as anywhere else, and the band grows by the same line so its members stay inside it.
+ * The crosshair follows onto the new line.
  */
 export function insertWorksheetLineInArea(
   setup: FlowSetup,
@@ -409,9 +485,9 @@ export function insertWorksheetLineInArea(
   count = 1,
 ): LineInsertion & { area: AreaChange } {
   const lines = Math.max(1, count);
-  const insertion = repeatInsertion(regions, at, lines, (current, point) => {
-    const shifted = shiftFlow(setup, current, point, WORKSHEET_LINE_PT, view);
-    return { moves: shifted.moves, crosshair: shifted.at };
+  const insertion = repeatInsertion(setup, regions, at, lines, (current, point, ends) => {
+    const shifted = shiftFlow(ends, current, point, WORKSHEET_LINE_PT, view);
+    return { moves: shifted.moves, crosshair: shifted.at, breaks: shifted.breaks };
   });
   return { ...insertion, area: { id: area.id, height: area.height + lines * WORKSHEET_LINE_PT } };
 }
@@ -432,9 +508,9 @@ export function removeWorksheetLineInArea(
   const room = flowOf(area.page, area.y) + area.height - flowOf(at.page, at.y);
   const blank = blankSpaceBelow(setup, regions, at, view) ?? Infinity;
   const amount = wholeSteps(Math.min(WORKSHEET_LINE_PT, blank, room, area.height - MIN_AREA_PT));
-  if (amount <= 0) return { moves: [], at, area: null };
+  if (amount <= 0) return { moves: [], at, breaks: [...(setup.breaks ?? [])], area: null };
   const shifted = shiftFlow(setup, regions, at, -amount, view);
-  return { moves: shifted.moves, at: shifted.at, area: { id: area.id, height: area.height - amount } };
+  return { ...shifted, area: { id: area.id, height: area.height - amount } };
 }
 
 /**
@@ -453,26 +529,17 @@ export function removeWorksheetLineAboveInArea(
   const header = { id: area.id, page: area.page, y: area.y, h: AREA_HEADER_PT };
   const blank = blankSpaceAbove(setup, [...others, header], at, view);
   const amount = wholeSteps(Math.min(WORKSHEET_LINE_PT, blank, area.height - MIN_AREA_PT));
-  if (amount <= 0) return { moves: [], at, area: null };
+  if (amount <= 0) return { moves: [], at, breaks: [...(setup.breaks ?? [])], area: null };
   const shifted = shiftFlow(setup, regions, at, -amount, view);
-  return { moves: shifted.moves, at: shifted.at, area: { id: area.id, height: area.height - amount } };
+  return { ...shifted, area: { id: area.id, height: area.height - amount } };
 }
 
-/**
- * The space a page break at `at` makes free: from the caret line to the end
- * of the page, `printable bottom - y` in the page view and `page height - y` in the draft view. Never
- * negative, so a break on the bottom margin only marks the page.
- */
-export function pageBreakGap(setup: FlowSetup, at: { page: number; y: number }, view: "page" | "draft" = "page"): number {
-  const area = printableArea(setup);
-  const bottom = view === "page" ? area.bottom : setup.height;
-  return Math.max(0, bottom - snapToGrid(at.y));
-}
+// ---- page breaks ---------------------------------------
 
 /**
- * The effect of adding a page break at `at`: the content at or after the caret line continues on the
- * next page, its distances kept. The break makes the rest of the page blank, so the flow moves
- * down by exactly that space.
+ * The effect of adding a page break at `at`: the page ends at the caret line and the content at or
+ * after it continues on the next page, each region as far below the top margin as it was below the
+ * line. Nothing moves along the strip, so removing the break puts the pages back.
  */
 export function addPageBreakShift(
   setup: FlowSetup,
@@ -480,12 +547,14 @@ export function addPageBreakShift(
   at: { page: number; y: number },
   view: "page" | "draft" = "page",
 ): FlowShift {
-  return shiftFlow(setup, regions, at, pageBreakGap(setup, at, view), view);
+  const point = { page: Math.max(1, Math.round(at.page)), y: snapToGrid(at.y) };
+  const shifted = relayout(setup, regions, point, 0, view, { add: point });
+  return { ...shifted, at: point };
 }
 
 /**
- * The effect of removing the page break stored at `at`: the content at or after it moves back up by
- * the space the break had made free, which is the inverse of {@link addPageBreakShift}.
+ * The effect of removing the author's page break of `at.page`: the content after it comes back to
+ * where the strip puts it, the inverse of {@link addPageBreakShift}.
  */
 export function removePageBreakShift(
   setup: FlowSetup,
@@ -493,27 +562,30 @@ export function removePageBreakShift(
   at: { page: number; y: number },
   view: "page" | "draft" = "page",
 ): FlowShift {
-  return shiftFlow(setup, regions, at, -pageBreakGap(setup, at, view), view);
+  const page = Math.max(1, Math.round(at.page));
+  const shifted = relayout(setup, regions, { page, y: at.y }, 0, view, { removePage: page });
+  return { ...shifted, at };
 }
 
 /**
- * The page break a key on the sheet removes, or `null`: **Delete** with the
+ * The author's page break a key on the sheet removes, or `null`: **Delete** with the
  * crosshair directly above a break — on the page the break ends, at or below its line — and
  * **Backspace** with the crosshair directly below one — on the first worksheet line of the page after
- * a page that ends with a break.
+ * a page that ends with a break. An automatic end is never removed by a key.
  */
 export function pageBreakAtKey(
   setup: FlowSetup,
-  breaks: readonly { page: number; y: number }[],
+  breaks: readonly PageEnd[],
   at: { page: number; y: number },
   key: "Delete" | "Backspace",
   view: "page" | "draft" = "page",
 ): { page: number; y: number } | null {
+  const authored = breaks.filter((entry) => !entry.auto);
   const found =
     key === "Delete"
-      ? breaks.find((entry) => entry.page === at.page && at.y >= entry.y - EPS)
+      ? authored.find((entry) => entry.page === at.page && at.y >= entry.y - EPS)
       : at.y < flowFrame(setup, view).origin + WORKSHEET_LINE_PT - EPS
-        ? breaks.find((entry) => entry.page === at.page - 1)
+        ? authored.find((entry) => entry.page === at.page - 1)
         : undefined;
   return found ? { page: found.page, y: found.y } : null;
 }

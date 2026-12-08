@@ -366,20 +366,25 @@ impl RawPage {
     }
 }
 
-/// A manual page break: the page ends at
-/// `y` points on purpose, so the worksheet continues on the next page whether or not the
-/// content of the page reached the bottom margin.
+/// Where a page ends before its bottom margin: a manual page break, where the author ended the
+/// page on purpose, or an automatic end, where the row after it did not fit whole on the page.
 ///
-/// A break belongs to the document, not to a region: it has no id and no selection. `y` is where
-/// the author put the break (the caret line of `Add Page Break`), not a drawn coordinate: the mark
-/// is drawn at the bottom of the page the break ends, and `y` records how much space the break
-/// made free, so that removing it can move the content back.
+/// An end belongs to the document, not to a region: it has no id and no selection. The content of
+/// the sheet is one strip of the pages' printable areas, each page as long as its flow, so the ends
+/// tell where each page's part of the strip stops: the line commands move the strip and cut the
+/// pages from it again. The mark of a manual break is drawn at the bottom of the page it ends; an
+/// automatic end is not drawn.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct PageBreak {
     /// The 1-based page the break ends.
     pub page: u32,
     /// Where the page ends, in points inside that page.
     pub y: f64,
+    /// Whether the page ends there only because the row after it did not fit whole above the
+    /// bottom margin. The line commands place and remove these ends when they lay the pages out
+    /// again; the author's breaks are `false`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub auto: bool,
 }
 
 impl PageBreak {

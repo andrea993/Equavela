@@ -4739,6 +4739,7 @@ impl Service {
         id: &str,
         moves: Vec<RegionMove>,
         area_heights: Vec<AreaHeight>,
+        page_breaks: Option<Vec<PageBreak>>,
     ) -> Result<EditResult, CommandError> {
         let worksheet = self.worksheet(id)?;
         let _project_guard = self.guard_worksheet(id, &worksheet)?;
@@ -4797,6 +4798,10 @@ impl Service {
         if !held.is_empty() {
             commands.push(EditCommand::HoldMembers { region_ids: held });
         }
+        // Lines inserted or removed lay the pages out again: their ends travel with the moves.
+        if let Some(breaks) = page_breaks {
+            commands.push(EditCommand::SetPageBreaks { breaks });
+        }
         session.apply_edit(&root, label, EditCommand::Batch { commands })?;
         Ok(Self::edit_result(
             &worksheet,
@@ -4815,13 +4820,18 @@ impl Service {
         page: u32,
         y: f64,
         moves: Vec<RegionMove>,
+        page_breaks: Option<Vec<PageBreak>>,
     ) -> Result<EditResult, CommandError> {
         let worksheet = self.worksheet(id)?;
         let _project_guard = self.guard_worksheet(id, &worksheet)?;
         let mut session = lock(&worksheet.session);
         let root = session.root().clone();
         let mut commands: Vec<EditCommand> = moves.into_iter().map(move_command).collect();
-        commands.push(EditCommand::AddPageBreak { page, y });
+        // With the page ends laid out again the whole list arrives, the new break in it.
+        commands.push(match page_breaks {
+            Some(breaks) => EditCommand::SetPageBreaks { breaks },
+            None => EditCommand::AddPageBreak { page, y },
+        });
         session.apply_edit(&root, "Add page break", EditCommand::Batch { commands })?;
         Ok(Self::edit_result(
             &worksheet,
@@ -4839,13 +4849,17 @@ impl Service {
         id: &str,
         page: u32,
         moves: Vec<RegionMove>,
+        page_breaks: Option<Vec<PageBreak>>,
     ) -> Result<EditResult, CommandError> {
         let worksheet = self.worksheet(id)?;
         let _project_guard = self.guard_worksheet(id, &worksheet)?;
         let mut session = lock(&worksheet.session);
         let root = session.root().clone();
         let mut commands: Vec<EditCommand> = moves.into_iter().map(move_command).collect();
-        commands.push(EditCommand::RemovePageBreak { page });
+        commands.push(match page_breaks {
+            Some(breaks) => EditCommand::SetPageBreaks { breaks },
+            None => EditCommand::RemovePageBreak { page },
+        });
         session.apply_edit(&root, "Remove page break", EditCommand::Batch { commands })?;
         Ok(Self::edit_result(
             &worksheet,
@@ -9430,21 +9444,34 @@ mod tests {
             x: 0.0,
             y: 200.0,
         }];
-        let added = service.add_page_break(id, 1, 300.0, moves).unwrap();
+        let added = service.add_page_break(id, 1, 300.0, moves, None).unwrap();
         assert_eq!(added.label.as_deref(), Some("Add page break"));
         assert_eq!(
             added.page_breaks.as_deref(),
-            Some(&[PageBreak { page: 1, y: 300.0 }][..])
+            Some(
+                &[PageBreak {
+                    page: 1,
+                    y: 300.0,
+                    auto: false
+                }][..]
+            )
         );
         let view = full_view(&service, id);
-        assert_eq!(view.page_breaks, vec![PageBreak { page: 1, y: 300.0 }]);
+        assert_eq!(
+            view.page_breaks,
+            vec![PageBreak {
+                page: 1,
+                y: 300.0,
+                auto: false
+            }]
+        );
         assert!(view
             .regions
             .iter()
             .any(|region| region.id == "b" && region.page == 2 && region.y == 200.0));
         // A second break on the same page is refused; the first stays and nothing else changes.
         let error = service
-            .add_page_break(id, 1, 400.0, Vec::new())
+            .add_page_break(id, 1, 400.0, Vec::new(), None)
             .unwrap_err();
         assert!(error.message.contains("already ends with a page break"));
         // Undo takes the break and the move back together: one step.
@@ -9464,7 +9491,7 @@ mod tests {
             x: 0.0,
             y: 10.0,
         }];
-        let removed = service.remove_page_break(id, 1, moves).unwrap();
+        let removed = service.remove_page_break(id, 1, moves, None).unwrap();
         assert_eq!(removed.label.as_deref(), Some("Remove page break"));
         assert_eq!(removed.page_breaks.as_deref(), Some(&[][..]));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
@@ -9522,6 +9549,7 @@ mod tests {
                     },
                 ],
                 Vec::new(),
+                None,
             )
             .unwrap();
         assert_eq!(moved.label.as_deref(), Some("Move regions"));
@@ -9787,6 +9815,7 @@ mod tests {
                     y: 5.0,
                 }],
                 Vec::new(),
+                None,
             )
             .unwrap();
         assert!(!same.calc_needed);
@@ -9803,6 +9832,7 @@ mod tests {
                     y: 25.0,
                 }],
                 Vec::new(),
+                None,
             )
             .unwrap();
         assert!(reordered.calc_needed);
@@ -10186,6 +10216,7 @@ mod tests {
                     region_id: area.clone(),
                     height: 135.0,
                 }],
+                None,
             )
             .unwrap();
         assert_eq!(grown.label.as_deref(), Some("Move regions"));
@@ -10204,6 +10235,7 @@ mod tests {
                     region_id: area.clone(),
                     height: 105.0,
                 }],
+                None,
             )
             .unwrap();
         assert_eq!(at(&service, &area).1, Some(105.0));
@@ -10216,6 +10248,7 @@ mod tests {
                     region_id: "r3".into(),
                     height: 60.0,
                 }],
+                None,
             )
             .unwrap_err();
         assert_eq!(refused.kind, "area");
@@ -12040,6 +12073,7 @@ regions: []
                     y: 400.0,
                 }],
                 Vec::new(),
+                None,
             )
             .unwrap();
         let view = serde_json::to_value(full_view(&service, id)).unwrap();

@@ -609,7 +609,8 @@ export default function PageView({
   };
   // The pages that end with a manual break: the mark is drawn at the bottom of
   // each of them, in the page view and on the paper boundary of the draft view.
-  const breakPages = useMemo(() => new Set((view.page_breaks ?? []).map((entry) => entry.page)), [view.page_breaks]);
+  // Only the author's breaks are marked: an automatic end is where a row that did not fit begins.
+  const breakPages = useMemo(() => new Set((view.page_breaks ?? []).filter((entry) => !entry.auto).map((entry) => entry.page)), [view.page_breaks]);
   // Show the page the crosshair reaches through Enter or ArrowDown even when there is no region
   // on it yet. A loop, not three spreads of 20 000 values.
   let total = pageCount(shown, doc.crosshair.page);

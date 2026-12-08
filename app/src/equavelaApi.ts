@@ -359,7 +359,11 @@ export type ViewRegion = {
  * ends on purpose and the y in points where the author put the break. The mark is drawn at the
  * bottom of that page; `y` records how much space the break made free.
  */
-export type PageBreak = { page: number; y: number };
+/**
+ * Where a page ends before its bottom margin: an author's page break, or (`auto`) an end the line
+ * commands placed because the row after it did not fit whole on the page.
+ */
+export type PageBreak = { page: number; y: number; auto?: boolean };
 
 export type DocumentView = {
   document: string;
@@ -1045,8 +1049,8 @@ export const equavelaApi = {
    * Moves regions; one undo step. `areaHeights` resizes the band of an area in the same step, for a
    * line inserted or removed inside it.
    */
-  moveRegions: (worksheet: string, moves: RegionMove[], areaHeights?: AreaHeight[]) =>
-    invoke<EditResultDelta>("move_regions", { worksheet, moves, areaHeights }),
+  moveRegions: (worksheet: string, moves: RegionMove[], areaHeights?: AreaHeight[], pageBreaks?: PageBreak[]) =>
+    invoke<EditResultDelta>("move_regions", { worksheet, moves, areaHeights, pageBreaks }),
 
   /** Replaces the page setup; one undo step. */
   setPageSetup: (worksheet: string, page: PageSetup) =>
@@ -1056,12 +1060,12 @@ export const equavelaApi = {
    * Ends the page at `y` and moves the content below the caret line onto the next page
    * ; one undo step for the break and `moves` together.
    */
-  addPageBreak: (worksheet: string, page: number, y: number, moves: RegionMove[]) =>
-    invoke<EditResultDelta>("add_page_break", { worksheet, page, y, moves }),
+  addPageBreak: (worksheet: string, page: number, y: number, moves: RegionMove[], pageBreaks?: PageBreak[]) =>
+    invoke<EditResultDelta>("add_page_break", { worksheet, page, y, moves, pageBreaks }),
 
   /** Removes the break of `page` and moves the content at or after it back up; one undo step. */
-  removePageBreak: (worksheet: string, page: number, moves: RegionMove[]) =>
-    invoke<EditResultDelta>("remove_page_break", { worksheet, page, moves }),
+  removePageBreak: (worksheet: string, page: number, moves: RegionMove[], pageBreaks?: PageBreak[]) =>
+    invoke<EditResultDelta>("remove_page_break", { worksheet, page, moves, pageBreaks }),
 
   /** Sets the width in points of a text region (`null` resets it); one undo step. */
   setResultFormat: (worksheet: string, regionId: string, format: Record<string, string> | null) =>

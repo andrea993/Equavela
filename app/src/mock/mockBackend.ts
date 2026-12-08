@@ -2016,7 +2016,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       holdMembers(doc, regions.map((r) => r.id));
       return finish(doc, "Paste", regions[regions.length - 1].id);
     },
-    moveRegions: async (id, moves: RegionMove[], areaHeights = []) => {
+    moveRegions: async (id, moves: RegionMove[], areaHeights = [], pageBreaks) => {
       const doc = document(id);
       if (doc.running) throw { kind: "busy", message: "a calculation is running" };
       const label = moves.length === 1 && areaHeights.length === 0 ? "Move region" : "Move regions";
@@ -2032,31 +2032,32 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
         if (area?.kind === "area") area.height = change.height;
       }
       if (areaHeights.length === 0) holdMembers(doc, moves.map((m) => m.region_id));
+      if (pageBreaks) doc.view.page_breaks = [...pageBreaks].sort((a, b) => a.page - b.page);
       return finish(doc, label);
     },
     // The page break ends the page at y and the moves of the content below the caret line arrive
     // with it: one undo step.
-    addPageBreak: async (id, page, y, moves) => {
+    addPageBreak: async (id, page, y, moves, pageBreaks) => {
       const doc = document(id);
       if (doc.running) throw { kind: "busy", message: "a calculation is running" };
-      if ((doc.view.page_breaks ?? []).some((entry) => entry.page === page)) {
+      if ((doc.view.page_breaks ?? []).some((entry) => entry.page === page && !entry.auto)) {
         throw { kind: "pageBreak", message: `page ${page} already ends with a page break` };
       }
       record(doc, "Add page break");
       applyMoves(doc, moves);
-      doc.view.page_breaks = [...(doc.view.page_breaks ?? []), { page, y }].sort((a, b) => a.page - b.page);
+      doc.view.page_breaks = (pageBreaks ?? [...(doc.view.page_breaks ?? []), { page, y }]).slice().sort((a, b) => a.page - b.page);
       return finish(doc, "Add page break");
     },
-    removePageBreak: async (id, page, moves) => {
+    removePageBreak: async (id, page, moves, pageBreaks) => {
       const doc = document(id);
       if (doc.running) throw { kind: "busy", message: "a calculation is running" };
       const breaks = doc.view.page_breaks ?? [];
-      if (!breaks.some((entry) => entry.page === page)) {
+      if (!breaks.some((entry) => entry.page === page && !entry.auto)) {
         throw { kind: "pageBreak", message: `page ${page} has no page break` };
       }
       record(doc, "Remove page break");
       applyMoves(doc, moves);
-      doc.view.page_breaks = breaks.filter((entry) => entry.page !== page);
+      doc.view.page_breaks = pageBreaks ? [...pageBreaks].sort((a, b) => a.page - b.page) : breaks.filter((entry) => entry.page !== page);
       return finish(doc, "Remove page break");
     },
     inspect: async (id) => {

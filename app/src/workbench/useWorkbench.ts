@@ -61,6 +61,7 @@ import {
   type TreeEntry,
   type MathBreak,
   type MathFontEdit,
+  type PageBreak,
   type PageSetup,
   type SavedWorksheet,
   type PlotSpec,
@@ -123,9 +124,19 @@ function visibleLineRegionsOf(doc: DocState, rects: readonly FlowRect[]) {
   const byId = new Map(rects.flatMap((rect) => rect.id === undefined ? [] : [[rect.id, rect] as const]));
   return doc.view.regions.map((region) => {
     const rect = byId.get(region.id);
-    if (!rect) return { id: region.id, page: region.page, y: region.y, isArea: region.kind === "area" };
+    if (!rect) return { id: region.id, page: region.page, y: region.y, x: region.x, isArea: region.kind === "area" };
     const stored = (y: number) => storedY(doc.view.regions, doc.view.page, rect.page, y);
-    return { id: region.id, page: rect.page, y: stored(rect.y + (rect.rise ?? 0)), selectionY: stored(rect.y), h: rect.h, rise: rect.rise, isArea: region.kind === "area" };
+    return {
+      id: region.id,
+      page: rect.page,
+      y: stored(rect.y + (rect.rise ?? 0)),
+      selectionY: stored(rect.y),
+      h: rect.h,
+      rise: rect.rise,
+      x: rect.x,
+      w: rect.w,
+      isArea: region.kind === "area",
+    };
   });
 }
 
@@ -1958,15 +1969,20 @@ export function useWorkbench(backend: Backend) {
       : insertWorksheetLines(setup, regions, storedInsertionPoint(doc), count, view);
     dispatch({ type: "crosshair", id: doc.id, crosshair: { page: insertion.crosshair.page, x, y: insertion.crosshair.y } });
     const resize = areaHeightsOf(insertion.area ?? null);
-    if (insertion.moves.length === 0 && !resize) return;
+    const breaks = changedBreaks(doc, insertion.breaks);
+    if (insertion.moves.length === 0 && !resize && !breaks) return;
     const moves: RegionMove[] = insertion.moves.map((move) => ({
       region_id: move.id,
       page: move.page,
       x: doc.view.regions.find((region) => region.id === move.id)?.x ?? x,
       y: move.y,
     }));
-    await edit(doc.id, () => backend.moveRegions(doc.id, moves, resize));
+    await edit(doc.id, () => backend.moveRegions(doc.id, moves, resize, breaks));
   }), [backend, commitEdit, edit, inLineOrder]);
+
+  /** The page ends a line command leaves, when they differ from the worksheet's. */
+  const changedBreaks = (doc: DocState, breaks: readonly PageBreak[]): PageBreak[] | undefined =>
+    JSON.stringify(breaks) === JSON.stringify(doc.view.page_breaks ?? []) ? undefined : [...breaks];
 
   /** The band change of a line command inside an area, in the form the backend takes. */
   const areaHeightsOf = (change: { id: string; height: number } | null) =>
@@ -1993,13 +2009,13 @@ export function useWorkbench(backend: Backend) {
     if (!doc) return;
     const at = storedInsertionPoint(doc);
     const existing = doc.view.page_breaks ?? [];
-    if (existing.some((entry) => entry.page === at.page)) {
+    if (existing.some((entry) => entry.page === at.page && !entry.auto)) {
       dispatch({ type: "message", text: S.ribbon.pageBreakExists(at.page), level: "info" });
       return;
     }
     const shift = addPageBreakShift(flowSetupOf(doc), visibleLineRegionsOf(doc, layoutRef.current), at, stateRef.current.viewMode);
     const y = snapToGrid(at.y);
-    await edit(doc.id, () => backend.addPageBreak(doc.id, at.page, y, movesOf(doc, shift.moves)));
+    await edit(doc.id, () => backend.addPageBreak(doc.id, at.page, y, movesOf(doc, shift.moves), shift.breaks));
   }, [backend, commitEdit, edit]);
 
   /**
@@ -2014,10 +2030,9 @@ export function useWorkbench(backend: Backend) {
     const at = storedInsertionPoint(doc);
     const found = pageBreakAtKey(doc.view.page, doc.view.page_breaks ?? [], at, key, stateRef.current.viewMode);
     if (!found) return false;
-    // The shift reads the sheet without this break: its page runs to the bottom margin again.
-    const setup = { ...flowSetupOf(doc), breaks: (doc.view.page_breaks ?? []).filter((entry) => entry.page !== found.page) };
-    const shift = removePageBreakShift(setup, visibleLineRegionsOf(doc, layoutRef.current), found, stateRef.current.viewMode);
-    await edit(doc.id, () => backend.removePageBreak(doc.id, found.page, movesOf(doc, shift.moves)));
+    const regions = visibleLineRegionsOf(doc, layoutRef.current);
+    const shift = removePageBreakShift(flowSetupOf(doc), regions, found, stateRef.current.viewMode);
+    await edit(doc.id, () => backend.removePageBreak(doc.id, found.page, movesOf(doc, shift.moves), shift.breaks));
     return true;
   }, [backend, edit]);
 
@@ -2038,8 +2053,9 @@ export function useWorkbench(backend: Backend) {
     const shift = area
       ? removeWorksheetLineInArea(setup, regions, area, raw, view)
       : { ...removeWorksheetLine(setup, regions, storedInsertionPoint(doc), view), area: null };
-    if (shift.moves.length === 0 && !shift.area) return;
-    await edit(doc.id, () => backend.moveRegions(doc.id, movesOf(doc, shift.moves), areaHeightsOf(shift.area)));
+    const breaks = changedBreaks(doc, shift.breaks);
+    if (shift.moves.length === 0 && !shift.area && !breaks) return;
+    await edit(doc.id, () => backend.moveRegions(doc.id, movesOf(doc, shift.moves), areaHeightsOf(shift.area), breaks));
   }), [backend, commitEdit, edit, inLineOrder]);
 
   /**
@@ -2064,8 +2080,9 @@ export function useWorkbench(backend: Backend) {
       : { ...removeWorksheetLineAbove(setup, regions, at, view), area: null };
     if (shift.at.page === at.page && shift.at.y === at.y) return;
     dispatch({ type: "crosshair", id: doc.id, crosshair: { page: shift.at.page, x: doc.crosshair.x, y: shift.at.y } });
-    if (shift.moves.length === 0 && !shift.area) return;
-    await edit(doc.id, () => backend.moveRegions(doc.id, movesOf(doc, shift.moves), areaHeightsOf(shift.area)));
+    const breaks = changedBreaks(doc, shift.breaks);
+    if (shift.moves.length === 0 && !shift.area && !breaks) return;
+    await edit(doc.id, () => backend.moveRegions(doc.id, movesOf(doc, shift.moves), areaHeightsOf(shift.area), breaks));
   }), [backend, commitEdit, edit, inLineOrder]);
 
   /**

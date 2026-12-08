@@ -47,6 +47,7 @@ import {
   type EnvironmentOperation,
   type KernelStatusEvent,
   type KernelActivityEvent,
+  type PageBreak,
   type PageSetup,
   type PlotSpec,
   type RecoveryInfo,
@@ -255,14 +256,14 @@ export interface Backend {
   parseMathArgs(text: string): Promise<unknown[]>;
   pasteRegions(worksheet: string, page: number, x: number, y: number, snippet: string): Promise<EditResult>;
   /** Moves regions; `areaHeights` resizes an area band in the same undo step. */
-  moveRegions(worksheet: string, moves: RegionMove[], areaHeights?: AreaHeight[]): Promise<EditResult>;
+  moveRegions(worksheet: string, moves: RegionMove[], areaHeights?: AreaHeight[], pageBreaks?: PageBreak[]): Promise<EditResult>;
   /**
    * Ends the page at `y` and moves the content below the caret line onto the next page
    * ; one undo step for the break and the moves together.
    */
-  addPageBreak(worksheet: string, page: number, y: number, moves: RegionMove[]): Promise<EditResult>;
+  addPageBreak(worksheet: string, page: number, y: number, moves: RegionMove[], pageBreaks?: PageBreak[]): Promise<EditResult>;
   /** Removes the break of `page` and moves the content at or after it back up; one undo step. */
-  removePageBreak(worksheet: string, page: number, moves: RegionMove[]): Promise<EditResult>;
+  removePageBreak(worksheet: string, page: number, moves: RegionMove[], pageBreaks?: PageBreak[]): Promise<EditResult>;
   inspect(worksheet: string): Promise<Inspection>;
   /** The unit warnings of `inspect` alone: what the sheet underlines and the Problems count lists. */
   inspectWarnings(worksheet: string): Promise<WarningInfo[]>;
@@ -590,12 +591,12 @@ export function createTauriBackend(): Backend {
     parseMathArgs: equavelaApi.parseMathArgs,
     pasteRegions: (worksheet, page, x, y, snippet) =>
       edit(worksheet, equavelaApi.pasteRegions(worksheet, page, x, y, snippet)),
-    moveRegions: (worksheet, moves, areaHeights) =>
-      edit(worksheet, equavelaApi.moveRegions(worksheet, moves, areaHeights)),
-    addPageBreak: (worksheet, page, y, moves) =>
-      edit(worksheet, equavelaApi.addPageBreak(worksheet, page, y, moves)),
-    removePageBreak: (worksheet, page, moves) =>
-      edit(worksheet, equavelaApi.removePageBreak(worksheet, page, moves)),
+    moveRegions: (worksheet, moves, areaHeights, pageBreaks) =>
+      edit(worksheet, equavelaApi.moveRegions(worksheet, moves, areaHeights, pageBreaks)),
+    addPageBreak: (worksheet, page, y, moves, pageBreaks) =>
+      edit(worksheet, equavelaApi.addPageBreak(worksheet, page, y, moves, pageBreaks)),
+    removePageBreak: (worksheet, page, moves, pageBreaks) =>
+      edit(worksheet, equavelaApi.removePageBreak(worksheet, page, moves, pageBreaks)),
     inspect: equavelaApi.inspect,
     inspectWarnings: equavelaApi.inspectWarnings,
     definitionValues: equavelaApi.definitionValues,

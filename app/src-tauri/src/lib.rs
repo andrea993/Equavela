@@ -1891,8 +1891,14 @@ fn move_regions(
     worksheet: String,
     moves: Vec<RegionMove>,
     area_heights: Option<Vec<service::AreaHeight>>,
+    page_breaks: Option<Vec<equavela_core::layout::PageBreak>>,
 ) -> Result<EditResult, CommandError> {
-    service.move_regions(&worksheet, moves, area_heights.unwrap_or_default())
+    service.move_regions(
+        &worksheet,
+        moves,
+        area_heights.unwrap_or_default(),
+        page_breaks,
+    )
 }
 
 /// Replaces the page setup; one undo step.
@@ -1914,8 +1920,9 @@ fn add_page_break(
     page: u32,
     y: f64,
     moves: Vec<RegionMove>,
+    page_breaks: Option<Vec<equavela_core::layout::PageBreak>>,
 ) -> Result<EditResult, CommandError> {
-    service.add_page_break(&worksheet, page, y, moves)
+    service.add_page_break(&worksheet, page, y, moves, page_breaks)
 }
 
 /// Removes the page break of `page` and moves the content at or after it back up; one undo
@@ -1926,8 +1933,9 @@ fn remove_page_break(
     worksheet: String,
     page: u32,
     moves: Vec<RegionMove>,
+    page_breaks: Option<Vec<equavela_core::layout::PageBreak>>,
 ) -> Result<EditResult, CommandError> {
-    service.remove_page_break(&worksheet, page, moves)
+    service.remove_page_break(&worksheet, page, moves, page_breaks)
 }
 
 /// Sets (or with `null` resets) the width of a text region; one undo step.

@@ -715,6 +715,7 @@ fn may_skip_derive(command: &EditCommand) -> bool {
         | EditCommand::SetImageResource { .. }
         | EditCommand::AddPageBreak { .. }
         | EditCommand::RemovePageBreak { .. }
+        | EditCommand::SetPageBreaks { .. }
         | EditCommand::SetPageSetup { .. } => true,
         EditCommand::Batch { commands } => commands.iter().all(may_skip_derive),
         _ => false,
@@ -730,7 +731,8 @@ fn may_change_order(command: &EditCommand) -> bool {
         EditCommand::Move { .. }
         | EditCommand::SetPageSetup { .. }
         | EditCommand::AddPageBreak { .. }
-        | EditCommand::RemovePageBreak { .. } => true,
+        | EditCommand::RemovePageBreak { .. }
+        | EditCommand::SetPageBreaks { .. } => true,
         EditCommand::Batch { commands } => commands.iter().any(may_change_order),
         _ => false,
     }

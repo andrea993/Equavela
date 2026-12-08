@@ -9,8 +9,10 @@ import {
   removeWorksheetLineAboveInArea,
   removeWorksheetLineInArea,
   WORKSHEET_LINE_PT,
+  type FlowSetup,
   type LineArea,
   type LineRegion,
+  type PageEnd,
 } from "./lines";
 
 // A4 with the reference application's default margins: printable y from 72 to 769.89, so the flow of a page is 697.89 pt.
@@ -25,6 +27,19 @@ const setup: PageSetup = {
 const at = (id: string, page: number, y: number): LineRegion => ({ id, page, y });
 const moved = (result: ReturnType<typeof insertWorksheetLine>, id: string) =>
   result.moves.find((move) => move.id === id);
+/** The regions and page ends a line command leaves, for the next command to read. */
+const after = (
+  setup: FlowSetup,
+  regions: readonly LineRegion[],
+  result: { moves: readonly { id: string; page: number; y: number }[]; breaks: readonly PageEnd[] },
+): { setup: FlowSetup; regions: LineRegion[] } => ({
+  setup: { ...setup, breaks: result.breaks },
+  regions: regions.map((region) => {
+    const move = result.moves.find((m) => m.id === region.id);
+    if (!move) return region;
+    return { ...region, page: move.page, y: move.y, ...(region.selectionY === undefined ? {} : { selectionY: region.selectionY + move.y - region.y }) };
+  }),
+});
 
 describe("inserting several worksheet lines at once (a held Enter)", () => {
   it("gives the same places as as many single Enters, across a page break too", () => {
@@ -68,18 +83,14 @@ describe("inserting a worksheet line at the crosshair", () => {
   });
 
   it("keeps the distances between the regions when one of them continues on the next page", () => {
-    // Two regions on the last lines of page 1, 12 pt apart: a wider gap no longer fits inside the
-    // bottom margin (769.89 pt) once one 15 pt line pushes both of them across it.
-    const result = insertWorksheetLine(setup, [at("first", 1, 756), at("second", 1, 768)], { page: 1, y: 72 });
-    // Both leave the bottom of page 1 together: the gap between them survives the page break.
-    expect(moved(result, "first")?.page).toBe(2);
-    expect(moved(result, "second")?.page).toBe(2);
-    const first = moved(result, "first")!.y;
-    const second = moved(result, "second")!.y;
-    // The origins snap to the 3 pt grid, so the 12 pt gap may move by up to 1.5 pt per origin.
-    expect(first).toBeCloseTo(72, 0);
-    expect(Math.abs(second - first - 12)).toBeLessThanOrEqual(3);
-    expect(second).toBeGreaterThan(first);
+    // Two rows on the last lines of page 1, 12 pt apart: one 15 pt line pushes the first across the
+    // bottom margin (769.89 pt), so it starts page 2 and the second follows it.
+    const result = insertWorksheetLine(setup, [{ id: "first", page: 1, y: 747, h: 9 }, { id: "second", page: 1, y: 759, h: 9 }], { page: 1, y: 72 });
+    expect(moved(result, "first")).toEqual({ id: "first", page: 2, y: 72 });
+    // The gap between them survives the page end exactly.
+    expect(moved(result, "second")).toEqual({ id: "second", page: 2, y: 84 });
+    // Page 1 now ends where the first row was cut off.
+    expect(result.breaks).toEqual([{ page: 1, y: 762, auto: true }]);
   });
 
   it("moves content of later pages too, so nothing is left behind above the new line", () => {
@@ -106,9 +117,8 @@ describe("inserting a worksheet line at the crosshair", () => {
   it("never moves content into a margin, in the draft view too", () => {
     // A region on the last line of the printable area goes on to the next page, not into the margin.
     for (const view of ["page", "draft"] as const) {
-      const result = insertWorksheetLine(setup, [at("last", 1, 756)], { page: 1, y: 600 }, view);
-      expect(moved(result, "last")?.page).toBe(2);
-      expect(moved(result, "last")?.y).toBeCloseTo(72, 0);
+      const result = insertWorksheetLine(setup, [{ id: "last", page: 1, y: 750, h: 12 }], { page: 1, y: 600 }, view);
+      expect(moved(result, "last")).toEqual({ id: "last", page: 2, y: 72 });
     }
     // A region placed in a margin on purpose stays where it is.
     const result = insertWorksheetLine(setup, [at("note", 1, 21), at("footer", 1, 800), at("body", 1, 300)], { page: 1, y: 100 }, "draft");
@@ -125,27 +135,17 @@ describe("inserting a worksheet line at the crosshair", () => {
     // What follows keeps its distance below it.
     expect(moved(result, "after")?.page).toBe(2);
     expect(moved(result, "after")!.y).toBeCloseTo(72 + 63, 0);
-    // Enter pushes it to the next page; Delete pulls it back onto page 1, never bouncing.
-    const back = removeWorksheetLine(setup, [{ id: "tall", page: 2, y: 72, h: 60 }], { page: 1, y: 600 });
-    const place = back.moves.find((move) => move.id === "tall")!;
-    expect(place.page).toBe(1);
-    expect(place.y + 60).toBeLessThanOrEqual(setup.height - setup.margins.bottom);
-    expect(place.y).toBeGreaterThan(690);
-    // and each further Delete pulls it up one line.
-    const again = removeWorksheetLine(setup, [{ ...place, h: 60 }], { page: 1, y: 600 });
-    expect(again.moves.find((move) => move.id === "tall")).toEqual({ id: "tall", page: 1, y: place.y - WORKSHEET_LINE_PT });
-    // A tall image pulled up from the top of its page goes on up onto the page above, as low as it
-    // fits whole, even above the crosshair; what follows it only moves by the line.
+    // Delete puts back exactly what Enter moved: page 1 holds the rows again and its end goes.
+    const pushed = after(setup, regions, result);
+    const back = removeWorksheetLine(pushed.setup, pushed.regions, { page: 1, y: 600 });
+    expect(after(pushed.setup, pushed.regions, back).regions).toEqual(regions);
+    expect(back.breaks).toEqual([]);
+    // A tall image at the top of page 2 that does not fit below the crosshair stays where it is: the
+    // strip moves up, but the image still starts the page and what follows keeps its distance to it.
     const image: LineRegion[] = [{ id: "image", page: 2, y: 72, h: 500 }, { id: "below", page: 2, y: 600, h: 20 }];
     const pulled = removeWorksheetLine(setup, image, { page: 1, y: 600 });
-    const imageAt = pulled.moves.find((move) => move.id === "image")!;
-    expect(imageAt.page).toBe(1);
-    expect(imageAt.y + 500).toBeLessThanOrEqual(setup.height - setup.margins.bottom);
-    expect(imageAt.y).toBeLessThan(600);
-    expect(pulled.moves.find((move) => move.id === "below")).toEqual({ id: "below", page: 2, y: 600 - WORKSHEET_LINE_PT });
-    // Above the crosshair now, the next Delete leaves it where it is.
-    const next = removeWorksheetLine(setup, [{ ...imageAt, h: 500 }, { id: "below", page: 2, y: 585, h: 20 }], { page: 1, y: 600 });
-    expect(next.moves.find((move) => move.id === "image")).toBeUndefined();
+    expect(pulled.moves).toEqual([]);
+    expect(pulled.breaks).toEqual([{ page: 1, y: BOTTOM - WORKSHEET_LINE_PT, auto: true }]);
     // A region only reaching into the top margin flows with the rest, so nothing passes it.
     const reaching = removeWorksheetLine(setup, [{ id: "big", page: 1, y: 60, h: 200 }, { id: "after", page: 1, y: 300, h: 20 }], { page: 1, y: 40 });
     expect(reaching.moves.find((move) => move.id === "big")).toBeDefined();
@@ -177,7 +177,6 @@ import {
   blankSpaceAbove,
   blankSpaceBelow,
   pageBreakAtKey,
-  pageBreakGap,
   removePageBreakShift,
   removeWorksheetLine,
   removeWorksheetLineAbove,
@@ -207,7 +206,7 @@ describe("shifting the flow", () => {
 
   it("does not move content above the top of the sheet when the shift is negative", () => {
     const result = shiftFlow(setup, [at("first", 1, 72), at("second", 1, 201)], { page: 1, y: 72 }, -1000);
-    expect(place(result, "first")).toEqual({ id: "first", page: 1, y: 72 });
+    expect(place(result, "first")).toBeUndefined();
     expect(place(result, "second")).toEqual({ id: "second", page: 1, y: 72 });
   });
 
@@ -242,13 +241,6 @@ describe("adding a page break", () => {
     expect(b.y - a.y).toBe(99);
   });
 
-  it("frees the whole page height in the draft view and nothing on the bottom margin", () => {
-    expect(pageBreakGap(setup, { page: 1, y: 300 })).toBeCloseTo(BOTTOM - 300, 9);
-    expect(pageBreakGap(setup, { page: 1, y: 300 }, "draft")).toBeCloseTo(841.89 - 300, 9);
-    expect(pageBreakGap(setup, { page: 1, y: BOTTOM })).toBe(0);
-    expect(pageBreakGap(setup, { page: 1, y: 828 }, "draft")).toBeCloseTo(13.89, 9);
-  });
-
   it("moves nothing when the caret line is already the bottom margin", () => {
     const result = addPageBreakShift(setup, [at("region", 1, 768)], { page: 1, y: BOTTOM });
     expect(result.moves).toEqual([]);
@@ -259,8 +251,10 @@ describe("removing a page break", () => {
   it("is the inverse of adding it", () => {
     const regions = [at("above", 1, 201), at("below", 1, 351), at("page2", 2, 72)];
     const added = addPageBreakShift(setup, regions, { page: 1, y: 300 });
-    const moved = regions.map((region) => place(added, region.id) ?? region);
-    const removed = removePageBreakShift(setup, moved, { page: 1, y: 300 });
+    expect(added.breaks).toEqual([{ page: 1, y: 300 }]);
+    const withBreak = after(setup, regions, added);
+    const removed = removePageBreakShift(withBreak.setup, withBreak.regions, { page: 1, y: 300 });
+    expect(removed.breaks).toEqual([]);
     for (const region of regions.slice(1)) {
       const back = place(removed, region.id);
       expect(back?.page).toBe(region.page);
@@ -287,6 +281,40 @@ describe("removing a page break", () => {
     expect(pageBreakAtKey(setup, breaks, { page: 2, y: 72 }, "Backspace", "draft")).toEqual({ page: 1, y: 300 });
   });
 
+  it("moves with the content when lines are inserted above it, and Backspace brings it back", () => {
+    let state = { setup: { ...setup, breaks: [{ page: 1, y: 300 }] } as FlowSetup, regions: [
+      { id: "a", page: 1, y: 250, h: 20 },
+      { id: "next", page: 2, y: 72, h: 20 },
+    ] as LineRegion[] };
+    const initial = state;
+    let point = { page: 1, y: 120 };
+    for (let i = 0; i < 4; i++) {
+      const step = insertWorksheetLine(state.setup, state.regions, point);
+      state = after(state.setup, state.regions, step);
+      point = step.crosshair;
+    }
+    // The break is 60 pt lower and the next page did not move: it starts after the break as before.
+    expect(state.setup.breaks).toEqual([{ page: 1, y: 360 }]);
+    expect(state.regions).toEqual([{ id: "a", page: 1, y: 310, h: 20 }, { id: "next", page: 2, y: 72, h: 20 }]);
+    // Delete directly above the moved break finds it there.
+    expect(pageBreakAtKey(state.setup, state.setup.breaks!, { page: 1, y: 360 }, "Delete")).toEqual({ page: 1, y: 360 });
+    for (let i = 0; i < 4; i++) {
+      const step = removeWorksheetLineAbove(state.setup, state.regions.map((region) => ({ ...region, h: region.h ?? 0 })), point);
+      state = after(state.setup, state.regions, step);
+      point = step.at;
+    }
+    expect(state).toEqual(initial);
+  });
+
+  it("keeps the next page in step with the content before the break once that content fills its page", () => {
+    // Content pushed past the bottom margin before the break starts a page of its own, and the page
+    // after the break follows it.
+    const broken = { ...setup, breaks: [{ page: 1, y: 760 }] };
+    const result = insertWorksheetLine(broken, [{ id: "full", page: 1, y: 740, h: 20 }, { id: "next", page: 2, y: 72, h: 20 }], { page: 1, y: 300 });
+    expect(moved(result, "full")).toEqual({ id: "full", page: 2, y: 72 });
+    expect(moved(result, "next")).toEqual({ id: "next", page: 3, y: 72 });
+    expect(result.breaks).toEqual([{ page: 1, y: 755, auto: true }, { page: 2, y: 92 }]);
+  });
 });
 
 describe("removing one line of space", () => {
@@ -317,19 +345,19 @@ describe("removing one line of space", () => {
   it("does not pull a tall region ahead of earlier text when crossing a page", () => {
     const text: LineRegion = { id: "text", page: 1, y: 330, h: 120 };
     const vector: LineRegion = { id: "vector", page: 2, y: 72, h: 500 };
+    // Pulled one line up the strip, the vector still does not fit on page 1: it keeps starting page 2.
     const result = removeWorksheetLine(setup, [text, vector], { page: 1, y: 600 });
-    expect(place(result, "vector")).toEqual({ id: "vector", page: 2, y: 72 });
-    // It may still move when it fits entirely after the text.
-    const shorter = removeWorksheetLine(setup, [text, { ...vector, h: 300 }], { page: 1, y: 600 });
-    expect(place(shorter, "vector")!.page).toBe(1);
-    expect(place(shorter, "vector")!.y).toBeGreaterThanOrEqual(text.y + text.h!);
-    // The stored line of a tall expression can be below the top of its box.
-    const rising = removeWorksheetLine(setup, [{ ...text, y: 470, h: 60 }, { ...vector, h: 300, rise: 120 }], { page: 1, y: 600 });
-    expect(place(rising, "vector")).toEqual({ id: "vector", page: 2, y: 72 });
-    // An area band is not a solid region that prevents its members from moving.
+    expect(place(result, "vector")).toBeUndefined();
+    expect(result.breaks).toEqual([{ page: 1, y: BOTTOM - WORKSHEET_LINE_PT, auto: true }]);
+    // It comes onto page 1 once the strip brings it high enough to fit whole there, after the text.
+    const shorter = removeWorksheetLine(setup, [text, { ...vector, h: 300 }], { page: 1, y: 456 });
+    expect(place(shorter, "vector")).toBeUndefined();
+    const fits = removeWorksheetLine(setup, [text, { id: "vector", page: 2, y: 72, h: 10 }], { page: 1, y: 600 });
+    expect(place(fits, "vector")).toEqual({ id: "vector", page: 1, y: BOTTOM - WORKSHEET_LINE_PT });
+    // An area band above the crosshair is content like any other: the vector still starts page 2.
     const area: LineRegion = { id: "area", page: 1, y: 100, h: 650, isArea: true };
     const withinArea = removeWorksheetLine(setup, [area, { ...vector, h: 300 }], { page: 1, y: 600 });
-    expect(place(withinArea, "vector")!.page).toBe(1);
+    expect(place(withinArea, "vector")).toBeUndefined();
   });
 
   it("counts the blank space across a page break", () => {
@@ -434,37 +462,45 @@ describe("lines inside an area", () => {
 });
 
 describe("line commands on a sheet with page breaks", () => {
-  // Page 1 ends at its break, y = 400.
+  // Page 1 ends with a manual break at y = 400.
   const broken = { ...setup, breaks: [{ page: 1, y: 400 }] };
 
-  it("moves content pushed past a page break onto the next page, never below the break", () => {
-    const result = insertWorksheetLine(broken, [{ id: "last", page: 1, y: 390, h: 12 }, at("next", 2, 72)], { page: 1, y: 300 });
-    const last = moved(result, "last")!;
-    expect(last.page).toBe(2);
-    expect(last.y).toBeLessThanOrEqual(78);
-    // What follows keeps its distance below it.
-    expect(moved(result, "next")!.page).toBe(2);
-    expect(moved(result, "next")!.y).toBeGreaterThan(72);
+  it("moves the break with the content when a line is inserted above it", () => {
+    const result = insertWorksheetLine(
+      broken,
+      [
+        { id: "last", page: 1, y: 390, h: 9 },
+        { id: "next", page: 2, y: 72, h: 20 },
+      ],
+      { page: 1, y: 300 },
+    );
+    expect(moved(result, "last")).toEqual({ id: "last", page: 1, y: 405 });
+    // The break goes one line down with it, and page 2 still starts right after the break.
+    expect(result.breaks).toEqual([{ page: 1, y: 415 }]);
+    expect(moved(result, "next")).toBeUndefined();
+    expect(result.crosshair).toEqual({ page: 1, y: 315 });
   });
 
-  it("advances the crosshair from the break onto the next page", () => {
-    const result = insertWorksheetLine(broken, [], { page: 1, y: 399 });
-    expect(result.crosshair.page).toBe(2);
+  it("pulls the break up with the content when space is removed above it", () => {
+    const result = removeWorksheetLine(
+      broken,
+      [
+        { id: "onPage1", page: 1, y: 330, h: 20 },
+        { id: "top", page: 2, y: 72, h: 30 },
+      ],
+      { page: 1, y: 300 },
+    );
+    expect(result.moves).toEqual([{ id: "onPage1", page: 1, y: 315 }]);
+    expect(result.breaks).toEqual([{ page: 1, y: 385 }]);
   });
 
-  it("pulls content up to the break, not past it, when space is removed", () => {
-    const result = removeWorksheetLine(broken, [{ id: "top", page: 2, y: 72, h: 30 }], { page: 1, y: 300 });
-    const place = result.moves.find((move) => move.id === "top")!;
-    expect(place.page).toBe(1);
-    expect(place.y + 30).toBeLessThanOrEqual(400);
-  });
-
-  it("is undone by removing the break, computed on the sheet without it", () => {
+  it("is undone by removing the break", () => {
     const regions = [at("a", 1, 300), at("b", 1, 360)];
     const added = addPageBreakShift(setup, regions, { page: 1, y: 300 });
-    const after = regions.map((region) => added.moves.find((move) => move.id === region.id) ?? region);
-    const removed = removePageBreakShift({ ...setup, breaks: [] }, after, { page: 1, y: 300 });
-    expect(regions.map((region) => removed.moves.find((move) => move.id === region.id) ?? region)).toEqual(regions);
+    const withBreak = after(setup, regions, added);
+    expect(withBreak.regions).toEqual([at("a", 2, 72), at("b", 2, 132)]);
+    const removed = removePageBreakShift(withBreak.setup, withBreak.regions, { page: 1, y: 300 });
+    expect(after(withBreak.setup, withBreak.regions, removed)).toEqual({ setup: { ...setup, breaks: [] }, regions });
   });
 });
 
@@ -485,6 +521,146 @@ describe("a row of regions side by side", () => {
     expect(after.page).toBe(2);
     expect(after.y).toBeGreaterThanOrEqual(text.y + 60);
   });
+
+  it("lands a jumping mixed text and math row on its drawn top, never in the top margin", () => {
+    // Text at top 732 (h 40, rise 0) beside math at top 730 (h 20, rise 12, stored baseline 742).
+    const regions: LineRegion[] = [
+      { id: "text", page: 1, y: 732, selectionY: 732, h: 40, rise: 0 },
+      { id: "math", page: 1, y: 742, selectionY: 730, h: 20, rise: 12 },
+    ];
+    const result = insertWorksheetLine(setup, regions, { page: 1, y: 600 });
+    const text = moved(result, "text")!;
+    const math = moved(result, "math")!;
+    expect(text.page).toBe(2);
+    expect(math.page).toBe(2);
+    const textTop = text.y;
+    const mathTop = math.y - 12;
+    // The highest box (math) lands at the top of the printable area (72 pt), never in the top margin.
+    expect(Math.min(textTop, mathTop)).toBe(setup.margins.top);
+    expect(mathTop).toBeGreaterThanOrEqual(setup.margins.top);
+    expect(textTop).toBeGreaterThanOrEqual(setup.margins.top);
+    // Relative vertical offset between text and math stays preserved (2 pt, snapped to the 3 pt grid).
+    expect(Math.abs(textTop - mathTop - 2)).toBeLessThanOrEqual(1.5);
+  });
+
+  it("groups overlapping regions by drawn top even when baseline order disagrees", () => {
+    // Tall math (top 700, rise 30 -> baseline 730, bottom 745) beside two stacked texts (702..717 and 720..735).
+    // Baseline order is text1 (702), text2 (720), math (730), which previously split the row.
+    const regions: LineRegion[] = [
+      { id: "math", page: 1, y: 730, selectionY: 700, h: 45, rise: 30 },
+      { id: "text1", page: 1, y: 702, selectionY: 702, h: 15, rise: 0 },
+      { id: "text2", page: 1, y: 720, selectionY: 720, h: 15, rise: 0 },
+      { id: "below", page: 1, y: 750, selectionY: 750, h: 15, rise: 0 },
+    ];
+    const result = insertWorksheetLines(setup, regions, { page: 1, y: 600 }, 2);
+    // The entire overlapping row (math, text1, text2) jumps together to page 2, with below after it.
+    expect(moved(result, "math")!.page).toBe(2);
+    expect(moved(result, "text1")!.page).toBe(2);
+    expect(moved(result, "text2")!.page).toBe(2);
+    expect(moved(result, "below")!.page).toBe(2);
+    const mathTop = moved(result, "math")!.y - 30;
+    const text1Top = moved(result, "text1")!.y;
+    const text2Top = moved(result, "text2")!.y;
+    const belowTop = moved(result, "below")!.y;
+    expect(mathTop).toBe(setup.margins.top);
+    expect(belowTop).toBeGreaterThanOrEqual(mathTop + 45 - 1.5);
+    expect(text1Top).toBeLessThan(text2Top);
+  });
+
+  it("preserves reading order and keeps overlapping rows on the same page for random mixed layouts", () => {
+    // Deterministic PRNG (mulberry32).
+    const rng = (seed: number) => {
+      let s = seed >>> 0;
+      return () => {
+        s = (s + 0x6d2b79f5) >>> 0;
+        let t = Math.imul(s ^ (s >>> 15), 1 | s);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+      };
+    };
+    const next = rng(20261207);
+    const randInt = (lo: number, hi: number) => lo + Math.floor(next() * (hi - lo + 1));
+
+    type Placed = LineRegion & { x: number };
+    // Rounded, so two tops that are equal are not told apart by the binary noise of a subtraction.
+    const drawnTop = (r: Placed) => Math.round((r.y - (r.rise ?? 0)) * 1e6) / 1e6;
+    const drawnBottom = (r: Placed) => drawnTop(r) + (r.h ?? 0);
+    const readingOrder = (items: readonly Placed[]) =>
+      [...items]
+        .sort((a, b) => a.page - b.page || drawnTop(a) - drawnTop(b) || a.x - b.x)
+        .map((r) => r.id);
+
+    for (let trial = 0; trial < 25; trial++) {
+      // Build 5..10 rows on page 1, each with 1..3 side-by-side text/math regions on the 3 pt grid.
+      const regions: Placed[] = [];
+      const rowGroups: string[][] = [];
+      let cursorTop = 480 + randInt(0, 30) * 3;
+      const rowCount = randInt(4, 8);
+      for (let r = 0; r < rowCount; r++) {
+        const cols = randInt(1, 3);
+        const group: string[] = [];
+        let maxBottom = cursorTop;
+        for (let c = 0; c < cols; c++) {
+          const isMath = next() < 0.5;
+          const h = randInt(5, 16) * 3;
+          // Use multiples of 3 for rise so grid snapping keeps exact relative tops within a row.
+          const rise = isMath ? randInt(3, Math.min(10, Math.floor(h / 3))) * 3 : 0;
+          const topOffset = c === 0 ? 0 : randInt(0, 2) * 3;
+          const topY = cursorTop + topOffset;
+          if (topY + h > setup.height - setup.margins.bottom - 3) continue;
+          const id = `t${trial}_r${r}_c${c}`;
+          regions.push({
+            id,
+            page: 1,
+            x: 54 + c * 150,
+            y: topY + rise,
+            selectionY: topY,
+            h,
+            rise,
+          });
+          group.push(id);
+          maxBottom = Math.max(maxBottom, topY + h);
+        }
+        if (group.length > 0) {
+          rowGroups.push(group);
+          cursorTop = maxBottom + randInt(1, 5) * 3;
+        }
+      }
+      if (regions.length < 2) continue;
+
+      const initialOrder = readingOrder(regions);
+      let current = regions;
+      let ends: FlowSetup = setup;
+      for (let step = 0; step < 30; step++) {
+        const res = insertWorksheetLine(ends, current, { page: 1, y: 120 });
+        ends = { ...ends, breaks: res.breaks };
+        const byId = new Map(res.moves.map((m) => [m.id, m]));
+        current = current.map((region) => {
+          const move = byId.get(region.id);
+          if (!move) return region;
+          return {
+            ...region,
+            page: move.page,
+            y: move.y,
+            selectionY: move.y - (region.rise ?? 0),
+          };
+        });
+        // Every region stays inside the printable area (top >= area.top, bottom <= area.bottom).
+        for (const region of current) {
+          expect(drawnTop(region)).toBeGreaterThanOrEqual(setup.margins.top - 1e-6);
+          expect(drawnBottom(region)).toBeLessThanOrEqual(BOTTOM + 1e-6);
+        }
+        // Reading order (page, drawn top, x) never changes.
+        expect(readingOrder(current)).toEqual(initialOrder);
+        // Regions that overlapped vertically before stay on the same page.
+        const currentById = new Map(current.map((r) => [r.id, r]));
+        for (const group of rowGroups) {
+          const pages = new Set(group.map((id) => currentById.get(id)!.page));
+          expect(pages.size).toBe(1);
+        }
+      }
+    }
+  });
 });
 
 describe("regions near the bottom margin", () => {
@@ -504,5 +680,72 @@ describe("regions near the bottom margin", () => {
     const result = insertWorksheetLine(setup, [{ id: "stuck", page: 1, y: 771, h: 15, rise: 11 }, at("next", 2, 72)], { page: 1, y: 600 });
     expect(moved(result, "stuck")?.page).toBe(2);
     expect(moved(result, "next")?.page).toBe(2);
+  });
+});
+
+describe("the strip keeps every distance across page ends", () => {
+  it("keeps two rows at their original distance once both have jumped to the next page", () => {
+    let regions: LineRegion[] = [
+      { id: "r1", page: 1, y: 690, h: 40 },
+      { id: "r2", page: 1, y: 730, h: 30 },
+      { id: "p2", page: 2, y: 72, h: 20 },
+    ];
+    let ends: FlowSetup = setup;
+    for (let i = 0; i < 8; i++) {
+      const step = insertWorksheetLine(ends, regions, { page: 1, y: 120 });
+      ({ setup: ends, regions } = after(ends, regions, step));
+    }
+    const r1 = regions.find((r) => r.id === "r1")!;
+    const r2 = regions.find((r) => r.id === "r2")!;
+    expect(r1.page).toBe(2);
+    expect(r2.page).toBe(2);
+    expect(r2.y - r1.y).toBeCloseTo(40, 9);
+  });
+
+  it("inserting n lines and then removing n lines restores the original layout", () => {
+    const initial: LineRegion[] = [
+      { id: "r1", page: 1, y: 699, h: 39 },
+      { id: "r2", page: 1, y: 738, h: 30 },
+    ];
+    let current = initial;
+    let ends: FlowSetup = setup;
+    for (let i = 0; i < 6; i++) {
+      const step = insertWorksheetLine(ends, current, { page: 1, y: 120 });
+      ({ setup: ends, regions: current } = after(ends, current, step));
+    }
+    for (let i = 0; i < 6; i++) {
+      const step = removeWorksheetLine(ends, current, { page: 1, y: 120 });
+      ({ setup: ends, regions: current } = after(ends, current, step));
+    }
+    expect(current).toEqual(initial);
+    expect(ends.breaks).toEqual([]);
+  });
+});
+
+describe("regions outside the printable area", () => {
+  // A4 printable area: x from 54 to 541.28, y from 72 to 769.89.
+  const outside: LineRegion[] = [
+    { id: "header", page: 1, y: 30, h: 15, x: 100, w: 50 },
+    { id: "footer", page: 1, y: 790, h: 15, x: 100, w: 50 },
+    { id: "left", page: 1, y: 400, h: 15, x: 5, w: 40 },
+    { id: "right", page: 1, y: 400, h: 15, x: 550, w: 40 },
+  ];
+  const body: LineRegion = { id: "body", page: 1, y: 300, h: 15, x: 54, w: 100 };
+
+  it("never move with Enter, Delete or Backspace inside the sheet", () => {
+    const regions = [...outside, body];
+    const inserted = insertWorksheetLines(setup, regions, { page: 1, y: 200 }, 3);
+    expect(inserted.moves).toEqual([{ id: "body", page: 1, y: 345 }]);
+    const removed = removeWorksheetLine(setup, regions, { page: 1, y: 200 });
+    expect(removed.moves).toEqual([{ id: "body", page: 1, y: 285 }]);
+    const backspace = removeWorksheetLineAbove(setup, regions.map((region) => ({ ...region, h: region.h ?? 0 })), { page: 1, y: 420 });
+    expect(backspace.moves).toEqual([]);
+  });
+
+  it("are not content the blank space is measured to", () => {
+    // Below the crosshair only margin regions: there is nothing to pull up.
+    expect(blankSpaceBelow(setup, outside, { page: 1, y: 200 })).toBeNull();
+    // Above it, a region beside the printable area does not end the blank space.
+    expect(blankSpaceAbove(setup, outside.map((region) => ({ ...region, h: region.h ?? 0 })), { page: 1, y: 450 })).toBe(450 - 72);
   });
 });
