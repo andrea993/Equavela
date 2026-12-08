@@ -172,6 +172,7 @@ end
     end
 end
 include("evaluate.jl")
+include("state.jl")
 include("environment.jl")
 include("python_env.jl")
 include("symbolic.jl")

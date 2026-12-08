@@ -756,6 +756,12 @@ else
             definite = Dict{String,Any}("type" => "Integral", "var" => Dict{String,Any}("name" => nm("x")),
                 "bounds" => Dict{String,Any}("lo" => N("0"), "hi" => N("1")), "algorithm" => nothing, "body" => Pw(x, N("2")))
             @test value_expr(run_symbolic(definite)) == Div(N("1"), N("3"))
+            column = Dict{String,Any}("type" => "Matrix", "rows" => 2, "cols" => 1, "cells" => Any[N("1"), N("2")])
+            arrays = Dict{String,Any}("type" => "Integral", "var" => Dict{String,Any}("name" => nm("x")),
+                "bounds" => Dict{String,Any}("lo" => column, "hi" => N("3")), "algorithm" => nothing, "body" => x)
+            refused = run_symbolic(arrays)
+            @test refused["status"] == "error"
+            @test refused["error"]["message"] == "the limits of an integral must be scalars, not arrays"
             for kind in ("Integral", "Deriv", "Partial", "Sum", "Prod", "Limit")
                 draft = Dict{String,Any}("type" => kind,
                     "var" => Dict{String,Any}("name" => Dict{String,Any}("segments" => [], "label" => nothing)),

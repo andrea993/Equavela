@@ -874,6 +874,9 @@ html.region-capture .crosshair {
 .plot-region:not(.editing) .plot-slot.empty { outline: none; visibility: hidden; }
 .plot-slot.limit { color: #4a5160; }
 .plot-slot.limit, .plot-slot.unused { visibility: hidden; }
+/* Outside edit mode the x limits are not drawn, so they leave the whole row to the x expressions:
+   a narrow plot does not clip its x expression to the room between two invisible boxes. */
+.plot-region:not(.editing) .plot-slots.x .plot-slot.limit { display: none; }
 .plot-region.editing .plot-slot.limit, .plot-region.editing .plot-slot.unused { visibility: visible; }
 .plot-slot.selected { outline: 1.5px solid #1f5fbf; outline-offset: 1px; background: rgba(31, 95, 191, 0.08); }
 /* a placeholder being edited is never clipped. The y columns grow with it (PlotView); an x

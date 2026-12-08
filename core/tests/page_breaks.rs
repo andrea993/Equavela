@@ -100,7 +100,14 @@ fn a_break_is_stored_and_its_content_moves_in_one_undo_step() {
         .apply_edit(&root(), "Add page break", add_break(442.0))
         .unwrap();
     let view = session.view(&root()).unwrap();
-    assert_eq!(view.page_breaks, vec![PageBreak { page: 1, y: 300.0 }]);
+    assert_eq!(
+        view.page_breaks,
+        vec![PageBreak {
+            page: 1,
+            y: 300.0,
+            auto: false
+        }]
+    );
     let document = session.project().document(&root()).unwrap();
     // The region above the caret line stays, the ones below it continue on the page after.
     assert_eq!(place(document, "above"), (1, 100.0));
@@ -124,7 +131,14 @@ fn undo_takes_the_break_and_the_moves_back_together() {
     // Redo brings both back: one step, not two.
     session.redo().unwrap().expect("an edit to redo");
     let view = session.view(&root()).unwrap();
-    assert_eq!(view.page_breaks, vec![PageBreak { page: 1, y: 300.0 }]);
+    assert_eq!(
+        view.page_breaks,
+        vec![PageBreak {
+            page: 1,
+            y: 300.0,
+            auto: false
+        }]
+    );
     let document = session.project().document(&root()).unwrap();
     assert_eq!(place(document, "below"), (2, 742.0));
 }
@@ -152,7 +166,14 @@ fn a_page_ends_once() {
     ));
     // Nothing changed and nothing was recorded.
     let view = session.view(&root()).unwrap();
-    assert_eq!(view.page_breaks, vec![PageBreak { page: 1, y: 300.0 }]);
+    assert_eq!(
+        view.page_breaks,
+        vec![PageBreak {
+            page: 1,
+            y: 300.0,
+            auto: false
+        }]
+    );
     assert_eq!(session.undo_label(), Some("Add page break"));
 }
 
@@ -189,8 +210,16 @@ page-breaks:
     assert_eq!(
         document.page_breaks,
         vec![
-            PageBreak { page: 1, y: 300.0 },
-            PageBreak { page: 3, y: 120.5 }
+            PageBreak {
+                page: 1,
+                y: 300.0,
+                auto: false
+            },
+            PageBreak {
+                page: 3,
+                y: 120.5,
+                auto: false
+            }
         ]
     );
     let mut texts = HashMap::new();
@@ -207,8 +236,16 @@ page-breaks:
     assert_eq!(
         document.page_breaks,
         vec![
-            PageBreak { page: 1, y: 300.0 },
-            PageBreak { page: 3, y: 120.5 }
+            PageBreak {
+                page: 1,
+                y: 300.0,
+                auto: false
+            },
+            PageBreak {
+                page: 3,
+                y: 120.5,
+                auto: false
+            }
         ]
     );
     let error = edit::apply(
@@ -224,8 +261,16 @@ page-breaks:
 fn the_file_holds_the_breaks_between_the_page_and_the_settings() {
     let mut document = loaded(SHEET).0;
     document.page_breaks = vec![
-        PageBreak { page: 1, y: 300.0 },
-        PageBreak { page: 2, y: 642.75 },
+        PageBreak {
+            page: 1,
+            y: 300.0,
+            auto: false,
+        },
+        PageBreak {
+            page: 2,
+            y: 642.75,
+            auto: false,
+        },
     ];
     let text = write_document(&document).unwrap();
     let expected = "format: equavela-worksheet/3\npage:\n  size: Letter\n  margins: {top: 50, right: 40, bottom: 50, left: 40}\npage-breaks:\n  - {page: 1, y: 300}\n  - {page: 2, y: 642.75}\nregions:\n";
@@ -237,6 +282,60 @@ fn the_file_holds_the_breaks_between_the_page_and_the_settings() {
     // A document without breaks writes no key at all.
     document.page_breaks.clear();
     assert!(!write_document(&document).unwrap().contains("page-breaks"));
+}
+
+#[test]
+fn an_automatic_end_is_written_read_and_set_with_the_breaks() {
+    let mut document = loaded(SHEET).0;
+    let ends = vec![
+        PageBreak {
+            page: 1,
+            y: 300.0,
+            auto: false,
+        },
+        PageBreak {
+            page: 2,
+            y: 600.0,
+            auto: true,
+        },
+    ];
+    let mut texts = HashMap::new();
+    // The line commands replace the whole list in one command; its inverse puts the old one back.
+    let inverse = edit::apply(
+        &mut document,
+        &mut texts,
+        EditCommand::SetPageBreaks {
+            breaks: ends.iter().rev().copied().collect(),
+        },
+    )
+    .unwrap();
+    assert_eq!(document.page_breaks, ends);
+    assert_eq!(inverse, EditCommand::SetPageBreaks { breaks: Vec::new() });
+    let text = write_document(&document).unwrap();
+    assert!(
+        text.contains("page-breaks:\n  - {page: 1, y: 300}\n  - {page: 2, y: 600, auto: true}\n"),
+        "{text}"
+    );
+    let reloaded = parse_document(root(), &text).unwrap();
+    assert_eq!(reloaded.document.page_breaks, ends);
+    // A page still ends once, whatever ends it.
+    let twice = EditCommand::SetPageBreaks {
+        breaks: vec![
+            PageBreak {
+                page: 1,
+                y: 300.0,
+                auto: false,
+            },
+            PageBreak {
+                page: 1,
+                y: 400.0,
+                auto: true,
+            },
+        ],
+    };
+    assert!(edit::apply(&mut document, &mut texts, twice).is_err());
+    edit::apply(&mut document, &mut texts, inverse).unwrap();
+    assert!(document.page_breaks.is_empty());
 }
 
 #[test]
@@ -278,12 +377,20 @@ fn a_region_can_still_be_added_and_removed_with_breaks_stored() {
         .unwrap();
     assert_eq!(
         session.view(&root()).unwrap().page_breaks,
-        vec![PageBreak { page: 1, y: 300.0 }]
+        vec![PageBreak {
+            page: 1,
+            y: 300.0,
+            auto: false
+        }]
     );
     session.undo().unwrap();
     assert_eq!(
         session.view(&root()).unwrap().page_breaks,
-        vec![PageBreak { page: 1, y: 300.0 }]
+        vec![PageBreak {
+            page: 1,
+            y: 300.0,
+            auto: false
+        }]
     );
     assert!(session
         .project()
@@ -328,5 +435,12 @@ fn an_added_region_keeps_the_breaks() {
         )
         .unwrap();
     let view = session.view(&root()).unwrap();
-    assert_eq!(view.page_breaks, vec![PageBreak { page: 1, y: 300.0 }]);
+    assert_eq!(
+        view.page_breaks,
+        vec![PageBreak {
+            page: 1,
+            y: 300.0,
+            auto: false
+        }]
+    );
 }

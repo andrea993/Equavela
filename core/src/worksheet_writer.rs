@@ -289,7 +289,13 @@ fn write_page_breaks(out: &mut String, document: &ProjectDocument) -> Result<(),
     )?;
     out.push_str("page-breaks:\n");
     for entry in &document.page_breaks {
-        let _ = writeln!(out, "  - {{page: {}, y: {}}}", entry.page, num(entry.y));
+        let auto = if entry.auto { ", auto: true" } else { "" };
+        let _ = writeln!(
+            out,
+            "  - {{page: {}, y: {}{auto}}}",
+            entry.page,
+            num(entry.y)
+        );
     }
     Ok(())
 }

@@ -660,9 +660,21 @@ fn an_mcdx_page_break_becomes_a_page_break_entry() {
     assert_eq!(
         document.page_breaks,
         vec![
-            PageBreak { page: 1, y: 297.0 },
-            PageBreak { page: 3, y: 147.0 },
-            PageBreak { page: 4, y: 769.89 },
+            PageBreak {
+                page: 1,
+                y: 297.0,
+                auto: false
+            },
+            PageBreak {
+                page: 3,
+                y: 147.0,
+                auto: false
+            },
+            PageBreak {
+                page: 4,
+                y: 769.89,
+                auto: false
+            },
         ]
     );
     // The five math regions of the fixture land one per page (page 2 starts by overflow, not by a

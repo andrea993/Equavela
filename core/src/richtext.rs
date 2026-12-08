@@ -82,9 +82,16 @@ pub struct MathRun {
     /// The run is not calculated.
     #[serde(default, skip_serializing_if = "is_false")]
     pub disabled: bool,
-    /// The run's own result format, keys of the `format.*` display settings.
+    /// The run's own display override, the keys a math region's override carries: the result
+    /// format (`format.*`) and the math font (`math-font.*`).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub format: BTreeMap<String, String>,
+}
+
+/// Whether `key` belongs to the display override of an inline math run, as it does to a math
+/// region's: a result format key or a math font key.
+fn is_override_key(key: &str) -> bool {
+    key.starts_with("format.") || key.starts_with("math-font.")
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -413,7 +420,7 @@ fn scan_math(chars: &[char], open: usize) -> Option<(String, usize)> {
     None
 }
 
-/// A chain of run attribute tokens (`{disabled}`, `{format.key=value}`) at `start`, and the index
+/// A chain of run attribute tokens (`{disabled}`, `{format.key=value}`, `{math-font.key=value}`) at `start`, and the index
 /// of the `$` that follows it. `None` when there is no token or no `$` right after the chain.
 fn inline_attributes(
     chars: &[char],
@@ -427,9 +434,8 @@ fn inline_attributes(
         let body: String = chars[at + 1..end].iter().collect();
         if body == "disabled" {
             disabled = true;
-        } else if let Some((key, value)) = body
-            .split_once('=')
-            .filter(|(key, _)| key.starts_with("format."))
+        } else if let Some((key, value)) =
+            body.split_once('=').filter(|(key, _)| is_override_key(key))
         {
             format.insert(key.to_string(), value.to_string());
         } else {
@@ -490,7 +496,7 @@ fn parse_paragraph(line: &str) -> Paragraph {
             buffer.push(chars[i + 1]);
             i += 2;
         } else if let Some((disabled, format, at)) = inline_attributes(chars, i) {
-            // `{disabled}` and `{format.key=value}` right before a closed `$...$` belong to that
+            // `{disabled}` and the override tokens right before a closed `$...$` belong to that
             // run; anywhere else the `{` is a literal character.
             match scan_math(chars, at) {
                 Some((source, end)) => {
@@ -696,7 +702,7 @@ fn print_paragraph(paragraph: &Paragraph) -> String {
                 }
                 for (key, value) in &math.format {
                     // A token cannot hold what would end it: such an entry is not stored.
-                    if key.starts_with("format.") && !format_token_unsafe(key, value) {
+                    if is_override_key(key) && !format_token_unsafe(key, value) {
                         out.push_str(&format!("{{{key}={value}}}"));
                     }
                 }
@@ -794,6 +800,22 @@ mod tests {
         };
         assert!(!second.disabled && second.format.is_empty());
         assert_eq!(value.print(), linear);
+        // The math font travels with the run as with a math region, in key order.
+        let styled = "{format.precision=3}{math-font.highlight=#ffff00}{math-font.size=15}$x$";
+        let value = RichText::parse(styled);
+        let Run::Math(math) = &value.0[0].runs[0] else {
+            panic!("math expected")
+        };
+        assert_eq!(
+            math.format.get("math-font.highlight").map(String::as_str),
+            Some("#ffff00")
+        );
+        assert_eq!(value.print(), styled);
+        // Keys of no override are not stored.
+        assert_eq!(
+            RichText::parse("{label-style.var.bold=true}$x$").print(),
+            "\\{label-style.var.bold=true\\}$x$"
+        );
         // Tokens that do not lead into a closed `$...$` are literal text.
         assert_eq!(RichText::parse("{disabled} x").print(), "\\{disabled\\} x");
         // A disabled run is not evaluated but keeps its index.

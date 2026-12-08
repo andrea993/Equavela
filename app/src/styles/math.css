@@ -521,9 +521,12 @@ br.eq-break {
 /* programs */
 .prog,
 .prog-body {
-  display: inline-block;
+  /* A column whose baseline is the baseline of its first line: the name defined by a program,
+     the program and its result share that line whatever is the tallest of them. */
+  display: inline-flex;
+  flex-direction: column;
   position: relative;
-  vertical-align: top;
+  vertical-align: baseline;
   /* The paddings of a program are ratios of the region's size, like every other distance of the math
      : 9 px, 14 px and 6 px at the default 11 pt (--fs = 44/3 px). */
   padding-left: calc(var(--fs) * 0.6136);

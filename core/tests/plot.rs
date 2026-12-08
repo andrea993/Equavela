@@ -1566,6 +1566,23 @@ fn frames_carry_float64_buffers_and_reject_corruption() {
 }
 
 #[test]
+fn a_reference_line_reads_its_own_value_beside_a_sampled_x() {
+    let Some(kernel) = kernel() else { return };
+    let sheet = "format: equavela-worksheet/3\nregions:\n  - id: f\n    at: [0, 0]\n    math: \"f(x) := (x - 1)^2 + 3\"\n  - id: x0\n    at: [0, 20]\n    math: \"x_0 := 1\"\n  - id: p\n    at: [0, 40]\n    plot:\n      version: 1\n      type: xy\n      size: [216, 140]\n      traces:\n        - {id: t, x: \"x\", y: \"f(x)\"}\n      reference_lines:\n        - {id: v, axis: x, value: x_0}\n        - {id: h, axis: \"y\", value: \"f(x_0)\"}\n";
+    let mut s = session(kernel, sheet);
+    recalc(&mut s);
+    let data = s.plot_data(&root(), "p").unwrap();
+    assert!(
+        data.reference_line_errors.is_empty(),
+        "{:?}",
+        data.reference_line_errors
+    );
+    let values: Vec<f64> = data.reference_lines.iter().map(|line| line.value).collect();
+    assert_eq!(values, [1.0, 3.0]);
+    assert_eq!(data.traces[0].x.len(), 501);
+}
+
+#[test]
 fn kernel_evaluates_trace_expressions_and_an_edit_updates_the_plot() {
     let Some(kernel) = kernel() else { return };
     let mut s = session(kernel, SHEET);

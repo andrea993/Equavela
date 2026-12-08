@@ -1481,6 +1481,7 @@ fn place(
             breaks.push(PageBreak {
                 page: current_page,
                 y,
+                auto: false,
             });
             current_page += 1;
             origin = top;

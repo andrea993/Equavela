@@ -1685,14 +1685,15 @@ impl Generator {
                     _ => self.error_node(span, "an index needs one or two subscripts"),
                 }
             }
-            K::Column { base, index } => {
-                let base = self.expression(base)?;
-                binary("eq_col", base, self.range(index)?)
-            }
-            K::Row { base, index } => {
-                let base = self.expression(base)?;
-                binary("eq_row", base, self.range(index)?)
-            }
+            // A column or a row picks from the whole array, under vectorize too.
+            K::Column { base, index } => self.whole_operand(|generator| {
+                let base = generator.expression(base)?;
+                Ok(binary("eq_col", base, generator.range(index)?))
+            })?,
+            K::Row { base, index } => self.whole_operand(|generator| {
+                let base = generator.expression(base)?;
+                Ok(binary("eq_row", base, generator.range(index)?))
+            })?,
             K::PrimeDeriv { .. } => self.unsupported(span, "a derivative with a prime"),
             K::Matrix { rows, cols, cells } => {
                 if cells
@@ -1844,12 +1845,23 @@ impl Generator {
         cols: usize,
         cells: &[Expr],
     ) -> Result<String, CodegenError> {
+        self.whole_operand(|generator| generator.matrix_code(rows, cols, cells))
+    }
+
+    /// The code of `build` as one operand of the enclosing `vectorize` when it reads only names
+    /// from outside it: evaluated once and passed whole, so vectorize runs over the elements of its
+    /// value. Outside vectorize, or when it reads a name bound inside, it stays part of the
+    /// expression.
+    fn whole_operand(
+        &mut self,
+        build: impl FnOnce(&mut Generator) -> Result<String, CodegenError>,
+    ) -> Result<String, CodegenError> {
         let Some(outer) = self.captures.len().checked_sub(1) else {
-            return self.matrix_code(rows, cols, cells);
+            return build(self);
         };
         let before = self.captures[outer].clone();
         self.captures.push(Vec::new());
-        let code = self.matrix_code(rows, cols, cells);
+        let code = build(self);
         let read = self.captures.pop().unwrap_or_default();
         let code = code?;
         let outside = read

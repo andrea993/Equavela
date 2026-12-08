@@ -182,6 +182,10 @@ pub enum EditCommand {
     /// Removes the break of that page; the inverse of [`EditCommand::AddPageBreak`] and the
     /// caller moves the content back in the same batch. `y` is not needed: a page ends once.
     RemovePageBreak { page: u32 },
+    /// Replaces every page end of the document, the author's breaks and the automatic ends
+    /// together: the line commands lay the pages out again and send the result with the moves in
+    /// the same [`EditCommand::Batch`]. The inverse sets the old list back.
+    SetPageBreaks { breaks: Vec<PageBreak> },
     /// Replaces the path of an include region (GitHub ): another file to include, or the new
     /// name of the same one. The path is stored as given; it must not be
     /// empty and must resolve against the document's folder.
@@ -853,9 +857,13 @@ fn apply_command(
             })
         }
         EditCommand::AddPageBreak { page, y } => {
-            PageBreak { page, y }
-                .validate(&document.page)
-                .map_err(|_| EditError::BadPageBreak)?;
+            PageBreak {
+                page,
+                y,
+                auto: false,
+            }
+            .validate(&document.page)
+            .map_err(|_| EditError::BadPageBreak)?;
             if document.page_breaks.iter().any(|entry| entry.page == page) {
                 return Err(EditError::PageBreakExists(page));
             }
@@ -865,7 +873,14 @@ fn apply_command(
                 .iter()
                 .position(|entry| entry.page > page)
                 .unwrap_or(document.page_breaks.len());
-            document.page_breaks.insert(at, PageBreak { page, y });
+            document.page_breaks.insert(
+                at,
+                PageBreak {
+                    page,
+                    y,
+                    auto: false,
+                },
+            );
             Ok(EditCommand::RemovePageBreak { page })
         }
         EditCommand::RemovePageBreak { page } => {
@@ -879,6 +894,13 @@ fn apply_command(
                 page: removed.page,
                 y: removed.y,
             })
+        }
+        EditCommand::SetPageBreaks { mut breaks } => {
+            breaks.sort_by_key(|entry| entry.page);
+            crate::layout::validate_page_breaks(&breaks, &document.page)
+                .map_err(|_| EditError::BadPageBreak)?;
+            let previous = std::mem::replace(&mut document.page_breaks, breaks);
+            Ok(EditCommand::SetPageBreaks { breaks: previous })
         }
         EditCommand::HoldMembers { region_ids } => {
             let mut inverse = Vec::new();

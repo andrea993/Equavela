@@ -636,6 +636,8 @@ struct RawFile {
 struct RawPageBreak {
     page: u32,
     y: f64,
+    #[serde(default)]
+    auto: bool,
 }
 
 #[derive(Deserialize)]
@@ -800,6 +802,7 @@ fn parse_document_with(
         .map(|entry| crate::layout::PageBreak {
             page: entry.page,
             y: entry.y,
+            auto: entry.auto,
         })
         .collect();
     page_breaks.sort_by_key(|entry| entry.page);

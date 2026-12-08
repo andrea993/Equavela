@@ -2275,6 +2275,21 @@ mod end_to_end {
     }
 
     #[test]
+    fn vectorize_takes_a_column_or_a_row_of_the_whole_array() {
+        let Some((results, _)) = run(&[
+            "A := [1, -2; -3, 4; 5, -6]",
+            "\\vec(|A⟨0⟩|) =",
+            "\\vec(A⟨1⟩·2) =",
+            "\\vec(|A⟪0⟫|) =",
+        ]) else {
+            return;
+        };
+        assert_close(&results[0].1, &[&[1.0], &[3.0], &[5.0]], 0.0);
+        assert_close(&results[1].1, &[&[-4.0], &[8.0], &[-12.0]], 0.0);
+        assert_close(&results[2].1, &[&[1.0, 2.0]], 0.0);
+    }
+
+    #[test]
     fn dirac_and_kronecker_deltas_evaluate_and_sift_in_integrals() {
         let Some((results, _)) = run(&[
             "δ_ℤ(0) =",

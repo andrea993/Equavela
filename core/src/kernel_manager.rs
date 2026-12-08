@@ -39,8 +39,8 @@ use serde_json::Value;
 
 use crate::codegen::GeneratedWorksheet;
 use crate::kernel::{
-    ActivityParams, BinaryDescriptor, FrameHeader, ProgressParams, ProtocolError, RpcId,
-    RpcMessage, INTERRUPTED, PROTOCOL_VERSION,
+    ActivityParams, BinaryDType, BinaryDescriptor, BinaryOrder, FrameHeader, ProgressParams,
+    ProtocolError, RpcId, RpcMessage, INTERRUPTED, PROTOCOL_VERSION,
 };
 use crate::kernel_interrupt::send_soft_interrupt;
 use crate::kernel_value::{KernelValue, ValueError};
@@ -480,12 +480,25 @@ impl KernelManager {
         options: &RequestOptions,
         progress: &mut dyn FnMut(&ProgressParams),
     ) -> Result<KernelResponse, KernelError> {
+        self.request_with_binaries(method, params, &[], options, progress)
+    }
+
+    /// [`request_with`](Self::request_with) with binary payloads after the request line, each
+    /// declared as a `u8` array.
+    pub fn request_with_binaries(
+        &self,
+        method: &str,
+        params: Option<Value>,
+        binaries: &[Vec<u8>],
+        options: &RequestOptions,
+        progress: &mut dyn FnMut(&ProgressParams),
+    ) -> Result<KernelResponse, KernelError> {
         let mut inner = lock(&self.inner);
         self.ensure_running(&mut inner)?;
         let id = options.id.clone().unwrap_or_else(|| self.allocate_id());
         let timeout = options.timeout.or(self.config.request_timeout);
         let running = inner.running.as_mut().expect("running");
-        match self.exchange(running, &id, method, params, timeout, progress) {
+        match self.exchange(running, &id, method, params, binaries, timeout, progress) {
             Ok(response) => Ok(response),
             Err((error, fatal)) => {
                 if let KernelError::Crashed { exit, stderr } = &error {
@@ -687,6 +700,50 @@ impl KernelManager {
     }
 
     /// Drops a worksheet's module in the kernel (`discard`).
+    /// Loads the stored state a worksheet's next restored regions are bound from
+    /// (`state_load`), or forgets it when `table` is `None`.
+    pub fn state_load(&self, worksheet: &str, table: Option<&[u8]>) -> Result<(), KernelError> {
+        let binaries: Vec<Vec<u8>> = table.map(|bytes| vec![bytes.to_vec()]).unwrap_or_default();
+        self.request_with_binaries(
+            "state_load",
+            Some(serde_json::json!({ "worksheet": worksheet })),
+            &binaries,
+            &RequestOptions::default(),
+            &mut |_| {},
+        )?;
+        Ok(())
+    }
+
+    /// The state of a worksheet's regions, each given with the names it defines
+    /// (`state_snapshot`).
+    pub fn state_snapshot(
+        &self,
+        worksheet: &str,
+        regions: &[(String, Vec<String>)],
+    ) -> Result<StateSnapshot, KernelError> {
+        let regions: Vec<Value> = regions
+            .iter()
+            .map(|(id, defined)| serde_json::json!({ "id": id, "defined": defined }))
+            .collect();
+        let response = self.request(
+            "state_snapshot",
+            Some(serde_json::json!({ "worksheet": worksheet, "regions": regions })),
+        )?;
+        let invalid = |message: String| KernelError::InvalidResponse(message);
+        #[derive(Deserialize)]
+        struct Wire {
+            regions: Vec<SnapshotRegion>,
+        }
+        let wire: Wire =
+            serde_json::from_value(response.result).map_err(|error| invalid(error.to_string()))?;
+        let [table] = <[Vec<u8>; 1]>::try_from(response.payloads)
+            .map_err(|_| invalid("a state snapshot carries one payload".into()))?;
+        Ok(StateSnapshot {
+            table,
+            regions: wire.regions,
+        })
+    }
+
     pub fn discard(&self, worksheet: &str) -> Result<(), KernelError> {
         self.request(
             "discard",
@@ -739,7 +796,15 @@ impl KernelManager {
         };
         let id = self.allocate_id();
         let timeout = Some(self.config.shutdown_timeout);
-        let _ = self.exchange(&mut running, &id, "shutdown", None, timeout, &mut |_| {});
+        let _ = self.exchange(
+            &mut running,
+            &id,
+            "shutdown",
+            None,
+            &[],
+            timeout,
+            &mut |_| {},
+        );
         let deadline = Instant::now() + self.config.shutdown_timeout;
         while Instant::now() < deadline {
             if matches!(running.child.try_wait(), Ok(Some(_))) {
@@ -890,6 +955,7 @@ impl KernelManager {
             &id,
             "version",
             None,
+            &[],
             Some(self.config.startup_timeout),
             &mut |_| {},
         );
@@ -1077,6 +1143,7 @@ impl KernelManager {
             &id,
             "version",
             None,
+            &[],
             Some(deadline.saturating_duration_since(Instant::now())),
             &mut |_| {},
         );
@@ -1119,16 +1186,28 @@ impl KernelManager {
 
     /// One request/response exchange. The error carries whether the process is no longer
     /// usable (died, killed, or protocol failure) and must be discarded.
+    #[allow(clippy::too_many_arguments)]
     fn exchange(
         &self,
         running: &mut Running,
         id: &RpcId,
         method: &str,
         params: Option<Value>,
+        binaries: &[Vec<u8>],
         timeout: Option<Duration>,
         progress: &mut dyn FnMut(&ProgressParams),
     ) -> Result<KernelResponse, (KernelError, bool)> {
-        let line = FrameHeader::request(id.clone(), method, params)
+        let mut header = FrameHeader::request(id.clone(), method, params);
+        header.binary = binaries
+            .iter()
+            .map(|payload| BinaryDescriptor {
+                bytes: payload.len(),
+                dtype: BinaryDType::U8,
+                shape: vec![payload.len()],
+                order: BinaryOrder::ColumnMajor,
+            })
+            .collect();
+        let line = header
             .encode_line()
             .map_err(|error| (KernelError::Protocol(error.to_string()), false))?;
         // Frames of a previous, abandoned request may still be queued; they do not match the
@@ -1136,6 +1215,11 @@ impl KernelManager {
         if let Err(error) = running
             .stdin
             .write_all(line.as_bytes())
+            .and_then(|_| {
+                binaries
+                    .iter()
+                    .try_for_each(|payload| running.stdin.write_all(payload))
+            })
             .and_then(|_| running.stdin.flush())
         {
             return Err((self.crashed(running, Some(error)), true));
@@ -1527,6 +1611,48 @@ pub struct RegionInput {
     /// Record the region's output, duration and trace.
     #[serde(skip_serializing_if = "is_false")]
     pub capture: bool,
+    /// Bind the region's names from the loaded stored state instead of calculating them; the
+    /// region's `code`, if sent, runs too (it defines functions only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub restore: Option<RestoreInput>,
+}
+
+/// How a region is restored from the loaded stored state: each name with the index of its value
+/// in the state table, and the index of the value the region shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RestoreInput {
+    pub bindings: Vec<(String, u64)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub result: Option<u64>,
+}
+
+/// The answer of `state_snapshot`: one table of state values and, per region, where its names
+/// and its shown value are in it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StateSnapshot {
+    pub table: Vec<u8>,
+    pub regions: Vec<SnapshotRegion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SnapshotRegion {
+    pub id: String,
+    pub bindings: Vec<SnapshotBinding>,
+    #[serde(default)]
+    pub result: Option<u64>,
+}
+
+/// A name a region defines: the index of its value in the table, or bound to a function, or
+/// missing (not bound, or a value the state cannot hold).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct SnapshotBinding {
+    pub name: String,
+    #[serde(default)]
+    pub value: Option<u64>,
+    #[serde(default)]
+    pub function: bool,
+    #[serde(default)]
+    pub missing: bool,
 }
 
 /// The `evaluate` request (protocol section 7).
@@ -1595,6 +1721,7 @@ impl EvaluateRequest {
                     value: region.value.clone(),
                     display_unit: region.display_unit.as_ref().map(|unit| unit.code.clone()),
                     capture: region.julia_cell,
+                    restore: None,
                 })
                 .collect(),
         }
@@ -1631,6 +1758,8 @@ pub enum RegionOutcome {
     /// `None` when the region has no value expression (it only defines names).
     Value(Option<KernelValue>),
     Error(RegionError),
+    /// The region was restored from the stored state: it keeps the result shown.
+    Restored,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -1749,6 +1878,7 @@ impl EvaluateResponse {
                             invalid(format!("region {}: {error}", region.id))
                         })?,
                 ),
+                "restored" => RegionOutcome::Restored,
                 "error" => RegionOutcome::Error(region.error.ok_or_else(|| {
                     invalid(format!(
                         "region {} has status error but no error",
