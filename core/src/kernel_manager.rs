@@ -1186,6 +1186,7 @@ impl KernelManager {
 
     /// One request/response exchange. The error carries whether the process is no longer
     /// usable (died, killed, or protocol failure) and must be discarded.
+    #[allow(clippy::too_many_arguments)]
     fn exchange(
         &self,
         running: &mut Running,
