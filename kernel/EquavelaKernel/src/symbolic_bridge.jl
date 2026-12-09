@@ -183,6 +183,7 @@ function _install_builtins!()
     BUILTINS["fhyper"] = (a, b, c, x) -> sp.hyper(pylist((a, b)), pylist((c,)), x)
     BUILTINS["mhyper"] = (a, b, x) -> sp.hyper(pylist((a,)), pylist((b,)), x)
     BUILTINS["Φ"] = (x,) -> sp.Heaviside(x)
+    BUILTINS["if"] = (c, x, y) -> sp.Piecewise(pytuple((x, c)), pytuple((y, sympy_true())))
     BUILTINS["δ"] = (m, n) -> sp.KroneckerDelta(m, n)
     BUILTINS["δ_ℝ"] = (t,) -> sp.DiracDelta(t)
     BUILTINS["δ_ℤ"] = (n,) -> sp.KroneckerDelta(n, sp.Integer(0))
@@ -889,8 +890,13 @@ end
 
 function other_expr(ctx::Context, e, name::String)
     args = pyhasattr(e, "args") ? sympy_list(e.args) : Py[]
-    if name == "DiracDelta" && 1 <= length(args) <= 2
+    if name == "Piecewise"
+        return piecewise_expr(ctx, e)
+    elseif name == "DiracDelta" && 1 <= length(args) <= 2
         return dirac_expr(ctx, args)
+    elseif name == "Heaviside" && length(args) == 2 && pytruth(args[2] == sp.Rational(1, 2))
+        # The value at zero, 1/2, is SymPy's default and the one `Φ(x)` reads back to.
+        return generic_call(ctx, "Φ", [args[1]])
     elseif name == "KroneckerDelta" && length(args) == 2
         pytruth(args[2] == sp.Integer(0)) && return subscript_call_node("δ", "ℤ", Any[to_expr(ctx, args[1])])
         pytruth(args[1] == sp.Integer(0)) && return subscript_call_node("δ", "ℤ", Any[to_expr(ctx, args[2])])
@@ -1005,6 +1011,215 @@ end
 
 function generic_call(ctx::Context, name::AbstractString, args)
     return call_node(name, [to_expr(ctx, a) for a in args])
+end
+
+# --------------------------------------------------------------------------------------
+# Piecewise
+# --------------------------------------------------------------------------------------
+
+"""
+A `Piecewise` is written with functions that take the same values when one is proved equal
+(`piecewise_functions`), else as `if(c, x, y)` for two branches, else as a program with one
+`if` / `else if` branch per case and `otherwise` for the last.
+"""
+function piecewise_expr(ctx::Context, e)
+    # Cases inside a case are one list of cases.
+    folded = sp.piecewise_fold(e)
+    pytruth(folded.func == sp.Piecewise) && (e = folded)
+    form = piecewise_functions(e)
+    form === nothing || return to_expr(ctx, form)
+    pairs = [(pair.args[0], pair.args[1]) for pair in sympy_list(e.args)]
+    otherwise = pytruth(pairs[end][2] == sympy_true())
+    if length(pairs) == 2 && otherwise
+        value, condition = pairs[1]
+        return call_node("if", Any[to_expr(ctx, condition), to_expr(ctx, value), to_expr(ctx, pairs[2][1])])
+    end
+    value_statement(v) = Any[node("ExprStmt"; expr=to_expr(ctx, v))]
+    branches = Any[Dict{String,Any}("kind" => index == 1 ? "if" : "elseif", "cond" => to_expr(ctx, condition),
+                                    "body" => value_statement(value))
+                   for (index, (value, condition)) in enumerate(otherwise ? pairs[1:end-1] : pairs)]
+    statement = Dict{String,Any}("type" => "If", "branches" => branches,
+        "else" => otherwise ? value_statement(pairs[end][1]) : nothing)
+    return node("Program"; body=Any[statement])
+end
+
+# SymPy's `true` and `false` (`sp.true` is not Julia syntax for them).
+sympy_true() = getproperty(sp, Symbol("true"))
+sympy_false() = getproperty(sp, Symbol("false"))
+
+const ORDER_RELATIONS = ("StrictLessThan", "LessThan", "StrictGreaterThan", "GreaterThan")
+
+"""
+The `Piecewise` `e` as an expression in `sign`, `abs`, `Φ`, `max`, `min` or the Kronecker `δ`,
+or `nothing`. Its conditions must compare one variable `x` with points (linear in `x`), which
+must be numbers or a single symbolic point so that they can be put in order; each variable of
+the conditions is tried as `x`. Candidates are
+built from the branch values on the intervals between the points and accepted only when
+`proves_piecewise` shows that they are equal to `e`; the shortest one is returned, if it is not
+longer than `e`.
+"""
+function piecewise_functions(e)
+    pairs = [(pair.args[0], pair.args[1]) for pair in sympy_list(e.args)]
+    variables = Py[]
+    for (_, condition) in pairs, symbol_ in sympy_list(condition.free_symbols)
+        any(v -> pytruth(v == symbol_), variables) || push!(variables, symbol_)
+    end
+    for x in variables
+        form = piecewise_functions(e, pairs, x)
+        form === nothing || return form
+    end
+    return nothing
+end
+
+function piecewise_functions(e, pairs, x)
+    points = Py[]
+    ordered = false
+    for (_, condition) in pairs
+        for relation in sympy_list(condition.atoms(sp.Rel))
+            point = linear_root(relation.lhs - relation.rhs, x)
+            point === nothing && return nothing
+            any(p -> pytruth(sp.simplify(p - point) == 0), points) || push!(points, point)
+            ordered |= pyconvert(String, relation.func.__name__) in ORDER_RELATIONS
+        end
+    end
+    isempty(points) && return nothing
+    if all(p -> pytruth(p.is_number), points)
+        sort!(points; by=p -> pyconvert(Float64, sp.N(p)))
+    elseif length(points) > 1
+        return nothing
+    end
+    # A point inside each interval: below the first point, between two, above the last.
+    y = sp.Dummy("y"; positive=true)
+    samples = Py[points[1] - y]
+    for index in 1:length(points)-1
+        push!(samples, (points[index] + points[index+1]) / 2)
+    end
+    push!(samples, points[end] + y)
+    values = Py[]
+    for sample in samples
+        value = active_branch(pairs, x, sample)
+        value === nothing && return nothing
+        push!(values, value)
+    end
+    at_points = Py[]
+    for point in points
+        value = active_branch(pairs, x, point)
+        value === nothing && return nothing
+        value = sp.simplify(value.subs(x, point))
+        pytruth(value.has(sp.nan, sp.zoo, sp.oo, -sp.oo)) && return nothing
+        push!(at_points, value)
+    end
+    candidates = Py[]
+    if ordered
+        steps = values[1]
+        halves = values[1]
+        for (index, point) in enumerate(points)
+            jump = sp.simplify(values[index+1] - values[index])
+            steps = steps + jump * sp.Heaviside(x - point)
+            halves = halves + jump * (1 + sp.sign(x - point)) / 2
+        end
+        push!(candidates, steps, absolute_values(sp.expand(halves), x))
+        if length(points) == 1
+            for extreme in (sp.Max, sp.Min)
+                try
+                    push!(candidates, extreme(values...))
+                catch error
+                    error isa PythonCall.PyException || rethrow()
+                end
+            end
+        end
+    elseif pytruth(x.is_integer) && all(v -> pytruth(sp.simplify(v - values[1]) == 0), values)
+        # Equalities of an integer variable: one value except at the points.
+        candidate = values[1]
+        for (point, value) in zip(points, at_points)
+            generic = sp.simplify(values[1].subs(x, point))
+            pytruth(generic.has(sp.nan, sp.zoo, sp.oo, -sp.oo)) && (candidate = nothing; break)
+            candidate = candidate + (value - generic) * sp.KroneckerDelta(x, point)
+        end
+        candidate === nothing || push!(candidates, candidate)
+    end
+    # A form longer than the cases themselves reads worse than `if`.
+    length_of(c) = pyconvert(Int, sp.count_ops(c))
+    proved = [c for c in candidates if length_of(c) <= length_of(e) &&
+                                       proves_piecewise(c, x, points, samples, values, at_points)]
+    isempty(proved) && return nothing
+    return proved[argmin(map(length_of, proved))]
+end
+
+# The zero of `u` when `u` is linear in `x`, else `nothing`.
+function linear_root(u, x)
+    (pytruth(u.has(x)) && pytruth(u.is_polynomial(x)) && pytruth(sp.degree(u, x) == 1)) || return nothing
+    return sp.simplify(-u.subs(x, 0) / u.diff(x))
+end
+
+# The value of the first branch whose condition holds at `x = sample`, or `nothing` when a
+# condition cannot be decided there.
+function active_branch(pairs, x, sample)
+    for (value, condition) in pairs
+        holds = sp.simplify(condition.subs(x, sample))
+        pytruth(holds == sympy_true()) && return value
+        pytruth(holds == sympy_false()) || return nothing
+    end
+    return nothing
+end
+
+# `c·sign(u)` with `c/u` free of `x` is `c/u·|u|`.
+function absolute_values(expr, x)
+    for atom in sympy_list(expr.atoms(sp.sign))
+        u = atom.args[0]
+        c = expr.coeff(atom)
+        pytruth(c == 0) && continue
+        k = sp.simplify(c / u)
+        pytruth(k.has(x)) && continue
+        expr = sp.expand(expr - c * atom) + k * sp.Abs(u)
+    end
+    return expr
+end
+
+"""
+Whether `candidate` equals the `Piecewise` with the interval values `values` (at the points
+`samples`) and the point values `at_points`. On each interval the functions of the candidate
+have constant values, because the zeros of their arguments must be among `points`: they are
+replaced by those values and the result must simplify to the branch. At each point the
+candidate is evaluated directly.
+"""
+function proves_piecewise(candidate, x, points, samples, values, at_points)
+    for (sample, value) in zip(samples, values)
+        reduced = candidate
+        for atom in sympy_list(candidate.atoms(sp.sign, sp.Abs, sp.Heaviside, sp.Max, sp.Min, sp.KroneckerDelta))
+            pytruth(atom.has(x)) || continue
+            replacement = settle(atom, x, sample, points)
+            replacement === nothing && return false
+            reduced = reduced.subs(atom, replacement)
+        end
+        pytruth(sp.simplify(reduced - value) == 0) || return false
+    end
+    for (point, value) in zip(points, at_points)
+        pytruth(sp.simplify(candidate.subs(x, point) - value) == 0) || return false
+    end
+    return true
+end
+
+# The constant value of a function of the candidate on the interval that contains `sample`.
+function settle(atom, x, sample, points)
+    name = pyconvert(String, atom.func.__name__)
+    arguments = sympy_list(atom.args)
+    difference = name in ("Max", "Min", "KroneckerDelta") ? (length(arguments) == 2 ? arguments[1] - arguments[2] : nothing) :
+                 arguments[1]
+    difference === nothing && return nothing
+    if pytruth(difference.has(x))
+        root = linear_root(difference, x)
+        (root === nothing || !any(p -> pytruth(sp.simplify(p - root) == 0), points)) && return nothing
+    end
+    name == "KroneckerDelta" && return pytruth(sp.simplify(difference) == 0) ? sp.Integer(1) : sp.Integer(0)
+    σ = sp.sign(sp.simplify(difference.subs(x, sample)))
+    (pytruth(σ == 1) || pytruth(σ == -1)) || return nothing
+    name == "sign" && return σ
+    name == "Abs" && return σ * difference
+    name == "Heaviside" && return (1 + σ) / 2
+    positive = pytruth(σ == 1)
+    name == "Max" && return positive ? arguments[1] : arguments[2]
+    return positive ? arguments[2] : arguments[1]
 end
 
 # --------------------------------------------------------------------------------------
@@ -1437,80 +1652,363 @@ function no_closed_form(name)
 end
 
 function laplace_transform(value, t, s)
-    result = sp.laplace_transform(value, t, s; noconds=true)
+    result = sympy_laplace(value, t, s)
+    if result === nothing
+        # A step or impulse at a symbolic point c (taken as c ≥ 0): e^(-c·s) times the transform
+        # of the function moved to the origin, term by term.
+        result = sp.Integer(0)
+        for term in sum_terms(value)
+            points = step_points(term, t)
+            shift = (points === nothing || isempty(points) ||
+                     any(p -> !pytruth(sp.simplify(p - points[1]) == 0), points)) ? sp.Integer(0) : points[1]
+            transformed = sympy_laplace(term.subs(t, t + shift), t, s)
+            transformed === nothing && no_closed_form("Laplace transform")
+            result = result + sp.exp(-shift * s) * transformed
+        end
+        return result
+    end
+    return result
+end
+
+function sympy_laplace(value, t, s)
+    result = try
+        sp.laplace_transform(value, t, s; noconds=true)
+    catch error
+        error isa PythonCall.PyException || rethrow()
+        return nothing
+    end
     if pytruth(result.has(sp.LaplaceTransform))
         # `b^t` with a numeric base (the Fibonacci closed form) transforms as `e^(t·ln b)`.
-        result = sp.laplace_transform(sp.expand(value.rewrite(sp.exp)), t, s; noconds=true)
+        result = try
+            sp.laplace_transform(sp.expand(value.rewrite(sp.exp)), t, s; noconds=true)
+        catch error
+            error isa PythonCall.PyException || rethrow()
+            return nothing
+        end
     end
-    pytruth(result.has(sp.LaplaceTransform)) && no_closed_form("Laplace transform")
+    pytruth(result.has(sp.LaplaceTransform)) && return nothing
     return result
 end
 
 function inverse_laplace(value, s, t)
     result = sp.inverse_laplace_transform(value, s, t)
-    pytruth(result.has(sp.InverseLaplaceTransform)) && no_closed_form("inverse Laplace transform")
+    if pytruth(result.has(sp.InverseLaplaceTransform))
+        # e^(-a·s)·G(s) is g(t - a)·Φ(t - a), term by term (SymPy shifts by numbers only).
+        result = sp.Integer(0)
+        for term in sum_terms(value)
+            delay = sp.Integer(0)
+            for factor in sympy_list(sp.Mul.make_args(term))
+                pytruth(factor.func == sp.exp) || continue
+                argument = factor.args[0]
+                (pytruth(argument.is_polynomial(s)) && pytruth(sp.degree(argument, s) == 1)) || continue
+                delay = delay - argument.diff(s)
+            end
+            rest = sp.powsimp(term * sp.exp(delay * s))
+            inverse = sp.inverse_laplace_transform(rest, s, t).subs(sp.Heaviside(t), 1).subs(t, t - delay)
+            # An impulse needs no step: δ(t - a)·Φ(t - a) is δ(t - a).
+            for piece in sum_terms(inverse)
+                result = result + (pytruth(piece.has(sp.DiracDelta)) ? piece : piece * sp.Heaviside(t - delay))
+            end
+        end
+        pytruth(result.has(sp.InverseLaplaceTransform)) && no_closed_form("inverse Laplace transform")
+    end
     # The inverse is for t > 0 (unilateral transform): the step Heaviside(t) is 1.
     return sp.simplify(result.subs(sp.Heaviside(t), 1))
 end
 
-# F(ω) = ∫ f(t) e^(-iωt) dt. SymPy's convention is e^(-2πikt), so k = ω / 2π.
+# F(ω) = ∫ f(t) e^(-iωt) dt.
 function fourier_transform(value, t, w)
     real_t = sp.Symbol(pyconvert(String, t.name); real=true)
-    x = sp.Symbol("k_"; real=true)
-    result = sign_aware(x, value.subs(t, real_t), real_t) do k
-        r = sp.fourier_transform(value.subs(t, real_t), real_t, k)
-        pytruth(r.has(sp.FourierTransform)) && no_closed_form("Fourier transform")
-        r
-    end
-    return sp.simplify(result.subs(x, w / (2 * sp.pi)))
+    x = sp.Dummy("w"; real=true)
+    result = fourier_of(value.subs(t, real_t), real_t, x)
+    result === nothing && no_closed_form("Fourier transform")
+    return tidy_transform(sift_deltas(result, x).subs(x, w))
 end
 
-# f(t) = 1/(2π) ∫ F(ω) e^(iωt) dω, that is SymPy's inverse with ω = 2πk.
+# f(t) = 1/(2π) ∫ F(ω) e^(iωt) dω, that is the forward transform of F evaluated at -t, over 2π.
 function inverse_fourier(value, w, t)
     real_w = sp.Symbol(pyconvert(String, w.name); real=true)
-    x = sp.Symbol("t_"; real=true)
-    result = sign_aware(x, value.subs(w, real_w), real_w) do tau
-        r = sp.inverse_fourier_transform(value.subs(w, 2 * sp.pi * sp.Symbol("k_"; real=true)),
-            sp.Symbol("k_"; real=true), tau)
-        pytruth(r.has(sp.InverseFourierTransform)) && no_closed_form("inverse Fourier transform")
-        r
+    x = sp.Dummy("t"; real=true)
+    result = fourier_of(value.subs(w, real_w), real_w, x)
+    result === nothing && no_closed_form("inverse Fourier transform")
+    result = tidy_transform(sift_deltas(result, x).subs(x, -x) / (2 * sp.pi))
+    # (1 + sign(t))/2 reads as the step Φ(t), and Φ(1 - t) + Φ(t + 1) - 1 as Φ(t + 1) - Φ(t - 1).
+    if pytruth(result.has(sp.sign))
+        stepped = result.replace(sp.sign, u -> 2 * sp.Heaviside(u) - 1)
+        stepped = stepped.replace(sp.Heaviside,
+            (u, _...) -> pytruth(u.diff(x).is_negative) ? 1 - sp.Heaviside(-u) : sp.Heaviside(u))
+        stepped = tidy_transform(stepped)
+        pytruth(sp.count_ops(stepped) <= sp.count_ops(result)) && (result = stepped)
     end
-    return sp.simplify(result.subs(x, t))
+    return result.subs(x, t)
 end
 
 """
-SymPy's Fourier results hold for a positive transform variable only (it returns `e^(-2πk)`
-for the transform of `e^-|t|`, whatever the sign of `k`). The result for a positive symbol is
-computed and the symmetry of the input extends it: an even input has an even result (`Abs`
-of the variable), an odd input an odd one (`sign(x)` times it). An input with neither
-symmetry gets SymPy's result unchanged.
+Simplifies a transform with its impulses (`δ` terms) and the rest apart, so that the impulses are
+not put over the denominator of the rest. `simplify` turns `sign` of a real variable into a
+piecewise expression; it is kept as is.
+"""
+function tidy_transform(result)
+    held = sp.Function("sign_")
+    impulses = sp.Integer(0)
+    rest = sp.Integer(0)
+    for term in sympy_list(sp.Add.make_args(sp.expand(result.replace(sp.sign, held))))
+        pytruth(term.has(sp.DiracDelta)) ? (impulses = impulses + term) : (rest = rest + term)
+    end
+    return (sp.simplify(impulses) + sp.simplify(rest)).replace(held, sp.sign)
+end
+
+"""
+The Fourier transform of `f` in the real variable `t`, as a function of the real variable `w`,
+or `nothing`. SymPy's `fourier_transform` (convention e^(-2πikt), so k = ω/2π) does the
+integrals; the rules around it supply what it lacks: the distributional transforms (constants,
+the step, `1/t`, `sign`, sines and cosines), linearity, the shift and modulation theorems and
+the multiplication by powers of `t`.
+"""
+function fourier_of(f, t, w, depth=0)
+    depth > 12 && return nothing
+    shift = step_center(f, t)
+    if shift !== nothing
+        shifted = fourier_of(f.subs(t, t + shift), t, w, depth + 1)
+        return shifted === nothing ? nothing : sp.exp(-sp.I * w * shift) * shifted
+    end
+    result = sympy_fourier(f, t, w)
+    result === nothing || return result
+    terms = sum_terms(f)
+    if length(terms) > 1
+        total = sp.Integer(0)
+        for term in terms
+            transformed = fourier_of(term, t, w, depth + 1)
+            transformed === nothing && return nothing
+            total = total + transformed
+        end
+        return total
+    end
+    return fourier_term(f, t, w, depth)
+end
+
+function sympy_fourier(f, t, w)
+    x = sp.Dummy("k"; real=true)
+    result = try
+        sign_aware(x, f, t) do k
+            sp.fourier_transform(f, t, k)
+        end
+    catch error
+        error isa PythonCall.PyException || rethrow()
+        return nothing
+    end
+    # A piecewise result has no worksheet form: the rules below give it as steps or signs.
+    (pytruth(result.has(sp.FourierTransform)) || pytruth(result.has(sp.Piecewise))) && return nothing
+    result = result.subs(sp.Heaviside(x), sp.Heaviside(w)).subs(sp.Heaviside(-x), sp.Heaviside(-w))
+    return result.subs(x, w / (2 * sp.pi))
+end
+
+"""
+The points where the steps and impulses of `f` sit (`Φ(a·t + b)` and `δ(a·t + b)` at `t = -b/a`),
+when they are a fixed distance apart, give a center: the midpoint of the outermost ones. A
+nonzero center is a shift to take out (`Φ(t - c) - Φ(t - c - 2)` is the rectangle
+`Φ(t + 1) - Φ(t - 1)` moved to `c + 1`). `nothing` when there is no such center.
+"""
+function step_center(f, t)
+    points = step_points(f, t)
+    (points === nothing || isempty(points)) && return nothing
+    offsets = Py[sp.simplify(p - points[1]) for p in points]
+    all(o -> pytruth(o.is_number) && pytruth(o.is_real), offsets) || return nothing
+    center = sp.simplify(points[1] + (sp.Min(offsets...) + sp.Max(offsets...)) / 2)
+    pytruth(center == sp.Integer(0)) && return nothing
+    return center
+end
+
+# The points `-b/a` of the steps and impulses `Φ(a·t + b)`, `δ(a·t + b)` of `f`; `nothing` when one
+# of them has an argument that is not linear in `t`.
+function step_points(f, t)
+    points = Py[]
+    for atom in sympy_list(f.atoms(sp.Heaviside, sp.DiracDelta))
+        argument = atom.args[0]
+        pytruth(argument.has(t)) || continue
+        (pytruth(argument.is_polynomial(t)) && pytruth(sp.degree(argument, t) == 1)) || return nothing
+        push!(points, sp.simplify(-argument.subs(t, 0) / argument.diff(t)))
+    end
+    return points
+end
+
+function fourier_term(term, t, w, depth)
+    coefficient, f = term.as_independent(t; as_Add=false)
+    if !pytruth(coefficient == sp.Integer(1))
+        transformed = fourier_of(f, t, w, depth + 1)
+        return transformed === nothing ? nothing : coefficient * transformed
+    end
+    pytruth(f == sp.Integer(1)) && return 2 * sp.pi * sp.DiracDelta(w)
+    pytruth(f == sp.Heaviside(t)) && return sp.pi * sp.DiracDelta(w) - sp.I / w
+    pytruth(f == 1 / t) && return -sp.I * sp.pi * sp.sign(w)
+    # Φ(a·t) is Φ(t) for a > 0 and Φ(-t) for a < 0; f(-t) transforms to F(-ω).
+    normal = f
+    for atom in sympy_list(f.atoms(sp.Heaviside))
+        a = sp.simplify(atom.args[0] / t)
+        pytruth(a.has(t)) && continue
+        pytruth(a.is_positive) && (normal = normal.subs(atom, sp.Heaviside(t)))
+        pytruth(a.is_negative) && (normal = normal.subs(atom, sp.Heaviside(-t)))
+    end
+    pytruth(normal == f) || return fourier_of(normal, t, w, depth + 1)
+    if pytruth(f.has(sp.Heaviside(-t))) && !pytruth(f.has(sp.Heaviside(t)))
+        mirrored = fourier_of(f.subs(t, -t), t, w, depth + 1)
+        return mirrored === nothing ? nothing : mirrored.subs(w, -w)
+    end
+    factors = sympy_list(sp.Mul.make_args(f))
+    # e^(i·a·t)·g(t) transforms to G(ω - a).
+    rate = sp.Integer(0)
+    for factor in factors
+        pytruth(factor.func == sp.exp) || continue
+        argument = factor.args[0]
+        (pytruth(argument.is_polynomial(t)) && pytruth(sp.degree(argument, t) == 1)) || continue
+        rate = rate + argument.diff(t)
+    end
+    frequency = sp.simplify(rate / sp.I)
+    if !pytruth(rate == sp.Integer(0)) && !pytruth(frequency.has(sp.I))
+        transformed = fourier_of(sp.powsimp(f * sp.exp(-rate * t)), t, w, depth + 1)
+        return transformed === nothing ? nothing : transformed.subs(w, w - frequency)
+    end
+    # t^n·g(t) transforms to iⁿ dⁿG/dωⁿ.
+    for factor in factors
+        base, power = factor.as_base_exp()
+        (pytruth(base == t) && pytruth(power.is_Integer) && pytruth(power > 0)) || continue
+        transformed = fourier_of(f / factor, t, w, depth + 1)
+        return transformed === nothing ? nothing : sp.I^power * sp.diff(transformed, w, power)
+    end
+    # sign(u) = 2·Φ(u) - 1; sines and cosines are sums of exponentials.
+    rewritten = f.replace(sp.sign, u -> 2 * sp.Heaviside(u) - 1)
+    rewritten = rewritten.rewrite(sp.exp)
+    pytruth(rewritten == f) && return nothing
+    return fourier_of(rewritten, t, w, depth + 1)
+end
+
+"""
+The terms of the sum `e` is or expands to. A single product is kept as it is: `expand` would
+write `e^(-c·s)/(s + 1)` as `1/(s·e^(c·s) + e^(c·s))`, hiding the exponential factor.
+"""
+function sum_terms(e)
+    expanded = sympy_list(sp.Add.make_args(sp.expand(e; deep=false)))
+    return length(expanded) > 1 ? expanded : Py[e]
+end
+
+"""
+`g(ω)·δ(ω - a)` is `g(a)·δ(ω - a)`: the product of a transform with an impulse keeps the value
+at the impulse (the two steps of a rectangle leave `π·δ(ω)·(e^(iω) - e^(-iω))`, which is zero).
+"""
+function sift_deltas(expr, w)
+    total = sp.Integer(0)
+    for term in sympy_list(sp.Add.make_args(sp.expand(expr)))
+        deltas = Py[d for d in sympy_list(sp.Mul.make_args(term))
+                    if pytruth(d.func == sp.DiracDelta) && length(d.args) == 1 && pytruth(d.args[0].has(w)) &&
+                       pytruth(d.args[0].is_polynomial(w)) && pytruth(sp.degree(d.args[0], w) == 1)]
+        if length(deltas) == 1
+            argument = deltas[1].args[0]
+            rest = sp.simplify(term / deltas[1])
+            value = sp.simplify(rest.subs(w, -argument.subs(w, 0) / argument.diff(w)))
+            pytruth(value.has(sp.zoo, sp.nan, sp.oo, -sp.oo)) || (term = value * deltas[1])
+        end
+        total = total + term
+    end
+    return total
+end
+
+"""
+SymPy's Fourier results hold for the sign of the transform variable they were computed with
+only (it returns `e^(-2πk)` for the transform of `e^-|t|` and `0` for that of `1/(1 + i·t)`
+with `k > 0`). The result for a positive symbol is computed and the symmetry of the input
+extends it: an even input has an even result (`Abs` of the variable, unless the result is
+already even), an odd input an odd one (`sign(x)` times it, unless it is already odd). An
+input with neither symmetry is computed for a negative symbol as well, and the two results are
+joined with steps when they differ.
 """
 function sign_aware(compute, x, input, input_variable)
     positive = sp.Dummy("p"; positive=true)
     result = compute(positive).subs(positive, x)
     mirrored = input.subs(input_variable, -input_variable)
+    reflected = result.subs(x, -x)
     if pytruth(sp.simplify(input - mirrored) == sp.Integer(0))
+        pytruth(sp.simplify(result - reflected) == sp.Integer(0)) && return result
         return result.subs(x, sp.Abs(x))
     elseif pytruth(sp.simplify(input + mirrored) == sp.Integer(0))
+        pytruth(sp.simplify(result + reflected) == sp.Integer(0)) && return result
         return sp.sign(x) * result.subs(x, sp.Abs(x))
     end
-    return result
+    negative = sp.Dummy("n"; negative=true)
+    other = compute(negative).subs(negative, x)
+    pytruth(sp.simplify(result - other) == sp.Integer(0)) && return result
+    return result * sp.Heaviside(x) + other * sp.Heaviside(-x)
 end
 
 # F(z) = Σ_{n≥0} f(n) z^(-n). SymPy has no Z transform: the sum is evaluated term by term
 # and the branch of the region of convergence is taken (|z| large enough).
 function z_transform(value, n, z)
+    any(d -> pytruth(d.has(n)), sympy_list(value.atoms(sp.DiracDelta))) &&
+        invalid("the Dirac impulse δ_ℝ has no Z transform: the impulse of a sequence is δ_ℤ(n)")
     k = sp.Dummy("n"; integer=true, nonnegative=true)
     total = sp.Integer(0)
     for term in sympy_list(sp.Add.make_args(sp.expand(value.subs(n, k))))
-        summed = sp.piecewise_fold(sp.summation(term * z^(-k), pytuple((k, 0, sp.oo))))
-        if pytruth(summed.func == sp.Piecewise)
-            summed = summed.args[0][0]
+        summed = z_sum(term, k, z)
+        if pytruth(summed.has(sp.Sum))
+            # cos(n), sin(n) and the hyperbolic functions sum as exponentials.
+            rewritten = sp.expand(term.rewrite(sp.exp))
+            if !pytruth(rewritten == term)
+                summed = sp.Integer(0)
+                for piece in sympy_list(sp.Add.make_args(rewritten))
+                    summed = summed + z_sum(piece, k, z)
+                end
+            end
         end
         pytruth(summed.has(sp.Sum)) && no_closed_form("Z transform")
         total = total + summed
     end
-    return sp.simplify(total)
+    total = sp.simplify(total)
+    pytruth(total.has(sp.exp)) && (total = trigonometric_fraction(total, z))
+    return total
+end
+
+# A rational function of z with coefficients in e^(i·a) (the transform of cos(a·n)) is written
+# with a monic denominator and its coefficients as cosines and sines, when that is shorter.
+function trigonometric_fraction(e, z)
+    numerator, denominator = sp.fraction(sp.cancel(sp.together(e)))
+    pytruth(denominator.is_polynomial(z)) && pytruth(sp.degree(denominator, z) > 0) || return e
+    leading = sp.Poly(denominator, z).LC()
+    tidy(part) = sp.collect(sp.simplify(sp.expand(part / leading).rewrite(sp.cos)), z)
+    candidate = tidy(numerator) / tidy(denominator)
+    return pytruth(sp.count_ops(candidate) < sp.count_ops(e)) ? candidate : e
+end
+
+# Σ_{k≥0} term·z^(-k). A step Φ(k - c) is 1 from k = c on (the step of a sequence is 1 at 0; a
+# symbolic c is taken as c ≥ 0): the sum starts there.
+function z_sum(term, k, z)
+    start = sp.Integer(0)
+    for factor in sympy_list(sp.Mul.make_args(term))
+        pytruth(factor.func == sp.Heaviside) || continue
+        argument = factor.args[0]
+        (pytruth(argument.is_polynomial(k)) && pytruth(argument.diff(k) == 1)) || continue
+        point = -argument.subs(k, 0)
+        start = pytruth(point.is_number) ? sp.Max(start, sp.ceiling(point)) :
+                pytruth(start == sp.Integer(0)) ? point : sp.Max(start, point)
+        term = term / factor
+    end
+    # e^(α·k) is q^k for a symbol q: SymPy sums q^k z^(-k) but not (e^i/z)^k.
+    bases = Pair{Py,Py}[]
+    for factor in sympy_list(sp.Mul.make_args(term))
+        pytruth(factor.func == sp.exp) || continue
+        argument = factor.args[0]
+        (pytruth(argument.is_polynomial(k)) && pytruth(sp.degree(argument, k) == 1)) || continue
+        q = sp.Dummy("q")
+        rate = argument.diff(k)
+        push!(bases, q => sp.exp(rate))
+        term = term / factor * sp.exp(argument - rate * k) * q^k
+    end
+    summed = sp.piecewise_fold(sp.summation(term * z^(-k), pytuple((k, start, sp.oo))))
+    if pytruth(summed.func == sp.Piecewise)
+        summed = summed.args[0][0]
+    end
+    for (q, base) in bases
+        summed = summed.subs(q, base)
+    end
+    return summed
 end
 
 # f(n) from the poles of F(z)/z (causal sequences): c/(z-p)^m terms give
