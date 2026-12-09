@@ -562,6 +562,64 @@ else
             @test result["status"] == "error"
         end
 
+        @testset "transforms of steps, impulses and other distributions" begin
+            t, s, ω, n, z, a, c = V("t"), V("s"), V("ω"), V("n"), V("z"), V("a"), V("c")
+            i = Dict{String,Any}("type" => "Imag", "text" => "1", "symbol" => "i")
+            Φ(x) = call("Φ", x)
+            δ(x) = call("δ_ℝ", x)
+            transform(expr, name) = value_expr(run_symbolic(expr; keywords=Any[kw(name)]))
+            sinc(x) = Div(Mul(N("2"), call("sin", x)), x)
+            rect = Sub(Φ(Add(t, N("1"))), Φ(Sub(t, N("1"))))
+            # fourier
+            @test same(transform(Φ(t), "fourier"), Sub(Mul(V("π"), δ(ω)), Div(i, ω)))
+            @test same(transform(rect, "fourier"), sinc(ω))
+            @test same(transform(Sub(Φ(t), Φ(Sub(t, N("2")))), "fourier"), Mul(call("exp", Neg(Mul(i, ω))), sinc(ω)))
+            shifted = Sub(Φ(Sub(t, c)), Φ(Sub(Sub(t, c), N("2"))))
+            @test same(transform(shifted, "fourier"),
+                Mul(call("exp", Neg(Mul(Mul(i, Par(Add(c, N("1")))), ω))), sinc(ω)))
+            @test same(transform(Sub(Mul(N("2"), Φ(t)), N("1")), "fourier"), Neg(Div(Mul(N("2"), i), ω)))
+            @test same(transform(call("sign", t), "fourier"), Neg(Div(Mul(N("2"), i), ω)))
+            @test same(transform(Φ(Neg(t)), "fourier"), Add(Mul(V("π"), δ(ω)), Div(i, ω)))
+            @test same(transform(Φ(Mul(N("2"), t)), "fourier"), Sub(Mul(V("π"), δ(ω)), Div(i, ω)))
+            @test same(transform(N("1"), "fourier"), Mul(Mul(N("2"), V("π")), δ(ω)))
+            @test same(transform(call("cos", t), "fourier"), Mul(V("π"), Add(δ(Sub(ω, N("1"))), δ(Add(ω, N("1"))))))
+            @test same(transform(Div(N("1"), t), "fourier"), Neg(Mul(Mul(i, V("π")), call("sign", ω))))
+            @test same(transform(δ(Sub(t, c)), "fourier"), call("exp", Neg(Mul(Mul(i, c), ω))))
+            @test same(transform(Mul(call("exp", Mul(Mul(i, a), t)), N("1")), "fourier"),
+                Mul(Mul(N("2"), V("π")), δ(Sub(ω, a))))
+            @test same(transform(Mul(call("exp", Neg(t)), Φ(Sub(t, c))), "fourier"),
+                Div(call("exp", Neg(Mul(c, Add(Mul(i, ω), N("1"))))), Add(Mul(i, ω), N("1"))))
+            # invfourier, back to the steps
+            @test same(transform(Sub(Mul(V("π"), δ(ω)), Div(i, ω)), "invfourier"), Φ(t))
+            @test same(transform(sinc(ω), "invfourier"), rect)
+            @test same(transform(Mul(call("exp", Neg(Mul(Mul(i, c), ω))), sinc(ω)), "invfourier"),
+                Sub(Φ(Add(Sub(t, c), N("1"))), Φ(Sub(Sub(t, c), N("1")))))
+            @test same(transform(δ(ω), "invfourier"), Div(N("1"), Mul(N("2"), V("π"))))
+            # an input with neither symmetry: both signs of the transform variable count
+            @test same(transform(Div(N("1"), Add(N("1"), Mul(i, ω))), "invfourier"), Mul(call("exp", Neg(t)), Φ(t)))
+            # laplace and invlaplace with a symbolic shift
+            @test same(transform(shifted, "laplace"),
+                Div(Sub(call("exp", Neg(Mul(c, s))), call("exp", Neg(Mul(s, Par(Add(c, N("2"))))))), s))
+            @test same(transform(δ(Sub(t, c)), "laplace"), call("exp", Neg(Mul(c, s))))
+            @test same(transform(Div(call("exp", Neg(Mul(c, s))), s), "invlaplace"), Φ(Sub(t, c)))
+            @test same(transform(Div(call("exp", Neg(Mul(c, s))), Add(s, N("1"))), "invlaplace"),
+                Mul(call("exp", Sub(c, t)), Φ(Sub(t, c))))
+            @test same(transform(call("exp", Neg(Mul(c, s))), "invlaplace"), δ(Sub(t, c)))
+            # a step in a result reads back as Φ
+            @test round_trips(Φ(Sub(t, c)))
+            # ztrans of steps and of cos, sin
+            @test same(transform(Φ(n), "ztrans"), Div(z, Sub(z, N("1"))))
+            @test same(transform(Φ(Sub(n, c)), "ztrans"), Div(Pw(z, Sub(N("1"), c)), Sub(z, N("1"))))
+            cos1 = call("cos", N("1"))
+            denominator = Add(Sub(Pw(z, N("2")), Mul(Mul(N("2"), z), cos1)), N("1"))
+            @test same(transform(call("cos", n), "ztrans"), Div(Mul(z, Par(Sub(z, cos1))), denominator))
+            @test same(transform(call("sin", n), "ztrans"), Div(Mul(z, call("sin", N("1"))), denominator))
+            # the impulse of a sequence is δ_ℤ; the Dirac δ_ℝ is an error
+            @test same(transform(call("δ_ℤ", n), "ztrans"), N("1"))
+            result = run_symbolic(δ(n); keywords=Any[kw("ztrans")])
+            @test result["status"] == "error" && result["error"]["category"] == "invalid"
+        end
+
         @testset "SymPy imports restore the assumptions module on its parent" begin
             # Reproduce a cached submodule with a missing parent attribute, as seen in solve.
             bridge = EquavelaKernel.BRIDGE[]
@@ -711,6 +769,45 @@ else
             result = value_expr(run_symbolic(Add(Pw(x, N("2")), N("1")); keywords=Any[kw("factor", V("complex"))]))
             @test result["type"] == "Mul"
             @test value_expr(run_symbolic(Add(Pw(x, N("2")), N("1")); keywords=Any[kw("factor")]))["type"] == "Add"
+        end
+
+        @testset "piecewise results: functions, if(c, x, y), programs" begin
+            x, n, k = V("x"), V("n"), V("k")
+            when(c, a, b) = call("if", c, a, b)
+            Lt(a, b) = bin("Lt", a, b)
+            result_of(expr; keywords=Any[]) = value_expr(run_symbolic(expr; keywords=keywords))
+            callee(e) = e["type"] == "Call" ? e["callee"]["name"]["segments"][1]["text"] : nothing
+            # a function with the same values, proved on every interval and at every point
+            result = result_of(when(Lt(x, N("0")), Neg(x), x))
+            @test result["type"] == "Abs" && same(result, Dict{String,Any}("type" => "Abs", "expr" => x))
+            result = result_of(when(Lt(x, N("0")), N("0"), x))
+            @test callee(result) == "max" && same(result, call("max", x, N("0")))
+            result = result_of(when(Lt(x, N("2")), x, Sub(N("4"), x)))
+            @test callee(result) == "min" && same(result, call("min", x, Sub(N("4"), x)))
+            result = result_of(when(Lt(x, V("a")), Sub(V("a"), x), Sub(x, V("a"))))
+            @test result["type"] == "Abs"
+            result = result_of(when(Eqn(k, N("2")), N("1"), N("0")); keywords=Any[kw("assume", Eqn(k, V("integer")))])
+            @test callee(result) == "δ"
+            # Φ(0) = 1/2: a jump to 3 at x = 1 that takes the value 3 there is not 3·Φ(x - 1)
+            result = result_of(when(Lt(x, N("1")), N("0"), N("3")))
+            @test callee(result) == "if"
+            # a function form longer than the cases is not used
+            result = result_of(when(Lt(x, N("0")), Pw(x, N("2")), call("sin", x)))
+            @test callee(result) == "if"
+            @test round_trips(result)
+            # ∫ xⁿ dx has two cases and no function form
+            integral = Dict{String,Any}("type" => "Integral", "var" => Dict{String,Any}("name" => nm("x")),
+                "bounds" => nothing, "algorithm" => nothing, "body" => Pw(x, n))
+            result = result_of(integral)
+            @test callee(result) == "if"
+            @test result["args"][1]["expr"]["type"] in ("Ne", "Eq")
+            # more than two cases: a program with otherwise
+            three = when(Lt(x, N("0")), Pw(x, N("2")), when(Lt(x, N("1")), call("sin", x), call("exp", x)))
+            result = result_of(three)
+            @test result["type"] == "Program"
+            statement = only(result["body"])
+            @test statement["type"] == "If" && length(statement["branches"]) == 2 && statement["else"] !== nothing
+            @test [b["kind"] for b in statement["branches"]] == ["if", "elseif"]
         end
 
         @testset "Dirac delta δ_ℝ and Kronecker delta δ_ℤ" begin
