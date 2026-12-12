@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
 import { createMockBackend, type MockBackend } from "../mock/mockBackend";
 import { S } from "../strings";
-import { ptToPx, snapToGrid } from "../layout/geometry";
+import { ptToPx, snapToGrid, snapToStep } from "../layout/geometry";
 import { enterPrint, isPrinting, leavePrint } from "../print/printMode";
 import { TOKENS } from "../layout/pageText";
 
@@ -20,8 +20,8 @@ afterEach(() => {
 
 const region = (id: string) => document.querySelector<HTMLElement>(`[data-region-id="${id}"]`);
 const firstPage = () => document.querySelector<HTMLElement>(".sheet > .page")!;
-/** A region offset in CSS px: positions snap to the 3 pt grid. */
-const at = (pt: number) => `${ptToPx(snapToGrid(pt))}px`;
+/** A region offset in CSS px: drawn positions snap to the 0.75 pt step. */
+const at = (pt: number) => `${ptToPx(snapToStep(pt))}px`;
 const undoButton = () => screen.getByRole("button", { name: S.quickAccess.undo }) as HTMLButtonElement;
 
 async function openDemo(patch: Partial<MockBackend> = {}): Promise<MockBackend> {
@@ -86,6 +86,35 @@ describe("Page Setup dialog", () => {
       fireEvent.click(undoButton());
     });
     await waitFor(() => expect(firstPage().style.width).toBe(`${Math.round(ptToPx(595.28))}px`));
+  });
+
+  it("sets the worksheet grid: its step and whether it is drawn, one undo step, never printed", async () => {
+    const backend = await openDemo();
+    expect(document.querySelector("[data-testid=grid-1]")).toBeNull();
+    const dialog = await openDialog();
+    expect((field(dialog, "grid-step") as unknown as HTMLSelectElement).value).toBe("3");
+    expect(field(dialog, "grid-show").checked).toBe(false);
+    fireEvent.change(field(dialog, "grid-step"), { target: { value: "15" } });
+    fireEvent.click(field(dialog, "grid-show"));
+    await act(async () => {
+      fireEvent.click(within(dialog).getByTestId("ps-apply"));
+    });
+    await waitFor(() => expect(document.querySelector("[data-testid=grid-1]")).not.toBeNull());
+    expect(document.querySelector("[data-testid=grid-1]")!.classList.contains("no-print")).toBe(true);
+    // In the draft view the dots run on beyond the paper, over the whole drawn page.
+    fireEvent.click(screen.getByRole("tab", { name: "View" }));
+    fireEvent.click(screen.getByRole("button", { name: S.ribbon.commands.draftView }));
+    await waitFor(() => expect(document.querySelector(".worksheet-area.draft")).not.toBeNull());
+    const dots = document.querySelector("[data-testid=grid-1] > rect")!;
+    expect(Number(dots.getAttribute("width"))).toBe(parseFloat(firstPage().style.width));
+    expect(Number(dots.getAttribute("width"))).toBeGreaterThan(ptToPx(595.28));
+    fireEvent.click(screen.getByRole("button", { name: S.ribbon.commands.pageView }));
+    expect((await backend.getView("mock1")).page.grid).toEqual({ step: 15, show: true });
+    expect(undoButton().getAttribute("title")).toContain("Page setup");
+    await act(async () => {
+      fireEvent.click(undoButton());
+    });
+    await waitFor(() => expect(document.querySelector("[data-testid=grid-1]")).toBeNull());
   });
 
   it("moves the regions that would sit in the new margins, and undo brings back their place too", async () => {

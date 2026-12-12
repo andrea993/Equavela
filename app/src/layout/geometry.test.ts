@@ -14,10 +14,14 @@ import {
   PAGE_GAP_PX,
   pageCount,
   pageToSheet,
+  firstGridLine,
+  placeInDraft,
+  placeOnGrid,
   placeRegion,
   printableArea,
   ptToPx,
   pxToPt,
+  sheetGrid,
   sheetLayout,
   sheetLeft,
   sheetToPage,
@@ -114,11 +118,12 @@ describe("sheet layout", () => {
     expect(sheetToPage(layout, 10, 1e6).page).toBe(2);
   });
 
-  it("snaps the rendered origin to the grid", () => {
+  it("snaps the rendered origin to the 0.75 pt step, which holds the 3 pt grid", () => {
     const layout = sheetLayout(a4, 1);
     const p = pageToSheet(layout, 1, 55.4, 73.9);
-    expect(p.x).toBe(ptToPx(54));
-    expect(p.y).toBe(ptToPx(75));
+    expect(p.x).toBe(ptToPx(55.5));
+    expect(p.y).toBe(ptToPx(74.25));
+    expect(pageToSheet(layout, 1, 57, 75)).toEqual({ x: ptToPx(57), y: ptToPx(75) });
   });
 });
 
@@ -133,6 +138,29 @@ describe("page breaks", () => {
   it("flags a region that reaches below the bottom margin", () => {
     expect(crossesPageBreak(a4, 700, 60)).toBe(false);
     expect(crossesPageBreak(a4, 700, 80)).toBe(true);
+  });
+
+  it("places a region on the worksheet grid, from the corner of the printable area", () => {
+    const coarse: PageSetup = { ...a4, margins: { top: 56.69, right: 56.69, bottom: 56.69, left: 56.69 }, grid: { step: 15, show: true } };
+    // The grid starts at 57 (56.69 rounded up to 3 pt) on both axes.
+    expect(sheetGrid(coarse)).toEqual({ step: 15, show: true, x0: 57, y0: 57 });
+    expect(placeRegion(coarse, 1, 100, 200, { w: 50, h: 20 })).toEqual({ page: 1, x: 102, y: 207 });
+    // Never left of the first line, never past the last line that leaves room for the region.
+    expect(placeRegion(coarse, 1, 10, 10, { w: 50, h: 20 })).toEqual({ page: 1, x: 57, y: 57 });
+    expect(placeRegion(coarse, 1, 560, 200, { w: 50, h: 20 }).x).toBe(477);
+    // A guided axis keeps the 0.75 pt step whatever the grid.
+    expect(placeRegion(coarse, 1, 100.4, 200, { w: 50, h: 20 }, { x: true })).toEqual({ page: 1, x: 100.5, y: 207 });
+    // A click lands on the grid too, inside the printable area.
+    expect(placeOnGrid(coarse, 100, 900)).toEqual({ x: 102, y: 777 });
+  });
+
+  it("places a region on the grid in the draft view, margins included", () => {
+    const coarse: PageSetup = { ...a4, grid: { step: 15, show: true } };
+    // The lines of x lie at 54 + 15k, so at 9, 24 and 39 in the left margin.
+    expect(firstGridLine(54, 15)).toBe(9);
+    expect(placeInDraft(coarse, 20, 10)).toEqual({ x: 24, y: 12 });
+    expect(placeInDraft(coarse, -40, -40)).toEqual({ x: 9, y: 12 });
+    expect(placeInDraft(coarse, 20.4, 10, { x: true })).toEqual({ x: 20.25, y: 12 });
   });
 
   it("keeps a region that fits where it is dropped (snapped)", () => {

@@ -8,7 +8,7 @@
 
 use crate::ast::{JuliaBlock, StatementKind};
 use crate::graph::Region;
-use crate::layout::{PageSetup, TextRegion};
+use crate::layout::{PageGrid, PageSetup, TextRegion};
 use crate::plot::{AxisScale, PlotAxis, PlotRegion, PlotSpec, TraceKind, TracePresentation};
 use crate::print_statement;
 use crate::project::{DocumentRegion, IncludeRegion, ProjectDocument};
@@ -341,6 +341,21 @@ fn write_page(out: &mut String, page: &PageSetup) -> Result<(), WriteError> {
         num(m.bottom),
         num(m.left)
     );
+    // the grid, only when it is not the default, with only the keys that differ.
+    let grid = PageGrid::default();
+    if page.grid != grid {
+        if !page.grid.step.is_finite() {
+            return Err(WriteError::Page);
+        }
+        let mut fields = Vec::new();
+        if page.grid.step != grid.step {
+            fields.push(format!("step: {}", num(page.grid.step)));
+        }
+        if page.grid.show != grid.show {
+            fields.push(format!("show: {}", page.grid.show));
+        }
+        let _ = writeln!(out, "  grid: {{{}}}", fields.join(", "));
+    }
     // the header and the footer, each only when a slot holds something, with the slots in
     // the order left, center, right and each value quoted when it is not a plain scalar.
     for (what, line) in [("header", &page.header), ("footer", &page.footer)] {

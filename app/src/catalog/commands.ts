@@ -130,6 +130,8 @@ const WINDOW_COMMANDS: ReadonlyArray<[string, string, string]> = [
   ["problemsPanel", "Show problems", "errors warnings side panel"],
   ["sidePanel", "Toggle side panel", "variables outline problems includes"],
   ["toggleCompactRibbon", "Toggle compact ribbon", "icons small toolbar"],
+  ["toggleSmartGuides", "Toggle smart guides", "align alignment snap guides lines drag"],
+  ["toggleGuidesOutsideMargins", "Toggle guides outside the margins", "align alignment snap guides margins drag"],
   // Plot tab: they act on the one selected plot.
   ["plotAddTrace", "Plot: add trace", "series curve"],
   ["plotRemoveTrace", "Plot: remove selected trace", "series curve delete"],

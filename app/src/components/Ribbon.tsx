@@ -56,6 +56,8 @@ export type RibbonProps = {
   /** The worksheet size threshold of the Matrix tab's box, `format.matrix-size`. */
   matrixSize: { rows: number; cols: number } | null;
   compact: boolean;
+  /** Smart guides while regions are dragged, and whether they act outside the margins. */
+  guides: { enabled: boolean; outsideMargins: boolean };
   /** The format at the selection of the open text region; null until the editor reports it. */
   textFormat: TextFormatState | null;
   onTextFormat: (kind: TextFormatKind) => void;
@@ -614,6 +616,8 @@ function TaskCommands(props: RibbonProps & { tab: TaskTab }) {
         <ToolButton keepFocus label="Julia REPL" icon={<RibbonIcon name="terminal" />} onClick={run("toggleRepl")} />
         <ToolButton keepFocus label="Compact controls" active={props.compact} icon={<RibbonIcon name="compact" />} onClick={run("toggleCompactRibbon")} />
         <ToolButton keepFocus label={C.sidePanel} icon={<RibbonIcon name="panel" />} active={props.panelOpen} disabled={!props.hasDoc} onClick={run("sidePanel")} />
+        <ToolButton keepFocus label={C.smartGuides} icon={<RibbonIcon name="guides" />} active={props.guides.enabled} onClick={run("toggleSmartGuides")} />
+        <ToolButton keepFocus label={C.guidesOutsideMargins} icon={<RibbonIcon name="guidesMargins" />} active={props.guides.outsideMargins} disabled={!props.guides.enabled} onClick={run("toggleGuidesOutsideMargins")} />
       </Group>
       <Group title={S.ribbon.groups.zoom} stacked roomy>
         <ToolButton keepFocus label={C.zoomOut} icon={<Icon>−</Icon>} onClick={run("zoomOut")} />

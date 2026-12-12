@@ -328,6 +328,10 @@
         "left": "",
         "center": "",
         "right": ""
+      },
+      "grid": {
+        "step": 3.0,
+        "show": false
       }
     },
     "settings": {

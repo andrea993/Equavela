@@ -163,6 +163,7 @@ fn page_setup(
         },
         header: page_line("", "", ""),
         footer: page_line("", "", ""),
+        grid: equavela_core::layout::PageGrid::default(),
     }
 }
 
@@ -275,6 +276,20 @@ fn page_setup_is_validated_and_keeps_its_size_name_in_step() {
         )
         .unwrap_err();
     assert!(error.to_string().contains("non-negative"), "{error}");
+    // A grid step that is not a multiple of 3 pt is refused like a bad margin.
+    let mut coarse = page_setup(612.0, 792.0, [72.0, 54.0, 72.0, 54.0], "Letter");
+    coarse.grid = equavela_core::layout::PageGrid {
+        step: 10.0,
+        show: true,
+    };
+    let error = session
+        .apply_edit(
+            &root(),
+            "Page setup",
+            EditCommand::SetPageSetup { page: coarse },
+        )
+        .unwrap_err();
+    assert!(error.to_string().contains("multiple of 3"), "{error}");
     assert_eq!(session.view(&root()).unwrap().page, before);
     assert_eq!(session.undo_label(), None);
     // A4 in landscape keeps the name; the same name with other dimensions becomes custom.

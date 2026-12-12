@@ -3,7 +3,7 @@
 // of the printed page (rule R1: print CSS hides everything with `.chrome`).
 
 import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { stepZoom, ZOOM_MAX, ZOOM_MIN } from "../layout/geometry";
+import { GRID_PT, stepZoom, ZOOM_MAX, ZOOM_MIN } from "../layout/geometry";
 import {
   CUSTOM_SIZE,
   fromUnit,
@@ -18,7 +18,7 @@ import {
 } from "../layout/pageSetup";
 import { TOKENS } from "../layout/pageText";
 import { S, windowTitle } from "../strings";
-import type { EnvironmentSummary, ImportIssue, ImportReport, KernelActivity, KernelStatus, PageLine, PageSetup } from "../equavelaApi";
+import type { EnvironmentSummary, ImportIssue, ImportReport, KernelActivity, KernelStatus, PageGrid, PageLine, PageSetup } from "../equavelaApi";
 import { recentFileFolder, recentFileName } from "../recentFiles";
 
 import { SHEET_CONTEXTS, shortcutSheet } from "../keymap/shortcutSheet";
@@ -1399,6 +1399,7 @@ export function OptionsDialog({
   const [seconds, setSeconds] = useState(String(initial.autosave.intervalSeconds));
   const [spelling, setSpelling] = useState(initial.spelling.enabled);
   const [templatePath, setTemplatePath] = useState<string | null>(initial.template.defaultPath);
+  const [guides, setGuides] = useState(initial.guides);
   const O = S.options;
   return (
     <div className="dialog-backdrop chrome" role="presentation" onPointerDown={onCancel}>
@@ -1414,6 +1415,7 @@ export function OptionsDialog({
             autosave: { enabled, intervalSeconds: clampInterval(Number(seconds)) },
             spelling: { enabled: spelling },
             template: { defaultPath: templatePath },
+            guides,
           });
         }}
         onKeyDown={(e) => e.key === "Escape" && onCancel()}
@@ -1444,6 +1446,28 @@ export function OptionsDialog({
           <label className="check">
             <input type="checkbox" checked={spelling} onChange={(e) => setSpelling(e.target.checked)} data-testid="opt-spelling" />{" "}
             {O.spellingEnabled}
+          </label>
+        </fieldset>
+        <fieldset>
+          <legend>{O.guidesGroup}</legend>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={guides.enabled}
+              onChange={(e) => setGuides({ ...guides, enabled: e.target.checked })}
+              data-testid="opt-guides"
+            />{" "}
+            {O.guidesEnabled}
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={guides.outsideMargins}
+              disabled={!guides.enabled}
+              onChange={(e) => setGuides({ ...guides, outsideMargins: e.target.checked })}
+              data-testid="opt-guides-outside"
+            />{" "}
+            {O.guidesOutsideMargins}
           </label>
         </fieldset>
         <fieldset>
@@ -1638,6 +1662,7 @@ export function PageSetupDialog({
   const [unit, setUnit] = useState<LengthUnit>("mm");
   const [fields, setFields] = useState(() => fieldsOf(initial, "mm"));
   const [lines, setLines] = useState<PageLines>(() => ({ header: initial.header, footer: initial.footer }));
+  const [grid, setGrid] = useState<PageGrid>(() => initial.grid ?? { step: GRID_PT, show: false });
   // a token goes into the slot that was last focused, at its caret.
   const [active, setActive] = useState<{ line: PageKey; slot: keyof PageLine } | null>(null);
   const lastField = useRef<HTMLInputElement | null>(null);
@@ -1645,7 +1670,7 @@ export function PageSetupDialog({
   useEffect(() => {
     if (focus === "chrome") firstSlot.current?.focus();
   }, [focus]);
-  const page = pageOf(size, fields, unit, lines);
+  const page = { ...pageOf(size, fields, unit, lines), grid };
   const problem = pageSetupProblem(page);
   const insertToken = (token: string) => {
     if (!active) return;
@@ -1768,6 +1793,21 @@ export function PageSetupDialog({
           {field("left", P.left)}
           {field("right", P.right)}
         </div>
+        <h3>{P.grid}</h3>
+        <div className="dialog-row page-grid-row">
+          <label>
+            {P.gridStep}
+            <select value={grid.step} onChange={(e) => setGrid({ ...grid, step: Number(e.target.value) })} data-testid="ps-grid-step">
+              {GRID_STEPS.map((step) => (
+                <option key={step} value={step}>{P.gridStepOption(step)}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <label className="check page-grid-show">
+          <input type="checkbox" checked={grid.show} onChange={(e) => setGrid({ ...grid, show: e.target.checked })} data-testid="ps-grid-show" />{" "}
+          {P.gridShow}
+        </label>
         <h3>{P.chrome}</h3>
         <p className="dialog-help" data-testid="ps-slot-hint">{P.slotHint}</p>
         <div className="dialog-row chrome-row">
@@ -1810,6 +1850,9 @@ export function PageSetupDialog({
     </div>
   );
 }
+
+/** The grid steps the dialog offers: multiples of 3 pt up to one inch. */
+const GRID_STEPS = [3, 6, 9, 12, 15, 18, 24, 30, 36, 48, 60, 72];
 
 /** The two lines the dialog edits: the header and the footer of the page. */
 type PageLines = { header: PageLine; footer: PageLine };

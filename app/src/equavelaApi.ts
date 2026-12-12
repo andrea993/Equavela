@@ -205,7 +205,12 @@ export type PageSetup = {
   header: PageLine;
   /** The line drawn in the bottom margin. */
   footer: PageLine;
+  /** The grid regions are placed on; absent is a 3 pt step, not drawn. */
+  grid?: PageGrid;
 };
+
+/** `step` points apart (a multiple of 3 from 3 to 72) from the corner of the printable area. */
+export type PageGrid = { step: number; show: boolean };
 
 export type JuliaBlock = {
   /** False for a stopped block; absent or true when it plays. */

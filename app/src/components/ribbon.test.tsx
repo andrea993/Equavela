@@ -186,6 +186,7 @@ function ribbonProps(overrides: Partial<RibbonProps> = {}): RibbonProps {
     matrixDisplay: null,
     matrixSize: null,
     compact: false,
+    guides: { enabled: true, outsideMargins: false },
     textFormat: null,
     onTextFormat: vi.fn(),
     onTextSize: vi.fn(),
@@ -965,6 +966,21 @@ describe("contextual tabs in the window (mock backend)", () => {
     fireEvent.click(screen.getByRole("button", { name: S.ribbon.commands.expandArea }));
     await waitFor(() => expect(region("ar1")!.querySelector<HTMLElement>("[data-testid=area]")!.dataset.collapsed).toBe("false"));
     expect(screen.getByRole("button", { name: S.ribbon.commands.collapseArea })).not.toBeNull();
+  });
+
+  it("smart guides and their outside-margins preference are View toggles of the program settings", async () => {
+    const backend = await openWith([PLOT]);
+    fireEvent.click(screen.getByRole("tab", { name: "View" }));
+    const guides = () => screen.getByRole("button", { name: S.ribbon.commands.smartGuides });
+    const outside = () => screen.getByRole("button", { name: S.ribbon.commands.guidesOutsideMargins });
+    expect(guides().getAttribute("aria-pressed")).toBe("true");
+    expect(outside().getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(outside());
+    await waitFor(() => expect(outside().getAttribute("aria-pressed")).toBe("true"));
+    fireEvent.click(guides());
+    await waitFor(() => expect(guides().getAttribute("aria-pressed")).toBe("false"));
+    expect((outside() as HTMLButtonElement).disabled).toBe(true);
+    expect((await backend.getSettings()).guides).toEqual({ enabled: false, outsideMargins: true });
   });
 
   it("compact mode is remembered per user", async () => {

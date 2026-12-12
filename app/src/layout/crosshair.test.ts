@@ -15,10 +15,11 @@ const at = (page: number, x: number, y: number) => ({ page, x, y });
 describe("moving the crosshair with the arrows", () => {
   it("moves beyond the paper width and across paper-height guides in draft view", () => {
     expect(moveDraftCrosshair(box, at(1, 600, 300), "right").x).toBe(603);
+    // Down past the paper's height continues on the next page, on its grid (2 pt below the top is 3).
     const next = moveDraftCrosshair(box, at(1, 600, box.height - 1), "down");
-    expect(next.page).toBe(2);
-    expect(next.y).toBeCloseTo(2);
-    expect(moveDraftCrosshair(box, next, "up").y).toBeCloseTo(box.height - 1);
+    expect(next).toEqual(at(2, 600, 3));
+    expect(moveDraftCrosshair(box, next, "up")).toEqual(at(2, 600, 0));
+    expect(moveDraftCrosshair(box, at(2, 600, 0), "up")).toEqual(at(1, 600, 840));
   });
   it("moves one grid step (3 pt) in each direction", () => {
     expect(moveCrosshair(box, at(1, 300, 300), "right")).toEqual(at(1, 303, 300));
@@ -46,7 +47,24 @@ describe("moving the crosshair with the arrows", () => {
     expect(nextPage).toEqual(at(2, 99, 72));
     const back = moveCrosshair(box, at(2, 99, 72), "up");
     expect(back.page).toBe(1);
-    expect(back.y).toBe(771);
+    // The last grid line above the bottom margin (769.89 pt).
+    expect(back.y).toBe(768);
+  });
+
+  it("moves one grid step in the draft view too, on the grid in the margins as well", () => {
+    const coarse = { ...box, grid: { step: 15, show: true } };
+    // The grid lines of x lie at 54 - 15k too: 9, 24, 39 in the left margin.
+    expect(moveDraftCrosshair(coarse, at(1, 30, 300), "left")).toEqual(at(1, 9, 297));
+    expect(moveDraftCrosshair(coarse, at(1, 9, 297), "left")).toEqual(at(1, 9, 297));
+  });
+
+  it("moves one step of the worksheet grid, on that grid from the corner of the printable area", () => {
+    const coarse = { ...box, grid: { step: 15, show: true } };
+    // The grid starts at x 54, y 72; 99 is not on it, so a step lands on the nearest line.
+    expect(moveCrosshair(coarse, at(1, 99, 300), "right")).toEqual(at(1, 114, 297));
+    expect(moveCrosshair(coarse, at(1, 114, 297), "down", 2)).toEqual(at(1, 114, 327));
+    // It stops at the last grid line inside the printable area (right edge 541.28).
+    expect(moveCrosshair(coarse, at(1, 534, 297), "right").x).toBe(534);
   });
 });
 

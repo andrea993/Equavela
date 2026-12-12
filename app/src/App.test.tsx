@@ -3178,18 +3178,18 @@ describe("autosave and recovery", () => {
 
   it("the default setting is on, every 30 s", async () => {
     const { hook } = await started();
-    expect(hook.result.current.settings).toEqual({ autosave: { enabled: true, intervalSeconds: 30 }, spelling: { enabled: true }, template: { defaultPath: null } });
+    expect(hook.result.current.settings).toEqual({ autosave: { enabled: true, intervalSeconds: 30 }, spelling: { enabled: true }, template: { defaultPath: null }, guides: { enabled: true, outsideMargins: false } });
   });
 
   it("a stored interval sets the timer, and the setting is stored through the backend", async () => {
     const intervals = vi.spyOn(globalThis, "setInterval");
     try {
       const backend = createMockBackend({ fast: true });
-      await backend.setSettings({ autosave: { enabled: true, intervalSeconds: 10 }, spelling: { enabled: true }, template: { defaultPath: null } });
+      await backend.setSettings({ autosave: { enabled: true, intervalSeconds: 10 }, spelling: { enabled: true }, template: { defaultPath: null }, guides: { enabled: true, outsideMargins: false } });
       const { hook } = await started(backend);
       await waitFor(() => expect(intervals.mock.calls.some((call) => call[1] === 10_000)).toBe(true));
       await act(async () => {
-        await hook.result.current.actions.setSettings({ autosave: { enabled: true, intervalSeconds: 45 }, spelling: { enabled: true }, template: { defaultPath: null } });
+        await hook.result.current.actions.setSettings({ autosave: { enabled: true, intervalSeconds: 45 }, spelling: { enabled: true }, template: { defaultPath: null }, guides: { enabled: true, outsideMargins: false } });
       });
       expect(hook.result.current.settings.autosave.intervalSeconds).toBe(45);
       expect((await backend.getSettings()).autosave.intervalSeconds).toBe(45);
@@ -3203,7 +3203,7 @@ describe("autosave and recovery", () => {
     const intervals = vi.spyOn(globalThis, "setInterval");
     try {
       const backend = createMockBackend({ fast: true });
-      await backend.setSettings({ autosave: { enabled: false, intervalSeconds: 7 }, spelling: { enabled: true }, template: { defaultPath: null } });
+      await backend.setSettings({ autosave: { enabled: false, intervalSeconds: 7 }, spelling: { enabled: true }, template: { defaultPath: null }, guides: { enabled: true, outsideMargins: false } });
       const { hook } = await started(backend);
       await waitFor(() => expect(hook.result.current.settings.autosave.enabled).toBe(false));
       expect(intervals.mock.calls.some((call) => call[1] === 7_000)).toBe(false);
@@ -3214,8 +3214,8 @@ describe("autosave and recovery", () => {
 
   it("settings are validated: an interval is clamped to 5..3600 s", async () => {
     const backend = createMockBackend({ fast: true });
-    expect((await backend.setSettings({ autosave: { enabled: true, intervalSeconds: 1 }, spelling: { enabled: true }, template: { defaultPath: null } })).autosave.intervalSeconds).toBe(5);
-    expect((await backend.setSettings({ autosave: { enabled: true, intervalSeconds: 99999 }, spelling: { enabled: true }, template: { defaultPath: null } })).autosave.intervalSeconds).toBe(3600);
+    expect((await backend.setSettings({ autosave: { enabled: true, intervalSeconds: 1 }, spelling: { enabled: true }, template: { defaultPath: null }, guides: { enabled: true, outsideMargins: false } })).autosave.intervalSeconds).toBe(5);
+    expect((await backend.setSettings({ autosave: { enabled: true, intervalSeconds: 99999 }, spelling: { enabled: true }, template: { defaultPath: null }, guides: { enabled: true, outsideMargins: false } })).autosave.intervalSeconds).toBe(3600);
   });
 
   it("the Options dialog stores the switch and interval (ribbon button and command palette)", async () => {
@@ -3240,6 +3240,24 @@ describe("autosave and recovery", () => {
     expect((within(again).getByTestId("opt-interval") as HTMLInputElement).disabled).toBe(true);
     fireEvent.click(within(again).getByTestId("opt-apply"));
     await waitFor(async () => expect((await backend.getSettings()).autosave.enabled).toBe(false));
+  });
+
+  it("the Options dialog stores the smart guides, on by default and off outside the margins", async () => {
+    const backend = createMockBackend({ fast: true });
+    render(<App backend={backend} />);
+    await waitFor(() => expect(region("m1")).not.toBeNull());
+    fireEvent.click(screen.getByRole("tab", { name: "File" }));
+    fireEvent.click(screen.getByRole("button", { name: S.ribbon.commands.options }));
+    const dialog = screen.getByRole("dialog", { name: S.options.title });
+    const guides = within(dialog).getByTestId("opt-guides") as HTMLInputElement;
+    const outside = within(dialog).getByTestId("opt-guides-outside") as HTMLInputElement;
+    expect(guides.checked).toBe(true);
+    expect(outside.checked).toBe(false);
+    fireEvent.click(outside);
+    fireEvent.click(guides);
+    expect(outside.disabled).toBe(true);
+    fireEvent.click(within(dialog).getByTestId("opt-apply"));
+    await waitFor(async () => expect((await backend.getSettings()).guides).toEqual({ enabled: false, outsideMargins: true }));
   });
 
   it("a write failure is ignored", async () => {
