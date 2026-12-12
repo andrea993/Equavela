@@ -47,6 +47,8 @@ const drawings = {
   pageView: "M5 2.5h10v15H5z M8 6h4m-4 3h4m-4 3h3",
   draftView: "M3 3h2m2 0h2m2 0h2m2 0h2 M17 6v2m0 2v2m0 2v3 M3 7v10h10 M6.5 8h6m-6 3h4",
   compact: "M3 5h14v10H3z M3 9h14 M8 12h4",
+  guides: "M6 2v16 M2 6h16 M8 9h8v6H8z",
+  guidesMargins: "M3 3h14v14H3z M6 3v14 M8 8h6v5H8z",
   panel: "M3 4h14v12H3z M12 4v12 M14 7h1m-1 3h1m-1 3h1",
   operators: "M4 6h5 M6.5 3.5v5 M12 6h5 M4.5 12l4 4m0-4-4 4 M12 13h5m-5 3h5",
   symbols: "M3 11c2.5 0 3-6 5.5-6s3 10 5.5 10c1.5 0 2-2 3-4 M3 15h3m8-10h3",

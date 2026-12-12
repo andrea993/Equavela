@@ -1,5 +1,5 @@
 // One region on the page: absolutely positioned at its stored point coordinates (snapped to
-// the 3 pt grid at render time, rule R6), showing the math, text, include or Julia content
+// the 0.75 pt step at render time, rule R6 and the guided origins), showing the math, text, include or Julia content
 // and, for math, the result.
 
 import { JuliaView, type JuliaChange } from "./JuliaView";
@@ -12,10 +12,11 @@ import { toEditing } from "../editor/tree";
 import { MathExpr, MathStatement, showsResult, unitOverride } from "../math/render";
 import { mathFontOf, mathFontStyle } from "../math/font";
 import { isNode } from "../math/ast";
-import { crossesPageBreak, measuredPt, NEW_TEXT_BOX_WIDTH_PT, ptToPx, pxToPt, snapToGrid, type Size } from "../layout/geometry";
+import { crossesPageBreak, measuredPt, NEW_TEXT_BOX_WIDTH_PT, ptToPx, pxToPt, snapToStep, type Size } from "../layout/geometry";
 import { PlotView } from "../plot/PlotView";
 import { IncludeView } from "./IncludeView";
 import { AreaView } from "./AreaView";
+import { firstLineBaseline } from "./baseline";
 import { ImageView } from "./ImageView";
 import { ResultBlockContext, ResultBlocksContext, ValueView, type BlockReader } from "../results/ResultView";
 import { formatFromSettings, isBoxedMatrix, type ResultFormat } from "../results/format";
@@ -165,7 +166,16 @@ function RegionView({
       const rise = lineRise(element);
       if (rise > 0) size.rise = rise;
       const previous = sizeRef.current;
-      if (!previous || previous.w !== size.w || previous.h !== size.h || previous.rise !== size.rise) {
+      // A text being edited keeps the baseline measured before.
+      const baseline = firstLineBaseline(element) ?? previous?.baseline;
+      if (baseline !== undefined) size.baseline = baseline;
+      if (
+        !previous ||
+        previous.w !== size.w ||
+        previous.h !== size.h ||
+        previous.rise !== size.rise ||
+        previous.baseline !== size.baseline
+      ) {
         sizeRef.current = size;
         onSize(region.id, size);
       }
@@ -273,7 +283,7 @@ function RegionView({
         transform: shift,
         // The default box of a wide result reaches the right margin, and is never narrower than
         // 420 pt (560 CSS px), so a region near or past the margin still shows a usable box.
-        ["--region-max-w" as string]: `${Math.max(560, ptToPx(setup.width - setup.margins.right - snapToGrid(region.x)))}px`,
+        ["--region-max-w" as string]: `${Math.max(560, ptToPx(setup.width - setup.margins.right - snapToStep(region.x)))}px`,
       }}
       onPointerDown={(event) => onPointerDown(event, region.id)}
       onDoubleClick={onDoubleClick && ((event) => onDoubleClick(event, region.id))}
@@ -468,7 +478,7 @@ function RegionContent({
       const width: TextWidth =
         fixed != null
           ? ptToPx(Math.max(fixed, 12))
-          : { max: ptToPx(Math.max(setup.width - setup.margins.right - snapToGrid(region.x), NEW_TEXT_BOX_WIDTH_PT)) };
+          : { max: ptToPx(Math.max(setup.width - setup.margins.right - snapToStep(region.x), NEW_TEXT_BOX_WIDTH_PT)) };
       // What is drawn after an inline run, by its index among the math runs of the text: the same
       // mark-up in the read-only view, in the print and in the editor that is open on the region.
       const inlineResult: InlineResult | undefined = inlineEntries

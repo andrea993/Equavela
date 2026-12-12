@@ -34,12 +34,31 @@ pub struct TemplateSettings {
     pub default_path: Option<String>,
 }
 
+/// Smart guides while regions are dragged: on by default, off outside the margins by default.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuideSettings {
+    pub enabled: bool,
+    pub outside_margins: bool,
+}
+
+impl Default for GuideSettings {
+    fn default() -> Self {
+        GuideSettings {
+            enabled: true,
+            outside_margins: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppSettings {
     pub autosave: AutosaveSettings,
     pub spelling: SpellingSettings,
     #[serde(default)]
     pub template: TemplateSettings,
+    #[serde(default)]
+    pub guides: GuideSettings,
 }
 
 impl Default for AppSettings {
@@ -51,6 +70,7 @@ impl Default for AppSettings {
             },
             spelling: SpellingSettings { enabled: true },
             template: TemplateSettings::default(),
+            guides: GuideSettings::default(),
         }
     }
 }
@@ -84,6 +104,17 @@ impl AppSettings {
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
+        let guides = value.get("guides");
+        let flag = |name: &str, default: bool| {
+            guides
+                .and_then(|g| g.get(name))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(default)
+        };
+        let guides = GuideSettings {
+            enabled: flag("enabled", true),
+            outside_margins: flag("outsideMargins", false),
+        };
         AppSettings {
             autosave: AutosaveSettings {
                 enabled,
@@ -91,6 +122,7 @@ impl AppSettings {
             },
             spelling: SpellingSettings { enabled: spelling },
             template: TemplateSettings { default_path },
+            guides,
         }
     }
 }
@@ -132,6 +164,34 @@ mod tests {
         assert_eq!(d.autosave.interval_seconds, 30);
         assert_eq!(d.template.default_path, None);
         assert_eq!(load(&scratch("missing")), d);
+    }
+
+    #[test]
+    fn guides_default_on_inside_the_margins_and_round_trip() {
+        assert_eq!(
+            AppSettings::default().guides,
+            GuideSettings {
+                enabled: true,
+                outside_margins: false
+            }
+        );
+        let dir = scratch("guides");
+        let saved = store(
+            &dir,
+            &json!({ "guides": { "enabled": false, "outsideMargins": true } }),
+        )
+        .unwrap();
+        assert_eq!(
+            saved.guides,
+            GuideSettings {
+                enabled: false,
+                outside_margins: true
+            }
+        );
+        assert_eq!(load(&dir), saved);
+        let wrong = store(&dir, &json!({ "guides": { "enabled": "no" } })).unwrap();
+        assert_eq!(wrong.guides, GuideSettings::default());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

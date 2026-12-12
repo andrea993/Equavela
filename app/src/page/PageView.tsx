@@ -35,8 +35,14 @@ import {
   sheetLayout,
   sheetLeft,
   sheetToPage,
-  sheetToDraftPage,
   snapToGrid,
+  snapToStep,
+  GRID_PT,
+  draftPoint,
+  placeInDraft,
+  placeOnGrid,
+  type Placement,
+  sheetGrid,
   EQUAVELA_PADDING_PX,
   fitResultBox,
   type BoxContent,
@@ -78,6 +84,7 @@ import type { SessionDiagnostic } from "../equavelaApi";
 import { useStableCallback } from "./stableCallback";
 import { createRegionEditStore, DRAFT_ID, RegionEditContext, type RegionEdit } from "./regionEdit";
 import { sheetIndexOf } from "./sheetIndex";
+import { guideThresholdPt, snapToGuides, type GuideBox, type GuideLine } from "../layout/guides";
 import { boxPassingWheel, wheelPixels } from "./boxWheel";
 
 type Props = {
@@ -141,7 +148,16 @@ type Props = {
   textBinding?: Omit<TextEditBinding, "initial" | "point"> | null;
   /** Click (without a drag) on a text region: edit it with the caret at the click. */
   onEditText?: (id: string, point: { x: number; y: number } | null) => void;
+  /** Smart guides while regions are dragged: on or off, and whether they act outside the margins. */
+  guides?: GuideSettings;
 };
+
+export type GuideSettings = { enabled: boolean; outsideMargins: boolean };
+
+const DEFAULT_GUIDES: GuideSettings = { enabled: true, outsideMargins: false };
+
+/** The guides a drag is snapped to: the shift in sheet CSS px and the lines, in points of `page`. */
+type DragGuide = { dx: number; dy: number; guidedX: boolean; guidedY: boolean; page: number; lines: GuideLine[] };
 
 type InlineDrag = { region: HTMLElement; index: number; anchor: MathHit };
 
@@ -170,6 +186,10 @@ type DragState = {
   /** A drag from the text opened the editor and now selects. */
   opened?: boolean;
   inline?: InlineDrag;
+  /** Ctrl has been held since the press (a Ctrl+click): only a Ctrl pressed later suspends the guides. */
+  ctrlHeld?: boolean;
+  /** The guides the drag is snapped to now. */
+  guide?: DragGuide | null;
 };
 
 let selectTextTimer: ReturnType<typeof setTimeout> | null = null;
@@ -424,6 +444,7 @@ export default function PageView({
   textEditing = null,
   textBinding = null,
   onEditText,
+  guides = DEFAULT_GUIDES,
 }: Props) {
   const areaRef = useRef<HTMLDivElement>(null);
   /** The worksheet area's scroll position as of the last scroll event (reading it may force a layout). */
@@ -677,7 +698,7 @@ export default function PageView({
     const previous = sizes.current.get(id);
     const was = measuredFor.current.get(id);
     measuredFor.current.set(id, { region, entry });
-    if (previous && previous.w === size.w && previous.h === size.h && previous.rise === size.rise && was?.region === region && was?.entry === entry) return;
+    if (previous && previous.w === size.w && previous.h === size.h && previous.rise === size.rise && previous.baseline === size.baseline && was?.region === region && was?.entry === entry) return;
     sizes.current.set(id, size);
     bump((n) => n + 1);
   }, []);
@@ -757,7 +778,7 @@ export default function PageView({
     layoutRef.current = shown.map((region) => {
       const placed = placedOf(region);
       const size = sizeOf(region.id);
-      return { id: region.id, page: placed.page, x: snapToGrid(region.x), y: placed.y, w: size.w, h: size.h, ...(size.rise ? { rise: size.rise } : {}) };
+      return { id: region.id, page: placed.page, x: snapToStep(region.x), y: placed.y, w: size.w, h: size.h, ...(size.rise ? { rise: size.rise } : {}) };
     });
   }, [layoutRef, placedOf, shown, sizeOf, sizeVersion]);
 
@@ -791,12 +812,10 @@ export default function PageView({
   const pressBackground = useCallback(
     (clientX: number, clientY: number, additive: boolean) => {
       const point = toSheet(clientX, clientY);
-      const target = draft ? sheetToDraftPage(layout, point.x, point.y) : sheetToPage(layout, point.x, point.y);
-      const printable = printableArea(setup);
+      const target = draft ? draftPoint(layout, point.x, point.y) : sheetToPage(layout, point.x, point.y);
       const crosshair = {
         page: target.page,
-        x: draft ? Math.max(0, snapToGrid(target.x)) : Math.min(Math.max(snapToGrid(target.x), printable.left), printable.right),
-        y: draft ? Math.max(0, snapToGrid(target.y)) : Math.min(Math.max(snapToGrid(target.y), printable.top), printable.bottom),
+        ...(draft ? placeInDraft(setup, target.x, target.y) : placeOnGrid(setup, target.x, target.y)),
       };
       // The edit that the press leaves ends with the crosshair at the press, not below the region.
       onBackground?.(crosshair);
@@ -812,6 +831,83 @@ export default function PageView({
     },
     [draft, layout, onBackground, onCrosshair, onSelect, setup, toSheet],
   );
+
+  /**
+   * The guides for a drag by (`dx`, `dy`) sheet CSS px: the dragged regions' drawn bounding box on
+   * the page it lands on, against the other regions drawn there and the margins, in the page and the
+   * draft view; outside the margins (the paper's margins and, in the draft view, beyond the paper) only
+   * when asked. None for a group spread over pages or one that holds an area.
+   */
+  const guideFor = useStableCallback((state: DragState, dx: number, dy: number): DragGuide | null => {
+    const ids = new Set(state.ids);
+    const boxes: (GuideBox & { id: string; page: number })[] = [];
+    let lockX = false;
+    for (const id of state.ids) {
+      const region = view.regions.find((r) => r.id === id);
+      if (!region) continue;
+      if (isArea(region)) return null;
+      if (region.kind === "text" && region.full_width) lockX = true;
+      const placed = placedOf(region);
+      const size = sizeOf(id);
+      boxes.push({ id, page: placed.page, left: snapToStep(region.x), top: placed.y, w: size.w, h: size.h, baseline: size.baseline });
+    }
+    if (boxes.length === 0 || boxes.some((box) => box.page !== boxes[0].page)) return null;
+    const left = Math.min(...boxes.map((box) => box.left));
+    const top = Math.min(...boxes.map((box) => box.top));
+    const right = Math.max(...boxes.map((box) => box.left + box.w));
+    const bottom = Math.max(...boxes.map((box) => box.top + box.h));
+    const pressed = boxes.find((box) => box.id === state.pressed);
+    const baseline = pressed?.baseline === undefined ? undefined : pressed.top + pressed.baseline - top;
+    // Where the box's corner lands: its page and the position on it, not snapped.
+    const from = pageToSheet(layout, boxes[0].page, left, top);
+    const landing = sheetToPage(layout, from.x + (lockX ? 0 : dx), from.y + dy);
+    const targets: GuideBox[] = [];
+    for (const region of shown) {
+      if (ids.has(region.id) || region.id === DRAFT_ID || isArea(region)) continue;
+      const placed = placedOf(region);
+      if (placed.page !== landing.page) continue;
+      const size = sizeOf(region.id);
+      if (size.w <= 0 || size.h <= 0) continue;
+      targets.push({ left: snapToStep(region.x), top: placed.y, w: size.w, h: size.h, baseline: size.baseline });
+    }
+    const snap = snapToGuides({
+      moving: { left: landing.x, top: landing.y, w: right - left, h: bottom - top, baseline },
+      targets,
+      area: printableArea(setup),
+      threshold: guideThresholdPt(zoom),
+      outsideMargins: guides.outsideMargins,
+      lockX,
+    });
+    if (!snap.guidedX && !snap.guidedY) return null;
+    return { dx: ptToPx(snap.dx), dy: ptToPx(snap.dy), guidedX: snap.guidedX, guidedY: snap.guidedY, page: landing.page, lines: snap.lines };
+  });
+
+  /**
+   * With a grid coarser than 3 pt the drag already shows where the drop lands: the pressed region
+   * snaps to the grid on every axis no guide holds, as the drop will place it. On the 3 pt grid the
+   * drag follows the pointer smoothly instead (a drag in 3 pt steps feels like lag).
+   */
+  const gridSnapFor = useStableCallback((state: DragState, dx: number, dy: number, guide: DragGuide | null) => {
+    if (sheetGrid(setup).step <= GRID_PT) return { dx, dy };
+    const region = view.regions.find((r) => r.id === state.pressed);
+    if (!region || isArea(region)) return { dx, dy };
+    const drawn = placedOf(region);
+    const size = sizeOf(region.id);
+    const rise = size.rise ?? 0;
+    const from = pageToSheet(layout, drawn.page, region.x, drawn.y + rise);
+    const guided = { x: guide?.guidedX, y: guide?.guidedY };
+    let placed: Placement;
+    if (draft) {
+      const target = draftPoint(layout, from.x + dx, from.y + dy);
+      placed = { page: target.page, ...placeInDraft(setup, target.x, target.y, guided) };
+    } else {
+      const target = sheetToPage(layout, from.x + dx, from.y + dy);
+      placed = placeRegion(setup, target.page, target.x, target.y, { w: size.w, h: size.h - rise }, guided);
+    }
+    const to = pageToSheet(layout, placed.page, placed.x, placed.y);
+    const sideways = !(region.kind === "text" && region.full_width);
+    return { dx: guide?.guidedX || !sideways ? dx : to.x - from.x, dy: guide?.guidedY ? dy : to.y - from.y };
+  });
 
   const finishDrag = useCallback(
     (state: DragState) => {
@@ -838,13 +934,14 @@ export default function PageView({
         const from = pageToSheet(layout, drawn.page, region.x, drawn.y + rise);
         // A full-width block or an area moves only vertically.
         const dx = (region.kind === "text" && region.full_width) || region.kind === "area" ? 0 : state.dx;
-        const target = draft ? sheetToDraftPage(layout, from.x + dx, from.y + state.dy) : sheetToPage(layout, from.x + dx, from.y + state.dy);
+        const target = draft ? draftPoint(layout, from.x + dx, from.y + state.dy) : sheetToPage(layout, from.x + dx, from.y + state.dy);
         // A band is dropped where the pointer leaves it: it may cross the bottom margin and continue
         // on the next page, so only its header has to fit on the page it starts on.
         // Every other region that would straddle the bottom margin moves to the next page.
+        const guided = { x: state.guide?.guidedX, y: state.guide?.guidedY };
         const placed = draft
-          ? { page: target.page, x: Math.max(0, snapToGrid(target.x)), y: Math.max(0, snapToGrid(target.y)) }
-          : placeRegion(setup, target.page, target.x, target.y, { w: size.w, h: size.h - rise });
+          ? { page: target.page, ...placeInDraft(setup, target.x, target.y, guided) }
+          : placeRegion(setup, target.page, target.x, target.y, { w: size.w, h: size.h - rise }, guided);
         // The drawn point goes back to a stored position.
         const stored = { ...placed, y: storedY(view.regions, setup, placed.page, placed.y) };
         if (stored.page !== region.page || stored.x !== region.x || stored.y !== region.y) {
@@ -951,6 +1048,7 @@ export default function PageView({
           extend: false,
           hit: null,
           text: false,
+          ctrlHeld: event.ctrlKey,
         };
         dragRef.current = state;
         setDrag(state);
@@ -1052,6 +1150,7 @@ export default function PageView({
         // selects. The border always moves.
         pinned: pressOnText && ids.length === 1 && (inline !== undefined || onTextAt(event.currentTarget, event.clientX, event.clientY) === true),
         inline,
+        ctrlHeld: event.ctrlKey,
       };
       inlineDrag.current = inline ?? null;
       dragRef.current = state;
@@ -1406,7 +1505,22 @@ export default function PageView({
         const selecting =
           current.pinned && (current.opened || Math.hypot(dxClient, dyClient) > DRAG_THRESHOLD_PX) && onEditText !== undefined;
         if (selecting && !current.opened) onEditText(current.pressed, current.inline ? null : { x: current.startX, y: current.startY });
-        const next = { ...current, moved, dx: moved ? dx : 0, dy: moved ? dy : 0, opened: current.opened || selecting };
+        // A region that moves snaps to the guides near it; Ctrl pressed during the drag suspends them.
+        const ctrlHeld = current.ctrlHeld === true && event.ctrlKey;
+        const guide =
+          moved && !current.pinned && guides.enabled && !(event.ctrlKey && !ctrlHeld)
+            ? guideFor(current, dx, dy)
+            : null;
+        const snapped = moved && !current.pinned ? gridSnapFor(current, dx + (guide?.dx ?? 0), dy + (guide?.dy ?? 0), guide) : null;
+        const next = {
+          ...current,
+          moved,
+          dx: moved ? (snapped?.dx ?? dx + (guide?.dx ?? 0)) : 0,
+          dy: moved ? (snapped?.dy ?? dy + (guide?.dy ?? 0)) : 0,
+          opened: current.opened || selecting,
+          ctrlHeld,
+          guide,
+        };
         dragRef.current = next;
         setDrag(next);
         if (selecting) {
@@ -1489,9 +1603,19 @@ export default function PageView({
       const current = dragRef.current;
       if (current) {
         if (current.moved) {
-          // Until the move lands the regions wait at the grid step the drop snaps to.
-          const step = (value: number) => ptToPx(snapToGrid(pxToPt(value)));
-          setDropped({ ids: current.ids, dx: step(current.dx), dy: step(current.dy), key: positionsKey(view.regions, current.ids, setup) });
+          // Until the move lands the regions wait at the step the drop snaps to: the worksheet grid,
+          // or the 0.75 pt step on an axis a guide placed.
+          // A coarser grid was already applied during the drag, so the offset is where the drop lands.
+          const gridStep = sheetGrid(setup).step;
+          const exact = gridStep > GRID_PT;
+          const step = (value: number, guided = false) =>
+            ptToPx(guided || exact ? snapToStep(pxToPt(value)) : Math.round(pxToPt(value) / gridStep) * gridStep + 0);
+          setDropped({
+            ids: current.ids,
+            dx: step(current.dx, current.guide?.guidedX),
+            dy: step(current.dy, current.guide?.guidedY),
+            key: positionsKey(view.regions, current.ids, setup),
+          });
           finishDrag(current);
         }
         else if (current.hit && onEditRegion) onEditRegion(current.pressed, current.hit);
@@ -1569,12 +1693,10 @@ export default function PageView({
   const placeAt = useCallback(
     (clientX: number, clientY: number) => {
       const point = toSheet(clientX, clientY);
-      const target = draft ? sheetToDraftPage(layout, point.x, point.y) : sheetToPage(layout, point.x, point.y);
-      const printable = printableArea(setup);
+      const target = draft ? draftPoint(layout, point.x, point.y) : sheetToPage(layout, point.x, point.y);
       return {
         page: target.page,
-        x: draft ? Math.max(0, snapToGrid(target.x)) : Math.min(Math.max(snapToGrid(target.x), printable.left), printable.right),
-        y: draft ? Math.max(0, snapToGrid(target.y)) : Math.min(Math.max(snapToGrid(target.y), printable.top), printable.bottom),
+        ...(draft ? placeInDraft(setup, target.x, target.y) : placeOnGrid(setup, target.x, target.y)),
       };
     },
     [draft, layout, setup, toSheet],
@@ -1675,9 +1797,9 @@ export default function PageView({
     for (const draft of drafts) {
       const size = sizeOf(draft.id);
       const rise = draft.kind === "math" ? (size.rise ?? 0) : 0;
-      const anchor = snapToGrid(draft.y);
+      const anchor = snapToStep(draft.y);
       const y = draft.kind === "math" ? Math.max(anchor - rise, Math.min(anchor, setup.margins.top)) : draft.y;
-      placed.push({ id: draft.id, page: draft.page, x: snapToGrid(draft.x), y, w: size.w, h: size.h, ...(rise ? { rise } : {}) });
+      placed.push({ id: draft.id, page: draft.page, x: snapToStep(draft.x), y, w: size.w, h: size.h, ...(rise ? { rise } : {}) });
     }
     layoutRef.current = placed;
   }, [setup.margins.top, layoutRef, shown, editingHere, textEditingHere, sizeOf, sizeVersion]);
@@ -1827,7 +1949,7 @@ export default function PageView({
         if (source.kind === "math") {
           const rise = sizes.current.get(DRAFT_ID)?.rise ?? 0;
           if (rise > 0) {
-            const anchor = snapToGrid(source.y);
+            const anchor = snapToStep(source.y);
             region = { ...source, y: Math.max(anchor - rise, Math.min(anchor, area.top)) };
           }
         }
@@ -2260,6 +2382,7 @@ export default function PageView({
               onPointerDown={onPagePointerDown}
             >
               <PageGuides setup={setup} />
+              <PageGridDots setup={setup} page={rect.page} zoom={zoom} width={rect.width} height={rect.height} />
               {!draft && <PageChrome setup={setup} page={rect.page} file={pageFile} date={pageDate} hint />}
               {!draft && breakPages.has(rect.page) && <div className="page-break-mark no-print" data-testid={`page-break-${rect.page}`} />}
               {draft && rect.page > 1 && (
@@ -2333,6 +2456,20 @@ export default function PageView({
             >
               <line x1="8.5" y1="0" x2="8.5" y2="17" stroke="currentColor" strokeWidth={1.4} />
               <line x1="0" y1="8.5" x2="17" y2="8.5" stroke="currentColor" strokeWidth={1.4} />
+            </svg>
+          )}
+          {drag?.moved && drag.guide && (
+            <svg className="guides no-print" data-testid="guides" width={layout.width} height={layout.height} aria-hidden="true">
+              {drag.guide.lines.map((line, i) => {
+                const page = layout.pages[Math.min(Math.max(drag.guide!.page, 1), layout.pages.length) - 1];
+                const at = ptToPx(line.at);
+                const [from, to] = [ptToPx(line.from), ptToPx(line.to)];
+                return line.axis === "x" ? (
+                  <line key={i} x1={page.left + at} x2={page.left + at} y1={page.top + from} y2={page.top + to} />
+                ) : (
+                  <line key={i} x1={page.left + from} x2={page.left + to} y1={page.top + at} y2={page.top + at} />
+                );
+              })}
             </svg>
           )}
           {band && (
@@ -2413,6 +2550,37 @@ function PageGuides({ setup }: { setup: DocState["view"]["page"] }) {
         strokeWidth={1}
         strokeDasharray="2 4"
       />
+    </svg>
+  );
+}
+
+/** The closest two drawn grid dots may be on screen, CSS px: a finer grid draws every n-th line. */
+const MIN_GRID_DOT_PX = 8;
+
+/**
+ * The worksheet grid of one page when it is shown: a dot at every grid point of the page as drawn
+ * (`width` x `height` CSS px), margins included and, in the draft view, beyond the paper. Screen only.
+ * On screen the dots stay at least `MIN_GRID_DOT_PX` apart and one CSS px wide whatever the zoom.
+ */
+function PageGridDots({ setup, page, zoom, width, height }: { setup: DocState["view"]["page"]; page: number; zoom: number; width: number; height: number }) {
+  const grid = sheetGrid(setup);
+  if (!grid.show) return null;
+  const every = Math.max(1, Math.ceil(MIN_GRID_DOT_PX / (ptToPx(grid.step) * zoom)));
+  const pitch = ptToPx(grid.step * every);
+  const dot = 1 / zoom;
+  const id = `grid-dots-${page}`;
+  // The pattern is laid from the grid's corner at the margins, so its dots fall on the grid lines
+  // on both sides of the margins.
+  const x0 = ptToPx(grid.x0);
+  const y0 = ptToPx(grid.y0);
+  return (
+    <svg className="grid-dots no-print" data-testid={`grid-${page}`} width="100%" height="100%" aria-hidden="true">
+      <defs>
+        <pattern id={id} x={x0 - dot / 2} y={y0 - dot / 2} width={pitch} height={pitch} patternUnits="userSpaceOnUse">
+          <rect width={dot} height={dot} fill="currentColor" />
+        </pattern>
+      </defs>
+      <rect x={0} y={0} width={width} height={height} fill={`url(#${id})`} />
     </svg>
   );
 }

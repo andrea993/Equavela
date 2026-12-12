@@ -8,6 +8,7 @@
 //!   size: A4 # or Letter, A3, A5, Legal, or [width, height] in points
 //!   orientation: portrait # optional, `landscape` swaps width and height
 //!   margins: {top: 72, right: 54, bottom: 72, left: 54} # or one number for all four
+//!   grid: {step: 15, show: true} # optional, the default is {step: 3, show: false}
 //! page-breaks: # optional, manual page ends
 //!   - {page: 1, y: 300}
 //! ```
@@ -31,6 +32,47 @@ impl Margins {
             bottom: value,
             left: value,
         }
+    }
+}
+
+/// The finest grid step, points: every grid step is a whole multiple of it.
+pub const GRID_STEP_PT: f64 = 3.0;
+
+/// The coarsest grid step, points (one inch).
+pub const MAX_GRID_STEP_PT: f64 = 72.0;
+
+/// The grid regions are placed on: lines `step` points apart from the top-left corner of the
+/// printable area (rounded to the 3 pt grid), drawn on screen when `show` is set and never printed.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct PageGrid {
+    pub step: f64,
+    pub show: bool,
+}
+
+impl Default for PageGrid {
+    fn default() -> PageGrid {
+        PageGrid {
+            step: GRID_STEP_PT,
+            show: false,
+        }
+    }
+}
+
+impl PageGrid {
+    /// A step is a whole multiple of 3 pt from 3 to 72 pt, so every grid point stays on the 3 pt
+    /// grid the drawing relies on.
+    pub fn validate(&self) -> Result<(), String> {
+        let steps = self.step / GRID_STEP_PT;
+        if !self.step.is_finite()
+            || self.step < GRID_STEP_PT
+            || self.step > MAX_GRID_STEP_PT
+            || (steps - steps.round()).abs() > 1e-9
+        {
+            return Err(format!(
+                "the grid step must be a multiple of {GRID_STEP_PT} pt from {GRID_STEP_PT} to {MAX_GRID_STEP_PT} pt"
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -88,6 +130,9 @@ pub struct PageSetup {
     /// The line drawn in the bottom margin.
     #[serde(default)]
     pub footer: PageLine,
+    /// The grid regions are placed on.
+    #[serde(default)]
+    pub grid: PageGrid,
 }
 
 impl Default for PageSetup {
@@ -127,6 +172,7 @@ impl PageSetup {
             margins: DEFAULT_MARGINS,
             header: PageLine::default(),
             footer: PageLine::default(),
+            grid: PageGrid::default(),
         })
     }
 
@@ -173,6 +219,7 @@ impl PageSetup {
         {
             return Err("the margins leave no room for content".into());
         }
+        self.grid.validate()?;
         // The header and the footer are one line of text each.
         self.header.validate()?;
         self.footer.validate()?;
@@ -303,6 +350,18 @@ pub struct RawPage {
     header: Option<serde_json::Value>,
     #[serde(default)]
     footer: Option<serde_json::Value>,
+    #[serde(default)]
+    grid: Option<RawGrid>,
+}
+
+/// The `grid:` mapping of `page:`; a missing key keeps its default.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGrid {
+    #[serde(default)]
+    step: Option<f64>,
+    #[serde(default)]
+    show: Option<bool>,
 }
 
 impl RawPage {
@@ -341,6 +400,7 @@ impl RawPage {
                     margins: DEFAULT_MARGINS,
                     header: PageLine::default(),
                     footer: PageLine::default(),
+                    grid: PageGrid::default(),
                 }
             }
             Some(_) => return Err("page size must be a name or [width, height]".into()),
@@ -361,6 +421,13 @@ impl RawPage {
         }
         setup.header = page_line(self.header, "header")?;
         setup.footer = page_line(self.footer, "footer")?;
+        if let Some(grid) = self.grid {
+            let default = PageGrid::default();
+            setup.grid = PageGrid {
+                step: grid.step.unwrap_or(default.step),
+                show: grid.show.unwrap_or(default.show),
+            };
+        }
         setup.validate()?;
         Ok(setup)
     }
@@ -514,6 +581,47 @@ mod tests {
             parse("size: [300, 400]\nmargins: {top: 1, right: 2, bottom: 3, left: 4}\n").unwrap();
         assert_eq!(setup.size, "custom");
         assert_eq!(setup.margins.left, 4.0);
+    }
+
+    #[test]
+    fn grid_defaults_and_reads_with_missing_keys() {
+        let setup = parse("size: A4\n").unwrap();
+        assert_eq!(
+            setup.grid,
+            PageGrid {
+                step: 3.0,
+                show: false
+            }
+        );
+        let setup = parse("grid: {step: 15}\n").unwrap();
+        assert_eq!(
+            setup.grid,
+            PageGrid {
+                step: 15.0,
+                show: false
+            }
+        );
+        let setup = parse("grid: {show: true}\n").unwrap();
+        assert_eq!(
+            setup.grid,
+            PageGrid {
+                step: 3.0,
+                show: true
+            }
+        );
+    }
+
+    #[test]
+    fn grid_step_is_a_multiple_of_3_pt_up_to_72() {
+        for step in [3.0, 6.0, 15.0, 72.0] {
+            assert_eq!(PageGrid { step, show: true }.validate(), Ok(()), "{step}");
+        }
+        for step in [0.0, 1.5, 4.0, 14.17, 75.0, f64::NAN] {
+            assert!(PageGrid { step, show: false }.validate().is_err(), "{step}");
+        }
+        assert!(parse("grid: {step: 5}\n")
+            .unwrap_err()
+            .contains("multiple of 3"));
     }
 
     #[test]

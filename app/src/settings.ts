@@ -19,12 +19,15 @@ export type AppSettings = {
   spelling: { enabled: boolean };
   /** Default worksheet template loaded by File > New worksheet. */
   template: { defaultPath: string | null };
+  /** Smart guides while regions are dragged, and whether they act outside the margins. */
+  guides: { enabled: boolean; outsideMargins: boolean };
 };
 
 export const DEFAULT_SETTINGS: AppSettings = {
   autosave: { enabled: true, intervalSeconds: AUTOSAVE_DEFAULT_SECONDS },
   spelling: { enabled: true },
   template: { defaultPath: null },
+  guides: { enabled: true, outsideMargins: false },
 };
 
 /** Clamps an interval to the allowed range; a non-number gives the default. */
@@ -38,6 +41,7 @@ export function clampInterval(value: unknown): number {
 export function sanitizeSettings(value: unknown): AppSettings {
   const autosave = (value as { autosave?: { enabled?: unknown; intervalSeconds?: unknown } } | null)?.autosave;
   const rawTemplate = (value as { template?: { defaultPath?: unknown } } | null)?.template?.defaultPath;
+  const guides = (value as { guides?: { enabled?: unknown; outsideMargins?: unknown } } | null)?.guides;
   const defaultPath = typeof rawTemplate === "string" && rawTemplate.trim() ? rawTemplate.trim() : null;
   return {
     autosave: {
@@ -50,5 +54,9 @@ export function sanitizeSettings(value: unknown): AppSettings {
         : true,
     },
     template: { defaultPath },
+    guides: {
+      enabled: typeof guides?.enabled === "boolean" ? guides.enabled : DEFAULT_SETTINGS.guides.enabled,
+      outsideMargins: typeof guides?.outsideMargins === "boolean" ? guides.outsideMargins : DEFAULT_SETTINGS.guides.outsideMargins,
+    },
   };
 }

@@ -1458,7 +1458,7 @@ export default function Workbench({ backend }: { backend: Backend }) {
           })();
           return;
         }
-        const globalCommands = new Set(["toggleRepl", "restartRepl", "newDocument", "openDocument", "newProject", "openProject", "closeProject", "projectSettings", "projectImageUsage", "textRecoveries", "packProject", "extractProject", "importMcdx", "options", "shortcutSheet", "openManual", "commandPalette", "toggleCompactRibbon", "importReport"]);
+        const globalCommands = new Set(["toggleRepl", "restartRepl", "newDocument", "openDocument", "newProject", "openProject", "closeProject", "projectSettings", "projectImageUsage", "textRecoveries", "packProject", "extractProject", "importMcdx", "options", "shortcutSheet", "openManual", "commandPalette", "toggleCompactRibbon", "toggleSmartGuides", "toggleGuidesOutsideMargins", "importReport"]);
         if (!globalCommands.has(cmd)) return;
       }
       if ((cmd === "undo" || cmd === "redo") && editing && editing.docId === active?.id) {
@@ -1635,6 +1635,12 @@ export default function Workbench({ backend }: { backend: Backend }) {
           return;
         case "toggleCompactRibbon":
           toggleCompactRibbon();
+          return;
+        case "toggleSmartGuides":
+          void actions.setSettings({ ...settings, guides: { ...settings.guides, enabled: !settings.guides.enabled } });
+          return;
+        case "toggleGuidesOutsideMargins":
+          void actions.setSettings({ ...settings, guides: { ...settings.guides, outsideMargins: !settings.guides.outsideMargins } });
           return;
         case "toggleRepl":
           setRepl((current) => ({ ...current, open: !current.open }));
@@ -2085,7 +2091,7 @@ export default function Workbench({ backend }: { backend: Backend }) {
           return;
       }
     },
-    [actions, active, activeFile, activeProjectFile, backend, project, state.docs, openProjectFolder, changePanel, copyRegions, copyResult, editing, inlineActive, textEditing, textHistory, find.query, findMath.on, fitPage, fitWidth, jump, mathClipboard, mathQuery, matrixDisplay, panel.open, plotTraceSelections, problems, resultSelection, selectPlotTrace, setMatrixDisplay, state.zoom, toggleCompactRibbon],
+    [actions, active, activeFile, activeProjectFile, backend, project, state.docs, openProjectFolder, changePanel, copyRegions, copyResult, editing, inlineActive, textEditing, textHistory, find.query, findMath.on, fitPage, fitWidth, jump, mathClipboard, mathQuery, matrixDisplay, panel.open, plotTraceSelections, problems, resultSelection, selectPlotTrace, setMatrixDisplay, settings, state.zoom, toggleCompactRibbon],
   );
 
   // Every key goes through the keymap: to the math editor while a region is edited,
@@ -2735,6 +2741,7 @@ export default function Workbench({ backend }: { backend: Backend }) {
         // the size threshold is the worksheet's, so the box is there whenever one is open.
         matrixSize={active ? { rows: resultFormat.matrixRows, cols: resultFormat.matrixCols } : null}
         compact={compactRibbon}
+        guides={settings.guides}
         textFormat={textFormat}
         onTextFormat={(kind: TextFormatKind) => textHandle.current?.toggle(kind)}
         onTextSize={(pt: number | null) => textHandle.current?.setSize(pt)}
@@ -2995,6 +3002,7 @@ export default function Workbench({ backend }: { backend: Backend }) {
             doc={active}
             zoom={state.zoom}
             viewMode={state.viewMode}
+            guides={settings.guides}
             focus={focus}
             onSelect={actions.select}
             onMove={(moves) => void actions.moveRegions(moves)}

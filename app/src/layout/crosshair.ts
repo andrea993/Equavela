@@ -2,16 +2,22 @@
 // stepping, clamping to the printable area, page breaks, entering regions and the place just
 // outside a region that was left with an arrow.
 
-import { GRID_PT, snapToGrid, type FlowRect } from "./geometry";
+import { firstGridLine, floorToSheetGrid, GRID_PT, sheetGrid, snapToGrid, snapToSheetGrid, type FlowRect } from "./geometry";
 import { WORKSHEET_LINE_PT } from "./lines";
 
 export type CrosshairPoint = { page: number; x: number; y: number };
 export type Direction = "left" | "right" | "up" | "down";
 
 /** The printable area the crosshair lives in (points, per page). */
-export type PageBox = { width: number; height: number; margins: { top: number; right: number; bottom: number; left: number } };
+export type PageBox = {
+  width: number;
+  height: number;
+  margins: { top: number; right: number; bottom: number; left: number };
+  /** The worksheet grid; absent is the 3 pt grid. */
+  grid?: { step: number; show: boolean };
+};
 
-/** One arrow press: one grid step (3 pt, the grid the regions snap to). */
+/** The finest arrow step: 3 pt. In the page view one arrow press is one step of the worksheet grid. */
 export const CROSSHAIR_STEP_PT = GRID_PT;
 
 /**
@@ -36,11 +42,14 @@ export function crosshairRepeatSteps(repeats: number): number {
 
 /** Move freely on the continuous draft surface, retaining page-relative coordinates. */
 export function moveDraftCrosshair(box: PageBox, from: CrosshairPoint, dir: Direction, steps = 1): CrosshairPoint {
-  const step = CROSSHAIR_STEP_PT * steps;
+  const grid = sheetGrid(box);
+  const step = grid.step * steps;
   const x = Math.max(0, from.x + (dir === "right" ? step : dir === "left" ? -step : 0));
   const absoluteY = Math.max(0, (from.page - 1) * box.height + from.y + (dir === "down" ? step : dir === "up" ? -step : 0));
   const page = Math.floor(absoluteY / box.height) + 1;
-  return { page, x: snapToGrid(x), y: absoluteY - (page - 1) * box.height };
+  // On the worksheet grid of the page it lands on, margins included.
+  const onGrid = (value: number, origin: number) => Math.max(firstGridLine(origin, grid.step), snapToSheetGrid(value, origin, grid.step));
+  return { page, x: onGrid(x, grid.x0), y: onGrid(absoluteY - (page - 1) * box.height, grid.y0) };
 }
 
 /**
@@ -49,7 +58,8 @@ export function moveDraftCrosshair(box: PageBox, from: CrosshairPoint, dir: Dire
  * content. Up past the top continues at the bottom of the previous page and stops on page one.
  */
 export function moveCrosshair(box: PageBox, from: CrosshairPoint, dir: Direction, steps = 1): CrosshairPoint {
-  const step = CROSSHAIR_STEP_PT * steps;
+  const grid = sheetGrid(box);
+  const step = grid.step * steps;
   const { margins } = box;
   const left = margins.left;
   const right = box.width - margins.right;
@@ -82,7 +92,10 @@ export function moveCrosshair(box: PageBox, from: CrosshairPoint, dir: Direction
       }
       break;
   }
-  return { page, x: snapToGrid(x), y: snapToGrid(y) };
+  // On the worksheet grid, from its first line to its last one inside the printable area.
+  const onGrid = (value: number, origin: number, end: number) =>
+    Math.min(Math.max(snapToSheetGrid(value, origin, grid.step), origin), Math.max(origin, floorToSheetGrid(end, origin, grid.step)));
+  return { page, x: onGrid(x, grid.x0, right), y: onGrid(y, grid.y0, bottom) };
 }
 
 /** The id of the region drawn under the crosshair, if any (the topmost of the list wins). */

@@ -329,6 +329,35 @@ fn a_julia_box_size_must_be_two_positive_finite_numbers() {
     }
 }
 
+/// the grid is written after the margins only when it differs from the default, with only the
+/// keys that differ, and read back the same.
+#[test]
+fn grid_round_trips_and_the_default_writes_nothing() {
+    let text = r#"format: equavela-worksheet/3
+page:
+  size: A4
+  margins: {top: 72, right: 54, bottom: 72, left: 54}
+  grid: {step: 15, show: true}
+regions: []
+"#;
+    let loaded = read(text);
+    assert_eq!(loaded.document.page.grid.step, 15.0);
+    assert!(loaded.document.page.grid.show);
+    let once = write_document(&loaded.document).unwrap();
+    assert!(once.contains("  grid: {step: 15, show: true}\n"), "{once}");
+    let again = read(&once);
+    assert_eq!(again.document.page, loaded.document.page);
+    let bare = written("format: equavela-worksheet/3\nregions: []\n");
+    assert!(!bare.contains("grid:"), "{bare}");
+    for bad in ["  grid: {step: 4}\n", "  grid: {size: 6}\n"] {
+        let text = format!("format: equavela-worksheet/3\npage:\n{bad}regions: []\n");
+        assert!(
+            parse_document(DocumentId::new("/t/sheet.eqv").unwrap(), &text).is_err(),
+            "{bad}"
+        );
+    }
+}
+
 /// the header and the footer are written after the margins, with only the slots
 /// that hold something, and read back as the same two lines.
 #[test]
