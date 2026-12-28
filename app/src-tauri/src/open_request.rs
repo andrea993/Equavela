@@ -1,9 +1,11 @@
 //! Open requests from a second launch of the application.
 //!
 //! The single-instance plugin hands the command line of the second launch to the running
-//! instance; the file arguments are queued here and the interface drains the queue (it can
-//! ask before it has subscribed to the notification, so a request is never lost).
+//! instance; the file arguments are queued here for the window that opens them, and that window's
+//! interface drains its queue (it can ask before it has subscribed to the notification, so a
+//! request is never lost).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -35,20 +37,29 @@ pub fn file_arguments(args: &[String], cwd: &Path) -> Vec<String> {
     found
 }
 
-/// Paths received from other launches and not yet delivered to the interface.
+/// Paths received from other launches and not yet delivered, one queue per window.
 #[derive(Default)]
 pub struct OpenRequests {
-    queue: Mutex<Vec<String>>,
+    queues: Mutex<HashMap<String, Vec<String>>>,
 }
 
 impl OpenRequests {
-    pub fn push(&self, paths: Vec<String>) {
-        self.queue.lock().expect("open queue").extend(paths);
+    pub fn push(&self, window: &str, paths: Vec<String>) {
+        self.queues
+            .lock()
+            .expect("open queue")
+            .entry(window.to_owned())
+            .or_default()
+            .extend(paths);
     }
 
-    /// Everything queued so far; the queue is empty afterwards.
-    pub fn take(&self) -> Vec<String> {
-        std::mem::take(&mut *self.queue.lock().expect("open queue"))
+    /// Everything queued so far for `window`; its queue is empty afterwards.
+    pub fn take(&self, window: &str) -> Vec<String> {
+        self.queues
+            .lock()
+            .expect("open queue")
+            .remove(window)
+            .unwrap_or_default()
     }
 }
 
@@ -116,10 +127,19 @@ mod tests {
     #[test]
     fn the_queue_is_drained_by_take() {
         let queue = OpenRequests::default();
-        assert!(queue.take().is_empty());
-        queue.push(strings(&["one"]));
-        queue.push(strings(&["two", "three"]));
-        assert_eq!(queue.take(), strings(&["one", "two", "three"]));
-        assert!(queue.take().is_empty());
+        assert!(queue.take("main").is_empty());
+        queue.push("main", strings(&["one"]));
+        queue.push("main", strings(&["two", "three"]));
+        assert_eq!(queue.take("main"), strings(&["one", "two", "three"]));
+        assert!(queue.take("main").is_empty());
+    }
+
+    #[test]
+    fn each_window_drains_its_own_queue() {
+        let queue = OpenRequests::default();
+        queue.push("main", strings(&["one"]));
+        queue.push("window-2", strings(&["two"]));
+        assert_eq!(queue.take("window-2"), strings(&["two"]));
+        assert_eq!(queue.take("main"), strings(&["one"]));
     }
 }

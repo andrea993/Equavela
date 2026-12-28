@@ -17,7 +17,23 @@ export type Completion = {
   detail?: string;
   /** One-line description (built-in functions). */
   description?: string;
+  /** The parts of a name written with a literal subscript (`F` and `max` of `F_max`). */
+  segments?: NameSegment[];
 };
+
+export type NameSegment = { text: string; subscript: boolean };
+
+/**
+ * The parts of a worksheet name given in its linear form: `F_max` and `σ_{adm}` are a base and
+ * a literal subscript; a name without `_` has none.
+ */
+export function nameSegments(name: string): NameSegment[] | undefined {
+  const at = name.indexOf("_");
+  if (at <= 0 || at === name.length - 1) return undefined;
+  const tail = name.slice(at + 1);
+  const subscript = tail.startsWith("{") && tail.endsWith("}") ? tail.slice(1, -1) : tail;
+  return [{ text: name.slice(0, at), subscript: false }, { text: subscript, subscript: true }];
+}
 
 // Names, signatures and descriptions come from the function catalogue.
 export const BUILTIN_COMPLETIONS: readonly Completion[] = BUILTIN_ENTRIES.map((entry) => ({
@@ -48,7 +64,10 @@ export const GIVEN_COMPLETION: Completion = {
 };
 
 export function completionCatalog(defined: ReadonlySet<string>): Completion[] {
-  const result: Completion[] = [...defined].map((name) => ({ name, kind: "defined" }));
+  const result: Completion[] = [...defined].map((name) => {
+    const segments = nameSegments(name);
+    return segments ? { name, kind: "defined", segments } : { name, kind: "defined" };
+  });
   result.push(...BUILTIN_COMPLETIONS, GIVEN_COMPLETION);
   for (const name of UNIT_NAMES) result.push({ name, kind: "unit" });
   return result;
@@ -93,6 +112,15 @@ export function acceptCompletion(editor: EditorState, completion: Completion): E
   const prefix = completionPrefix(editor);
   if (!prefix || !completion.name.startsWith(prefix)) return editor;
   const rest = completion.name.slice(prefix.length);
+  const parts = completion.segments;
+  if (parts && parts[0].text.startsWith(prefix)) {
+    // A worksheet name with a literal subscript: the base, then the subscript as a subscript,
+    // kept as one undo step.
+    const fresh = { ...editor, past: [], future: [] };
+    const base = typeText(fresh, parts[0].text.slice(prefix.length));
+    const done = parts.slice(1).reduce((state, part) => typeText(runCommand(state, "literalSubscript"), part.text), base);
+    return { ...done, past: [...editor.past, ...done.past.slice(0, 1)], future: [] };
+  }
   const at = rest.indexOf("_");
   if (SUBSCRIPTED_BUILTINS.has(completion.name) && at >= 0) {
     // A subscripted built-in (`δ_ℝ`): the part after `_` is its literal subscript.

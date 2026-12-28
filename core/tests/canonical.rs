@@ -118,9 +118,17 @@ fn a_local_definition_may_define_a_function() {
         canon("f(x) := program\n  g(n) ← program { n·2 }\n  g(x)"),
         "f(x) := program\n  g(n) ← program\n    n·2\n  g(x)"
     );
-    // A head whose parameters are not names is not a local definition target.
-    assert!(parse_statement("f := program\n  g(A[0]) ← 1").is_err());
-    assert!(parse_statement("f := program\n  g(x + 1) ← 1").is_err());
+    // A head whose parameters are not names cannot be defined: the line is kept as written.
+    for src in [
+        "f := program\n  g(A[0]) ← 1",
+        "f := program\n  g(x + 1) ← 1",
+    ] {
+        assert_fixed_point(src);
+        assert!(
+            format!("{:?}", parse_statement(src).unwrap()).contains("Invalid"),
+            "{src}"
+        );
+    }
 }
 
 ///  (GitHub ): a cell of a destructuring matrix is a target, a
@@ -433,4 +441,17 @@ fn a_definition_whose_left_side_cannot_be_defined_is_kept_as_written() {
         panic!("not a definition");
     };
     assert!(matches!(target.kind, TargetKind::Ident { .. }));
+}
+
+#[test]
+fn a_local_definition_whose_left_side_cannot_be_defined_is_kept_as_written() {
+    for text in [
+        "f := program\n  x + 1 ← 3\n  x",
+        "y := g(2, x + 1 ← 3)",
+        "y := 2·(x + 1 ← 3)",
+    ] {
+        assert_fixed_point(text);
+        let statement = format!("{:?}", parse_statement(text).unwrap());
+        assert!(statement.contains("Invalid"), "{text}: {statement}");
+    }
 }

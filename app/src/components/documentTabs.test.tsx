@@ -62,3 +62,29 @@ it("offers Show in folder, Copy path and Close on a right click", () => {
   expect((screen.getByRole("menuitem", { name: "Show in folder" }) as HTMLButtonElement).getAttribute("aria-disabled") === "true"
     || (screen.getByRole("menuitem", { name: "Show in folder" }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+it("offers Move to New Window on a worksheet tab, not on a file tab, and not for a window's only worksheet", () => {
+  const onMoveToNewWindow = vi.fn();
+  tabs({ onMoveToNewWindow });
+  fireEvent.contextMenu(screen.getAllByRole("tab")[1]);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Move to New Window" }));
+  expect(onMoveToNewWindow).toHaveBeenCalledWith("b");
+  fireEvent.contextMenu(screen.getAllByRole("tab")[2]);
+  expect(screen.queryByRole("menuitem", { name: "Move to New Window" })).toBeNull();
+  cleanup();
+  render(<DocumentTabs docs={[doc("a", "/work/calcs/beam.eqv")]} activeId="a" onActivate={vi.fn()} onClose={vi.fn()} onMoveToNewWindow={onMoveToNewWindow} />);
+  fireEvent.contextMenu(screen.getByRole("tab"));
+  expect((screen.getByRole("menuitem", { name: "Move to New Window" }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it("a worksheet tab released outside the window moves to a new window; inside, it does not", () => {
+  const onMoveToNewWindow = vi.fn();
+  tabs({ onMoveToNewWindow });
+  const tab = screen.getAllByRole("tab")[0];
+  fireEvent.pointerDown(tab, { button: 0, pointerId: 1, clientX: 20, clientY: 10 });
+  fireEvent.pointerUp(tab, { button: 0, pointerId: 1, clientX: 40, clientY: 12 });
+  expect(onMoveToNewWindow).not.toHaveBeenCalled();
+  fireEvent.pointerDown(tab, { button: 0, pointerId: 1, clientX: 20, clientY: 10 });
+  fireEvent.pointerUp(tab, { button: 0, pointerId: 1, clientX: 20, clientY: -40 });
+  expect(onMoveToNewWindow).toHaveBeenCalledWith("a");
+});

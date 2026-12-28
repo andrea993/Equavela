@@ -1485,6 +1485,9 @@ impl Generator {
     /// plain or destructuring target bound for the operands generated after it. An indexed,
     /// column or row target binds nothing.
     fn inline_definition(&mut self, target: &Target, value: &Expr) -> Result<String, CodegenError> {
+        if let TargetKind::Invalid { expr } = &target.kind {
+            return Err(invalid_target(expr, target.span));
+        }
         if target.has_placeholder() {
             return Ok(self.error_node(target.span, "an empty placeholder cannot be evaluated"));
         }

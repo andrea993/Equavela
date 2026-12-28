@@ -276,30 +276,32 @@ fn columns_are_counted_in_characters() {
 }
 
 /// A `←` whose left side is not a name, an indexed name, a function head or a destructuring
-/// matrix is reported, not read as an expression.
+/// matrix is read as written, with a target that cannot be defined; the calculation reports it.
 #[test]
-fn a_bad_local_definition_target_is_reported() {
-    let e = parse_statement("f := program\n  g(x + 1) ← 1").unwrap_err();
-    assert!(e.message.contains("invalid target of `←`"), "{e:?}");
-    assert_eq!(e.line, 2);
-}
-
-/// A nested destructuring cell is a target, not an expression: a cell that is not a
-/// name, an indexed name, a column or a row leaves the matrix an ordinary matrix expression, so
-/// the statement is reported as a bad definition target and not silently accepted.
-#[test]
-fn a_nested_destructuring_cell_must_be_a_target() {
-    let statement = parse_statement("[[1, 2]] := v").expect("an invalid left side still parses");
+fn a_bad_local_definition_target_is_kept_as_written() {
+    let statement = parse_statement("f := program\n  g(x + 1) ← 1").expect("kept as written");
     assert!(
         format!("{statement:?}").contains("Invalid"),
         "{statement:?}"
     );
-    let e = parse_statement("S(M) := program\n  [[f(x)]] ← M").unwrap_err();
-    assert!(e.message.contains("invalid target of `←`"), "{e:?}");
-    assert_eq!(e.line, 2);
-    // The same in an inline argument definition: a matrix of values is not a target.
-    let e = parse_statement("f([1, 2] ← x)").unwrap_err();
-    assert!(e.message.contains("expected `,` or `)`"), "{e:?}");
+}
+
+/// A nested destructuring cell is a target, not an expression: a cell that is not a
+/// name, an indexed name, a column or a row leaves the matrix an ordinary matrix expression, so
+/// the left side is kept as a target that cannot be defined and not silently accepted.
+#[test]
+fn a_nested_destructuring_cell_must_be_a_target() {
+    for src in [
+        "[[1, 2]] := v",
+        "S(M) := program\n  [[f(x)]] ← M",
+        "f([1, 2] ← x)",
+    ] {
+        let statement = parse_statement(src).expect("an invalid left side still parses");
+        assert!(
+            format!("{statement:?}").contains("Invalid"),
+            "{src}: {statement:?}"
+        );
+    }
 }
 
 #[test]

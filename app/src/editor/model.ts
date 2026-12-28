@@ -1840,6 +1840,12 @@ function comma(s: EditorState): EditorState {
     if (parent.type === "KeywordGroup") {
       return replaceAt(s, pp, { ...parent, args: [...parent.args, ph()] }, [parent.args.length + 1]);
     }
+    // A comma in the one index of a column or a row: a stepped range `first, second..last`.
+    if ((parent.type === "Column" || parent.type === "Row") && i === 1) {
+      if (parent.index.type === "Range") return s;
+      const range = { type: "Range", first: parent.index, second: ph(), last: ph() };
+      return replaceAt(s, pp, { ...parent, index: range }, [1, 1]);
+    }
     // A comma in a variable of a gradient adds the next variable after it.
     if (parent.type === "Gradient" && i < parent.vars.length) {
       const vars = parent.vars.slice();
@@ -1950,6 +1956,10 @@ function addRow(s: EditorState): EditorState {
   const mc = matrixCell(s);
   if (!mc) return addKeyword(s);
   const { rows, cols, cells } = mc.node;
+  // At the start of a cell that holds something, the new row goes above it. An empty cell has no
+  // start apart from its end, so there the row still goes below, as when typing down a vector.
+  const cell = [...mc.m, mc.i];
+  if (cells[mc.i]?.type !== "Placeholder" && atStartOf(s, cell)) return addRowAbove(s);
   // a row added on the names or units row of a table is the first value row.
   const r = Math.max(Math.floor(mc.i / cols) + 1, tableHeaderRows(s, mc.m));
   const next = cells.slice();

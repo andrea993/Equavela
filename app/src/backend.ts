@@ -14,6 +14,10 @@ import {
   onKernelStatus,
   onKernelActivity,
   onOpenRequest,
+  onShowDocument,
+  isFirstWindow,
+  type MovedWorksheet,
+  type ShowDocument,
   onFileDrop,
   onWorksheetEvent,
   equavelaApi,
@@ -223,6 +227,18 @@ export interface Backend {
   takeOpenRequests(): Promise<string[]>;
   /** A second launch queued files: call `takeOpenRequests`. */
   onOpenRequest(handler: () => void): Promise<UnlistenFn>;
+  /** Whether this is the first window: it alone opens the command-line file and offers backups. */
+  isFirstWindow(): boolean;
+  /** Opens a new application window. */
+  newWindow(): Promise<void>;
+  /** Moves a worksheet, with its edits, history and results, to a new window. */
+  moveToNewWindow(worksheet: string, modified: boolean): Promise<void>;
+  /** The worksheets moved to this window, once; a new window shows them instead of a new worksheet. */
+  takeMovedWorksheets(): Promise<MovedWorksheet[]>;
+  /** Brings the window that shows `path` (a worksheet, or with `project` a project) to the front: true, then this window opens nothing. */
+  showInOtherWindow(path: string, project?: boolean): Promise<boolean>;
+  /** Another window asked this one to show a document it has open. */
+  onShowDocument(handler: (request: ShowDocument) => void): Promise<UnlistenFn>;
   /** Files dropped onto the window (native drag and drop: paths and the drop point in CSS px). */
   onFileDrop(handler: (paths: string[], position: { x: number; y: number }) => void): Promise<UnlistenFn>;
   closeWorksheet(worksheet: string): Promise<void>;
@@ -401,6 +417,7 @@ class WorksheetStates {
 
 export function createTauriBackend(): Backend {
   const states = new WorksheetStates();
+  let movedWorksheets: Promise<MovedWorksheet[]> | null = null;
   /** Each open project worksheet's delta becomes the whole edit result it stands for. */
   const referencesChange = async (change: ReferencesChangeDelta): Promise<ReferencesChange> => ({
     manifest: change.manifest,
@@ -561,6 +578,19 @@ export function createTauriBackend(): Backend {
     initialWorksheet: equavelaApi.initialWorksheet,
     takeOpenRequests: equavelaApi.takeOpenRequests,
     onOpenRequest,
+    isFirstWindow,
+    newWindow: equavelaApi.newWindow,
+    moveToNewWindow: async (worksheet, modified) => {
+      await equavelaApi.moveToNewWindow(worksheet, modified);
+      states.forget(worksheet);
+    },
+    // The backend hands them over once; start-up may ask twice (a development build runs effects twice).
+    takeMovedWorksheets: () =>
+      (movedWorksheets ??= equavelaApi
+        .takeMovedWorksheets()
+        .then((moved) => moved.map(({ opened, modified }) => ({ opened: states.opened(opened), modified })))),
+    showInOtherWindow: equavelaApi.showInOtherWindow,
+    onShowDocument,
     onFileDrop,
     closeWorksheet: async (worksheet) => {
       states.forget(worksheet);

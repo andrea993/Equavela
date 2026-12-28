@@ -452,6 +452,16 @@ impl<'s> Parser<'s> {
 
     // ----------------------------------------------------------------- targets
 
+    /// The left side of a definition that is not a target, kept as the expression written.
+    fn invalid_target(&mut self, expr: Expr, start: usize) -> Target {
+        Target::new(
+            TargetKind::Invalid {
+                expr: Box::new(expr),
+            },
+            self.span_from(start),
+        )
+    }
+
     fn target(&mut self) -> PResult<Target> {
         if self.at(&Tok::LBrack) {
             return self.destructure();
@@ -814,12 +824,18 @@ impl<'s> Parser<'s> {
             }
         }
         self.restore(saved);
+        let start = self.start();
         let expr = self.expression()?;
-        if self.at(&Tok::LArrow) {
-            return Err(self.err_here(
-                "invalid target of `←` (expected a name, an indexed name, a destructuring matrix \
-                 or a function head)",
-            ));
+        if self.eat(&Tok::LArrow) {
+            // A left side that cannot be defined: the line is kept as written and its
+            // calculation reports the left side.
+            let target = self.invalid_target(expr, start);
+            let rhs = if block && self.at_block_program() {
+                self.block_program()?
+            } else {
+                self.expression()?
+            };
+            return Ok(StmtKind::LocalDef { target, rhs });
         }
         Ok(StmtKind::ExprStmt { expr })
     }
@@ -1694,6 +1710,15 @@ impl<'s> Parser<'s> {
         }
         self.restore(saved);
         let first = self.expression()?;
+        if self.eat(&Tok::LArrow) {
+            let target = self.invalid_target(first, start);
+            let value = self.expression()?;
+            return Ok(Arg::InlineDef {
+                target,
+                value,
+                span: self.span_from(start),
+            });
+        }
         if !self.at(&Tok::DotDot) {
             return Ok(Arg::Expr { expr: first });
         }
@@ -1810,7 +1835,20 @@ impl<'s> Parser<'s> {
                 }
                 self.restore(inner);
                 let e = self.with_brackets(|p| {
+                    let inner_start = p.start();
                     let e = p.expression()?;
+                    if p.eat(&Tok::LArrow) {
+                        let target = p.invalid_target(e, inner_start);
+                        let value = p.expression()?;
+                        p.expect(Tok::RParen, "`)`")?;
+                        return Ok(Expr::new(
+                            ExprKind::InlineDef {
+                                target,
+                                value: Box::new(value),
+                            },
+                            p.span_from(inner_start),
+                        ));
+                    }
                     if p.at(&Tok::DotDot) || p.at(&Tok::Comma) && p.peek_n(2).tok == Tok::DotDot {
                         return Err(p.err_here("a range cannot be written inside parentheses"));
                     }
