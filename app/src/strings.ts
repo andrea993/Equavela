@@ -711,6 +711,8 @@ export const S = {
     menu: "Document tab",
     showInFolder: "Show in folder",
     copyPath: "Copy path",
+    moveToNewWindow: "Move to New Window",
+    moveFailed: (message: string) => `Could not move the worksheet to a new window: ${message}`,
     revealFailed: (message: string) => `Could not open the file manager: ${message}`,
     label: "Open worksheets",
     close: "Close",

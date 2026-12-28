@@ -973,6 +973,17 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     startKernel,
     initialWorksheet: async () => options.opened?.root ?? "/demo/demo.eqv",
     takeOpenRequests: async () => openRequests.splice(0),
+    // The mock has one window.
+    isFirstWindow: () => true,
+    newWindow: async () => {
+      throw new Error("the browser preview has one window");
+    },
+    moveToNewWindow: async () => {
+      throw new Error("the browser preview has one window");
+    },
+    takeMovedWorksheets: async () => [],
+    showInOtherWindow: async () => false,
+    onShowDocument: async () => () => undefined,
     onOpenRequest: async (handler) => {
       openRequestHandlers.add(handler);
       return () => openRequestHandlers.delete(handler);

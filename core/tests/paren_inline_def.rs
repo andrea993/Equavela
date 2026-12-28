@@ -123,7 +123,6 @@ fn a_definition_is_an_operand_only_in_parentheses() {
         "6 / z ← 3",
         "x := z ← 3",
         "(a + b) ← 1",
-        "(f(x) ← 1)",
         "(z ← )",
         "()",
     ] {
@@ -132,6 +131,9 @@ fn a_definition_is_an_operand_only_in_parentheses() {
             "`{text}` must not parse as a statement"
         );
     }
+    // A parenthesised definition whose left side cannot be defined is kept as written.
+    let kept = parse_statement("(f(x) ← 1)").expect("kept as written");
+    assert!(format!("{kept:?}").contains("Invalid"), "{kept:?}");
     // Normalization wraps a bare node a hand-built AST may hold (N11), so every printed
     // definition of an operand keeps its pair.
     let mut bare = Expr::synth(ExprKind::Div {

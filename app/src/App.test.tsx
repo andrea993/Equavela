@@ -2320,7 +2320,7 @@ describe("worksheet window (mock backend)", () => {
     expect(region("__new")?.querySelector(".call")).not.toBeNull();
   });
 
-  it("Tab still moves on when the suggestion list holds more than one candidate", async () => {
+  it("Tab accepts the highlighted suggestion, the first of a longer list", async () => {
     await openDemo();
     const key = (k: string, code: string) => fireEvent.keyDown(window, { key: k, code });
     key("x", "KeyX");
@@ -2331,10 +2331,11 @@ describe("worksheet window (mock backend)", () => {
     await waitFor(() => expect(region("__new")?.textContent).toContain("s"));
     key("i", "KeyI"); // `sin`, `sign`, `sinh`, `size`, ... : more than one candidate
     await waitFor(() => expect(region("__new")?.textContent).toContain("si"));
+    const first = document.querySelector(".autocomplete [aria-selected=true], .autocomplete .selected, .autocomplete li")?.textContent ?? "";
     await act(async () => key("Tab", "Tab"));
-    // Tab moved to the next placeholder instead of picking one of the candidates.
-    expect(region("__new")?.textContent).not.toContain("sin(");
-    expect(region("__new")?.textContent).not.toContain("sign(");
+    // Tab took the first, highlighted candidate without any arrow.
+    await waitFor(() => expect(region("__new")?.textContent).toMatch(/si[a-z]+/));
+    if (first) expect(region("__new")?.textContent).toContain(first.match(/^[A-Za-z_]+/)?.[0] ?? "si");
   });
 
   it("Tab moves to the next placeholder when no suggestion was chosen with the arrows", async () => {
@@ -3518,6 +3519,115 @@ describe("autosave and recovery", () => {
       await act(async () => backend.forwardLaunch(["/w/foreign.eqv"]));
       await waitFor(() => expect(hook.result.current.state.message).not.toBeNull());
       expect(hook.result.current.state.docs.length).toBe(docs);
+    });
+  });
+
+  describe("several windows", () => {
+    it("a new window starts with one untitled worksheet and neither the command-line file nor the backups", async () => {
+      const backend = createMockBackend({ fast: true });
+      vi.spyOn(backend, "isFirstWindow").mockReturnValue(false);
+      const initial = vi.spyOn(backend, "initialWorksheet");
+      const pending = vi.spyOn(backend, "pendingRecoveries");
+      const { hook } = await started(backend);
+      expect(initial).not.toHaveBeenCalled();
+      expect(pending).not.toHaveBeenCalled();
+      expect(hook.result.current.state.docs.map((d) => d.name)).toEqual(["Untitled-1"]);
+    });
+
+    it("a window made for a moved worksheet shows it as it was, without a new worksheet or a calculation", async () => {
+      const source = createMockBackend({ fast: true });
+      const opened = await source.newWorksheet();
+      const backend = createMockBackend({ fast: true });
+      vi.spyOn(backend, "takeMovedWorksheets").mockResolvedValue([{ opened, modified: true }]);
+      const create = vi.spyOn(backend, "newWorksheet");
+      const calculate = vi.spyOn(backend, "recalculate");
+      const { hook } = await started(backend);
+      expect(create).not.toHaveBeenCalled();
+      expect(calculate).not.toHaveBeenCalled();
+      const docs = hook.result.current.state.docs;
+      expect(docs.map((d) => d.id)).toEqual([opened.id]);
+      expect(docs[0].edits).not.toBe(docs[0].savedEdits);
+    });
+
+    it("a worksheet another window shows opens nothing here and reports nothing", async () => {
+      const { backend, hook } = await started();
+      vi.spyOn(backend, "showInOtherWindow").mockResolvedValue(true);
+      const recovery = vi.spyOn(backend, "recoveryFor");
+      const open = vi.spyOn(backend, "openWorksheet");
+      const docs = hook.result.current.state.docs.length;
+      let result = true;
+      await act(async () => {
+        result = await hook.result.current.actions.open("/w/elsewhere.eqv");
+      });
+      expect(result).toBe(false);
+      expect(recovery).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+      expect(hook.result.current.state.docs.length).toBe(docs);
+      expect(hook.result.current.state.message).toBeNull();
+    });
+
+    it("a refusal because another window shows the worksheet is not an error message", async () => {
+      const { backend, hook } = await started();
+      vi.spyOn(backend, "openWorksheet").mockRejectedValue({ kind: "open_in_other_window", message: "window-2" });
+      await act(async () => {
+        await hook.result.current.actions.open("/w/raced.eqv");
+      });
+      expect(hook.result.current.state.message).toBeNull();
+    });
+
+    it("another window asking for a worksheet shown here brings its tab to the front", async () => {
+      const backend = createMockBackend({ fast: true });
+      let show: ((request: { path?: string }) => void) | null = null;
+      vi.spyOn(backend, "onShowDocument").mockImplementation(async (handler) => {
+        show = handler;
+        return () => undefined;
+      });
+      const { hook } = await started(backend);
+      await act(async () => {
+        await hook.result.current.actions.create();
+      });
+      const demo = hook.result.current.state.docs[0];
+      expect(hook.result.current.state.activeId).not.toBe(demo.id);
+      act(() => show!({ path: demo.root }));
+      expect(hook.result.current.state.activeId).toBe(demo.id);
+    });
+
+    it("Move to New Window hands the worksheet over with its modified mark and drops its tab", async () => {
+      const { backend, hook } = await started();
+      await act(async () => {
+        await hook.result.current.actions.create();
+      });
+      const [first, second] = hook.result.current.state.docs;
+      await act(async () => {
+        await hook.result.current.actions.addRegion("plot");
+      });
+      const move = vi.spyOn(backend, "moveToNewWindow").mockResolvedValue();
+      const close = vi.spyOn(backend, "closeWorksheet");
+      await act(async () => {
+        await hook.result.current.actions.moveToNewWindow(second.id);
+      });
+      expect(move).toHaveBeenCalledWith(second.id, true);
+      expect(close).not.toHaveBeenCalled();
+      expect(hook.result.current.state.docs.map((d) => d.id)).toEqual([first.id]);
+      // a window's only worksheet stays.
+      await act(async () => {
+        await hook.result.current.actions.moveToNewWindow(first.id);
+      });
+      expect(move).toHaveBeenCalledTimes(1);
+    });
+
+    it("a failed move keeps the tab and says why", async () => {
+      const { backend, hook } = await started();
+      await act(async () => {
+        await hook.result.current.actions.create();
+      });
+      const docs = hook.result.current.state.docs.length;
+      vi.spyOn(backend, "moveToNewWindow").mockRejectedValue(new Error("no window"));
+      await act(async () => {
+        await hook.result.current.actions.moveToNewWindow(hook.result.current.state.docs[1].id);
+      });
+      expect(hook.result.current.state.docs.length).toBe(docs);
+      expect(hook.result.current.state.message).toMatch(/^Could not move the worksheet to a new window/);
     });
   });
 

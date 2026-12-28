@@ -159,6 +159,29 @@ end
     @test M[1, 1] == 1.0
 end
 
+@testset "a vector of indices selects rows and columns" begin
+    M = eq_matrix(3, 3, 1, 2, 3, 4, 5, 6, 7, 8, 9)
+    # the rows or columns the vector names, in its order; a row vector works as a column one
+    @test eq_row(M, eq_vec(2, 0)) == [7.0 8.0 9.0; 1.0 2.0 3.0]
+    @test eq_col(M, eq_vec(0, 2)) == reshape([1.0, 4.0, 7.0, 3.0, 6.0, 9.0], 3, 2)
+    @test eq_col(M, eq_rowvec(2, 2)) == reshape([3.0, 6.0, 9.0, 3.0, 6.0, 9.0], 3, 2)
+    # one element keeps the shape of the operator
+    @test eq_row(M, eq_vec(1)) == [4.0 5.0 6.0]
+    @test eq_col(M, eq_vec(1)) == eq_vec(2, 5, 8)
+    # every element is an index: a bad one is the operator's error
+    @test_throws EqError eq_col(M, eq_vec(0, 3))
+    @test_throws EqError eq_row(M, eq_vec(0.5))
+    @test_throws EqError eq_row(M, eq_vec(0.0u"m"))
+    @test_throws EqError eq_col(M, eq_matrix(2, 2, 0, 1, 1, 0))   # a matrix is not a list of indices
+    with_origin(1) do
+        @test eq_col(M, eq_vec(3, 1)) == reshape([3.0, 6.0, 9.0, 1.0, 4.0, 7.0], 3, 2)
+    end
+    # the array is copied
+    selected = eq_row(M, eq_vec(0))
+    selected[1, 1] = 99.0
+    @test M[1, 1] == 1.0
+end
+
 @testset "factorial" begin
     @test eq_factorial(0) === 1.0
     @test eq_factorial(5.0) === 120.0

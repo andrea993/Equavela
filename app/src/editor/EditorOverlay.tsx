@@ -283,7 +283,11 @@ export function EditorOverlay({
                 onCompletion?.(completion);
               }}
             >
-              <span className="completion-name">{completion.name}</span>
+              <span className="completion-name">
+                {completion.segments
+                  ? completion.segments.map((part, i) => (part.subscript ? <sub key={i}>{part.text}</sub> : <span key={i}>{part.text}</span>))
+                  : completion.name}
+              </span>
               <span className="completion-detail">
                 {completion.detail ?? S.editor.autocomplete[completion.kind]}
               </span>

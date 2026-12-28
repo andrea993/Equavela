@@ -118,6 +118,21 @@ describe("built-ins written with a literal subscript", () => {
     expect(nameAction("READ_IMAGE")).toEqual({ kind: "text", text: "READ_IMAGE" });
   });
 
+  it("a worksheet name with a literal subscript is offered and inserted with its subscript", () => {
+    const all = completionCatalog(new Set(["Fx_max", "σ_{adm}"]));
+    const typed = typeText(initialState(), "Fx");
+    const offered = completions(typed, all).find((x) => x.name === "Fx_max");
+    expect(offered?.segments).toEqual([{ text: "Fx", subscript: false }, { text: "max", subscript: true }]);
+    const accepted = acceptCompletion(typed, offered!);
+    expect(segments(accepted)).toEqual([{ text: "Fx", subscript: false }, { text: "max", subscript: true }]);
+    expect(accepted.past.length).toBe(typed.past.length + 1);
+    // The braced form of the linear text is the same subscript.
+    const sigma = all.find((x) => x.name === "σ_{adm}");
+    expect(sigma?.segments).toEqual([{ text: "σ", subscript: false }, { text: "adm", subscript: true }]);
+    // A built-in whose name holds `_` as a character keeps it.
+    expect(all.find((x) => x.name === "READ_IMAGE")?.segments).toBeUndefined();
+  });
+
   it("accepting the completion types the subscript", () => {
     const typed = typeText(initialState(), "δ");
     const accepted = acceptCompletion({ ...typed }, { name: "δ_ℤ", kind: "builtin" });

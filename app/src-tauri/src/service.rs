@@ -73,6 +73,16 @@ use std::sync::{Arc, Mutex, MutexGuard};
 pub const EVENT_KERNEL_STATUS: &str = "kernel-status";
 pub const EVENT_WORKSHEET: &str = "worksheet-event";
 pub const EVENT_KERNEL_ACTIVITY: &str = "kernel-activity";
+/// The label of the first window, the one the application starts with.
+pub const MAIN_WINDOW: &str = "main";
+/// The error kind of opening a worksheet or a project another window already shows.
+pub const OPEN_IN_OTHER_WINDOW: &str = "open_in_other_window";
+
+thread_local! {
+    /// The window a command came from, while the service runs it on this thread
+    /// (`Service::in_window`); the worksheets and the project it opens belong to that window.
+    static OPENING_WINDOW: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
 // The core creation API requires callers in this process to serialize publication.
 static PROJECT_CREATION: Mutex<()> = Mutex::new(());
 static PROJECT_TEXT_RECOVERY: Mutex<()> = Mutex::new(());
@@ -1001,6 +1011,8 @@ impl SentState {
 struct OpenWorksheet {
     /// The root document (fixed for the life of the session; Save As starts a new one).
     root: DocumentId,
+    /// The label of the window that shows the worksheet; its events go only there.
+    window: Mutex<String>,
     /// The key of the kernel of the worksheet's environment.
     kernel_key: Mutex<PathBuf>,
     session: Mutex<WorksheetSession>,
@@ -1330,6 +1342,8 @@ pub struct Service {
     /// One kernel per Julia environment in use, by kernel key.
     kernels: Mutex<HashMap<PathBuf, EnvironmentKernel>>,
     worksheets: Mutex<HashMap<String, Arc<OpenWorksheet>>>,
+    /// The window that shows each open project, by canonical project folder.
+    project_windows: Mutex<HashMap<PathBuf, String>>,
     next_id: AtomicU64,
     switch_plans: Mutex<HashMap<String, EnvironmentSwitchPlan>>,
     /// Where recovery files of worksheets without a file live; none: no recovery for them.
@@ -1379,6 +1393,7 @@ impl Service {
             kernel_config: Mutex::new(None),
             kernels: Mutex::new(HashMap::new()),
             worksheets: Mutex::new(HashMap::new()),
+            project_windows: Mutex::new(HashMap::new()),
             next_id: AtomicU64::new(1),
             switch_plans: Mutex::new(HashMap::new()),
             recovery_dir: Mutex::new(None),
@@ -1737,9 +1752,13 @@ impl Service {
                 equavela_core::worksheet_file::document_id_for_path(&destination.join(&path))?;
             self.remember_trust(file.as_str(), true);
         }
-        // the converted worksheet takes the old tab's place in front.
-        let mut opened = self.open_project(destination)?;
-        opened.worksheet = Some(self.open_worksheet(&destination.join(&path))?);
+        // the converted worksheet takes the old tab's place in front, in its window.
+        let window = self.window_of(id).unwrap_or_else(Self::opening_window);
+        let mut opened = Self::in_window(&window, || self.open_project(destination))?;
+        let converted = destination.join(&path);
+        opened.worksheet = Some(Self::in_window(&window, || {
+            self.open_worksheet(&converted)
+        })?);
         let _ = self.close_worksheet(id);
         Ok(opened)
     }
@@ -1784,10 +1803,11 @@ impl Service {
                 let to_id = equavela_core::worksheet_file::document_id_for_path(to)?;
                 self.remember_trust(to_id.as_str(), true);
             }
+            let window = self.window_of(&id).unwrap_or_else(Self::opening_window);
             let _ = self.close_worksheet(&id);
             replaced.push(ReplacedWorksheet {
                 id,
-                opened: self.open_worksheet(to)?,
+                opened: Self::in_window(&window, || self.open_worksheet(to))?,
             });
         }
         Ok(replaced)
@@ -3360,6 +3380,7 @@ impl Service {
             .map_err(|error| CommandError::new("load", error))?;
         let loaded = load_project_directory(root)
             .map_err(|error| CommandError::new("load", error.to_string()))?;
+        self.claim_project(&loaded.root)?;
         Ok(OpenedProject {
             root: slash_path(&loaded.root),
             manifest: loaded.manifest,
@@ -3383,6 +3404,11 @@ impl Service {
 
     /// Loads a worksheet file (and its includes). The kernel is started in the background.
     pub fn open_worksheet(self: &Arc<Self>, path: &Path) -> Result<OpenedWorksheet, CommandError> {
+        if let Some((window, _)) = self.window_showing(path) {
+            if window != Self::opening_window() {
+                return Err(CommandError::new(OPEN_IN_OTHER_WINDOW, window));
+            }
+        }
         let _project_guard = Self::guard_path(path)?;
         crate::project_trash::recover_for_path(path).map_err(Self::project_error)?;
         if is_document_archive(path) {
@@ -3613,6 +3639,7 @@ impl Service {
         };
         let worksheet = Arc::new(OpenWorksheet {
             root,
+            window: Mutex::new(Self::opening_window()),
             kernel_key: Mutex::new(key),
             interrupt: Mutex::new(session.interrupt_handle()),
             results,
@@ -3763,6 +3790,16 @@ impl Service {
     /// Relative include paths are rewritten to keep pointing at the same files. The old session
     /// is closed; the returned worksheet replaces it.
     pub fn save_worksheet_as(
+        self: &Arc<Self>,
+        id: &str,
+        path: &Path,
+    ) -> Result<SavedWorksheet, CommandError> {
+        // The worksheet reopened under the new name stays in the window of the one it replaces.
+        let window = self.window_of(id).unwrap_or_else(Self::opening_window);
+        Self::in_window(&window, || self.save_worksheet_as_here(id, path))
+    }
+
+    fn save_worksheet_as_here(
         self: &Arc<Self>,
         id: &str,
         path: &Path,
@@ -6444,6 +6481,109 @@ impl Service {
         Ok(guard)
     }
 
+    // ---- windows --------------------------------------------------------------------------
+
+    /// Runs `f` for a command of the window `label`: what it opens belongs to that window.
+    pub fn in_window<T>(label: &str, f: impl FnOnce() -> T) -> T {
+        let previous = OPENING_WINDOW.with(|cell| cell.replace(Some(label.to_owned())));
+        let result = f();
+        OPENING_WINDOW.with(|cell| *cell.borrow_mut() = previous);
+        result
+    }
+
+    /// The window of the command running on this thread; the first window outside one.
+    fn opening_window() -> String {
+        OPENING_WINDOW
+            .with(|cell| cell.borrow().clone())
+            .unwrap_or_else(|| MAIN_WINDOW.to_owned())
+    }
+
+    /// The window that shows an open worksheet.
+    pub fn window_of(&self, id: &str) -> Option<String> {
+        lock(&self.worksheets)
+            .get(id)
+            .map(|open| lock(&open.window).clone())
+    }
+
+    /// The window and the session that show the worksheet file `path`, if one is open.
+    pub fn window_showing(&self, path: &Path) -> Option<(String, String)> {
+        let root = equavela_core::worksheet_file::document_id_for_path(path).ok()?;
+        lock(&self.worksheets)
+            .iter()
+            .find(|(_, open)| open.root == root)
+            .map(|(id, open)| (lock(&open.window).clone(), id.clone()))
+    }
+
+    /// The window that shows the project in the folder `root`, if one does.
+    pub fn project_window(&self, root: &Path) -> Option<String> {
+        let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        lock(&self.project_windows).get(&key).cloned()
+    }
+
+    /// The project in `root` becomes the one of the window running the command; that window
+    /// leaves the project it showed. Refused when another window shows it.
+    fn claim_project(&self, root: &Path) -> Result<(), CommandError> {
+        let key = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        let window = Self::opening_window();
+        let mut projects = lock(&self.project_windows);
+        if let Some(owner) = projects.get(&key) {
+            if *owner != window {
+                return Err(CommandError::new(OPEN_IN_OTHER_WINDOW, owner.clone()));
+            }
+        }
+        projects.retain(|_, owner| *owner != window);
+        projects.insert(key, window);
+        Ok(())
+    }
+
+    /// Moves the open worksheet `id` to the window `label`, with its edits, its undo history and
+    /// its results: from now on its events go there. The new window starts from the returned state
+    /// (a new revision, as after a snapshot); `texts` is empty, the regions are in `view`.
+    pub fn move_to_window(&self, id: &str, label: &str) -> Result<OpenedWorksheet, CommandError> {
+        let worksheet = self.worksheet(id)?;
+        let session = lock(&worksheet.session);
+        let view = session
+            .view(session.root())
+            .expect("the root document is loaded");
+        let regions = worksheet.results.snapshot();
+        let mut sent = lock(&worksheet.sent);
+        let state = SentState::capture(sent.revision + 1, &view, &regions);
+        let revision = state.revision;
+        *sent = state;
+        *lock(&worksheet.window) = label.to_owned();
+        Ok(OpenedWorksheet {
+            id: id.to_owned(),
+            root: worksheet.root.clone(),
+            regions,
+            texts: Vec::new(),
+            diagnostics: worksheet_diagnostics(&session),
+            view,
+            revision,
+            environment: EnvironmentSummary::of(&session.environment()),
+        })
+    }
+
+    /// A window closed: the worksheets it still shows are closed and its project is free.
+    pub fn close_window(&self, label: &str) {
+        let ids: Vec<String> = lock(&self.worksheets)
+            .iter()
+            .filter(|(_, open)| *lock(&open.window) == label)
+            .map(|(id, _)| id.clone())
+            .collect();
+        for id in ids {
+            let _ = self.close_worksheet(&id);
+        }
+        lock(&self.project_windows).retain(|_, owner| owner != label);
+    }
+
+    /// Sends an event of worksheet `id` to the window that shows it (`window` in the payload).
+    fn emit_worksheet_event(&self, id: &str, mut value: Value) {
+        if let (Some(window), Value::Object(map)) = (self.window_of(id), &mut value) {
+            map.insert("window".into(), Value::String(window));
+        }
+        (self.sink)(EVENT_WORKSHEET, value);
+    }
+
     pub fn close_worksheet(&self, id: &str) -> Result<(), CommandError> {
         let worksheet = lock(&self.worksheets).remove(id).ok_or_else(|| {
             CommandError::new("unknown_worksheet", format!("no open worksheet `{id}`"))
@@ -6616,8 +6756,8 @@ impl Service {
                 }
             };
             if let Err(message) = outcome {
-                (service.sink)(
-                    EVENT_WORKSHEET,
+                service.emit_worksheet_event(
+                    &id,
                     json!({ "worksheet": id, "event": "pass_failed", "message": message }),
                 );
             }
@@ -6658,7 +6798,7 @@ impl Service {
         if let Value::Object(map) = &mut value {
             map.insert("worksheet".into(), Value::String(worksheet.to_owned()));
         }
-        (self.sink)(EVENT_WORKSHEET, value);
+        self.emit_worksheet_event(worksheet, value);
     }
 
     /// The worksheet's Julia environment, its files and its kernel, for the manager.
@@ -9232,6 +9372,129 @@ mod tests {
             .open_worksheet(Path::new("/definitely/not/here.eqv"))
             .unwrap_err();
         assert_eq!(error.kind, "load");
+    }
+
+    #[test]
+    fn a_worksheet_belongs_to_the_window_that_opened_it() {
+        let (service, _events) = service(Some(PathBuf::from("no-such-julia")));
+        let plain = service.new_worksheet().unwrap();
+        assert_eq!(service.window_of(&plain.id).as_deref(), Some(MAIN_WINDOW));
+        let other = Service::in_window("window-2", || service.new_worksheet()).unwrap();
+        assert_eq!(service.window_of(&other.id).as_deref(), Some("window-2"));
+        // Save As reopens the worksheet in the window of the one it replaces, whoever asks.
+        let dir = tempfile::tempdir().unwrap();
+        let saved = service
+            .save_worksheet_as(&other.id, &dir.path().join("moved.eqv"))
+            .unwrap()
+            .opened
+            .unwrap();
+        assert_eq!(service.window_of(&saved.id).as_deref(), Some("window-2"));
+        assert_eq!(service.window_of(&other.id), None);
+    }
+
+    #[test]
+    fn a_worksheet_another_window_shows_is_not_opened_again() {
+        let (service, _events) = service(Some(PathBuf::from("no-such-julia")));
+        let path = write_worksheet("one-window", SHEET);
+        let first = service.open_worksheet(&path).unwrap();
+        let refused = Service::in_window("window-2", || service.open_worksheet(&path)).unwrap_err();
+        assert_eq!(refused.kind, OPEN_IN_OTHER_WINDOW);
+        assert_eq!(
+            service.window_showing(&path),
+            Some((MAIN_WINDOW.to_owned(), first.id.clone()))
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_project_another_window_shows_is_not_opened_again() {
+        let temp = tempfile::tempdir().unwrap();
+        let (service, _events) = service(Some(PathBuf::from("no-such-julia")));
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        let a = "11111111-1111-4111-8111-111111111111";
+        let b = "22222222-2222-4222-8222-222222222222";
+        service.new_project(&first, "First", a, b).unwrap();
+        let refused = Service::in_window("window-2", || service.open_project(&first)).unwrap_err();
+        assert_eq!(refused.kind, OPEN_IN_OTHER_WINDOW);
+        // A window holds one project: opening another one there leaves the first free.
+        let c = "33333333-3333-4333-8333-333333333333";
+        let d = "44444444-4444-4444-8444-444444444444";
+        service.new_project(&second, "Second", c, d).unwrap();
+        assert!(Service::in_window("window-2", || service.open_project(&first)).is_ok());
+    }
+
+    #[test]
+    fn closing_a_window_closes_its_worksheets_and_frees_its_project() {
+        let temp = tempfile::tempdir().unwrap();
+        let (service, _events) = service(Some(PathBuf::from("no-such-julia")));
+        let project = temp.path().join("project");
+        let a = "11111111-1111-4111-8111-111111111111";
+        let b = "22222222-2222-4222-8222-222222222222";
+        let kept = service.new_worksheet().unwrap();
+        let closed = Service::in_window("window-2", || {
+            service.new_project(&project, "P", a, b).unwrap();
+            service.new_worksheet()
+        })
+        .unwrap();
+        service.close_window("window-2");
+        assert!(service.worksheet(&closed.id).is_err());
+        assert!(service.worksheet(&kept.id).is_ok());
+        assert!(service.open_project(&project).is_ok());
+    }
+
+    #[test]
+    fn a_worksheet_moves_to_another_window_with_its_edits_and_history() {
+        let (service, events) = service(Some(PathBuf::from("no-such-julia")));
+        let opened = service.new_worksheet().unwrap();
+        service
+            .add_region(&opened.id, "math", 1, 0.0, 90.0, Some("a := 2"))
+            .unwrap();
+        let moved = service.move_to_window(&opened.id, "window-3").unwrap();
+        assert_eq!(moved.id, opened.id);
+        assert_eq!(moved.view.regions.len(), opened.view.regions.len() + 1);
+        assert!(moved.revision > opened.revision);
+        assert_eq!(service.window_of(&opened.id).as_deref(), Some("window-3"));
+        // the history came along: undo removes the region added in the first window.
+        let undone = service.undo(&opened.id).unwrap();
+        assert!(undone.revision > moved.revision);
+        assert_eq!(
+            service.view(&opened.id).unwrap().regions.len(),
+            opened.view.regions.len()
+        );
+        service.recalculate(&opened.id, false).unwrap();
+        let seen = collect_until(&events, "pass_failed");
+        let last = seen
+            .iter()
+            .rev()
+            .find(|(name, _)| name == EVENT_WORKSHEET)
+            .unwrap();
+        assert_eq!(last.1["window"], "window-3");
+        assert_eq!(
+            service
+                .move_to_window("no-such-id", "window-3")
+                .unwrap_err()
+                .kind,
+            "unknown_worksheet"
+        );
+    }
+
+    #[test]
+    fn worksheet_events_name_their_window_and_kernel_events_none() {
+        let (service, events) = service(Some(PathBuf::from("no-such-julia")));
+        let path = write_worksheet("window-events", SHEET);
+        let opened = Service::in_window("window-2", || service.open_worksheet(&path)).unwrap();
+        service.recalculate(&opened.id, false).unwrap();
+        let seen = collect_until(&events, "pass_failed");
+        for (name, payload) in &seen {
+            if name == EVENT_WORKSHEET {
+                assert_eq!(payload["window"], "window-2", "{payload}");
+            } else {
+                assert!(payload.get("window").is_none(), "{name}: {payload}");
+            }
+        }
+        assert!(seen.iter().any(|(name, _)| name == EVENT_WORKSHEET));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     #[test]

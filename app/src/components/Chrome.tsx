@@ -2,7 +2,7 @@
 // and the dialogs. The chrome is never part
 // of the printed page (rule R1: print CSS hides everything with `.chrome`).
 
-import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type ReactNode, type RefObject } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type MouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { GRID_PT, stepZoom, ZOOM_MAX, ZOOM_MIN } from "../layout/geometry";
 import {
   CUSTOM_SIZE,
@@ -342,6 +342,7 @@ export function DocumentTabs({
   onCloseFile,
   onReveal,
   onCopyPath,
+  onMoveToNewWindow,
   moduleNames = {},
 }: {
   docs: (DocState & { modified: boolean })[];
@@ -356,6 +357,8 @@ export function DocumentTabs({
   /** Show in folder and Copy path of a tab's file. */
   onReveal?: (path: string) => void;
   onCopyPath?: (path: string) => void;
+  /** Move to New Window of a worksheet tab, from its menu or by dragging it out of the window. */
+  onMoveToNewWindow?: (id: string) => void;
   /** the module name of each worksheet tab, shown after its path. */
   moduleNames?: Record<string, string>;
 }) {
@@ -363,7 +366,22 @@ export function DocumentTabs({
   // the full path, shown after the pointer rests on a tab.
   const [tip, setTip] = useState<{ text: string; x: number; y: number } | null>(null);
   const tipTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [menu, setMenu] = useState<{ path: string; close: () => void; x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ path: string; close: () => void; move?: () => void; x: number; y: number } | null>(null);
+  // A window's only worksheet stays in it.
+  const movable = onMoveToNewWindow !== undefined && docs.length > 1;
+  // A worksheet tab released outside the window moves to a new window.
+  const dragOut = (id: string) => ({
+    onPointerDown: (event: ReactPointerEvent<HTMLElement>) => {
+      if (event.button !== 0 || !movable) return;
+      event.currentTarget.setPointerCapture?.(event.pointerId);
+    },
+    onPointerUp: (event: ReactPointerEvent<HTMLElement>) => {
+      if (!movable) return;
+      const outside =
+        event.clientX < 0 || event.clientY < 0 || event.clientX >= window.innerWidth || event.clientY >= window.innerHeight;
+      if (outside) onMoveToNewWindow?.(id);
+    },
+  });
   useEffect(() => () => { if (tipTimer.current) clearTimeout(tipTimer.current); }, []);
   const hover = (path: string, module?: string) => ({
     onPointerEnter: (event: { currentTarget: HTMLElement }) => {
@@ -378,7 +396,7 @@ export function DocumentTabs({
       setTip(null);
     },
   });
-  const openMenu = (path: string, close: () => void) => (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) => {
+  const openMenu = (path: string, close: () => void, move?: () => void) => (event: MouseEvent<HTMLElement> | KeyboardEvent<HTMLElement>) => {
     if ("key" in event && event.key !== "ContextMenu" && !(event.key === "F10" && event.shiftKey)) return;
     event.preventDefault();
     if (tipTimer.current) clearTimeout(tipTimer.current);
@@ -386,7 +404,7 @@ export function DocumentTabs({
     const box = event.currentTarget.getBoundingClientRect();
     const x = "clientX" in event ? event.clientX : box.left;
     const y = "clientY" in event ? event.clientY : box.bottom;
-    setMenu({ path, close, x, y });
+    setMenu({ path, close, move, x, y });
   };
   return (
     <div className="chrome doc-tabs" role="tablist" aria-label={S.documents.label}>
@@ -400,9 +418,10 @@ export function DocumentTabs({
             data-path={doc.root}
             className="doc-tab-name"
             onClick={() => onActivate(doc.id)}
-            onContextMenu={openMenu(doc.root, () => onClose(doc.id))}
-            onKeyDown={openMenu(doc.root, () => onClose(doc.id))}
+            onContextMenu={openMenu(doc.root, () => onClose(doc.id), () => onMoveToNewWindow?.(doc.id))}
+            onKeyDown={openMenu(doc.root, () => onClose(doc.id), () => onMoveToNewWindow?.(doc.id))}
             {...hover(doc.root, moduleNames[doc.id])}
+            {...dragOut(doc.id)}
           >
             {doc.name}
             {doc.modified && <span className="modified" aria-label={S.documents.modified}> *</span>}
@@ -458,6 +477,9 @@ export function DocumentTabs({
           items={[
             { kind: "item", id: "reveal", label: S.documents.showInFolder, disabled: !isFilePath(menu.path) || !onReveal },
             { kind: "item", id: "copy", label: S.documents.copyPath, disabled: !isFilePath(menu.path) || !onCopyPath },
+            ...(menu.move && onMoveToNewWindow
+              ? [{ kind: "item" as const, id: "move", label: S.documents.moveToNewWindow, disabled: !movable }]
+              : []),
             { kind: "separator" },
             { kind: "item", id: "close", label: S.documents.close },
           ]}
@@ -466,6 +488,7 @@ export function DocumentTabs({
             setMenu(null);
             if (id === "reveal") onReveal?.(current.path);
             else if (id === "copy") onCopyPath?.(current.path);
+            else if (id === "move") current.move?.();
             else if (id === "close") current.close();
           }}
           onClose={() => setMenu(null)}

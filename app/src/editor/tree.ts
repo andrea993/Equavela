@@ -608,13 +608,13 @@ export function integralWirePath(root: Node, path: Path): Path | null {
 }
 
 /**
- * The left side of a region's definition: a target, or, when the expression cannot be defined
- * (`a ␣ b := 1`, `x + 1 := 3`), the expression kept as written; the region is then stored and
- * its calculation reports the left side, so leaving it is never refused.
+ * The left side of a definition (`:=`, `≡`, `←`): a target, or, when the expression cannot be
+ * defined (`a ␣ b := 1`, `x + 1 ← 3`), the expression kept as written; the region is then stored
+ * and its calculation reports the left side, so leaving it is never refused.
  */
-function definitionTarget(e: Node): Node {
+function definitionTarget(e: Node, functionHead = true): Node {
   try {
-    return exprToTarget(e, true);
+    return exprToTarget(e, functionHead);
   } catch (error) {
     if (!(error instanceof WireError)) throw error;
     return { type: "Invalid", expr: toWireExpr(e) };
@@ -671,6 +671,8 @@ function binderIdent(v: Node, what: string): Node {
 function toWireExpr(e: Node): Node {
   const out: Record<string, unknown> = {};
   for (const [k, x] of Object.entries(e)) {
+    // The arguments of a call are converted below, where a definition may define a function.
+    if (k === "args" && (e.type === "Call" || e.type === "JuliaCall")) continue;
     if (Array.isArray(x)) out[k] = x.map((item) => (isObject(item) ? toWireAny(item as Node) : item));
     else if (isObject(x) && k !== "name" && k !== "bounds") out[k] = toWireAny(x as Node);
     else if (k === "bounds" && isObject(x)) {
@@ -679,6 +681,12 @@ function toWireExpr(e: Node): Node {
     else out[k] = x;
   }
   switch (e.type) {
+    case "Call":
+    case "JuliaCall":
+      // A definition written as an argument may define a function, `matrix(m, n, f(i, j) ← e)`:
+      // its target may be a function head, unlike a parenthesised definition used as an operand.
+      out.args = (e.args as Node[]).map((arg) => (arg.type === "InlineDef" ? argumentDefinition(arg) : toWireAny(arg)));
+      break;
     case "Sum":
     case "Prod": {
       const what = e.type === "Sum" ? "sum" : "product";
@@ -734,9 +742,9 @@ function toWireAny(n: Node): Node {
     case "LocalDef":
       // A program's local definition may define a function, so its target
       // is a function head like a worksheet definition's.
-      return { type: "LocalDef", target: exprToTarget(n.target, true), rhs: toWireExpr(n.rhs) };
+      return { type: "LocalDef", target: definitionTarget(n.target), rhs: toWireExpr(n.rhs) };
     case "InlineDef":
-      return { type: "InlineDef", target: exprToTarget(n.target, false), value: toWireExpr(n.value) };
+      return { type: "InlineDef", target: definitionTarget(n.target, false), value: toWireExpr(n.value) };
     case "For":
       return {
         type: "For",
@@ -769,8 +777,15 @@ function toWireAny(n: Node): Node {
  * The wire form of a list of call arguments, as `Call` stores them in the editing tree (`Expr`
  * wrappers kept): the clipboard form of a run of arguments.
  */
+/** A definition written as a call argument: its target may be a function head. */
+function argumentDefinition(arg: Node): Node {
+  return { type: "InlineDef", target: definitionTarget(arg.target), value: toWireExpr(arg.value) };
+}
+
 export function toWireArgs(args: Node[]): Node[] {
-  return args.map((arg) => (arg.type === "Expr" ? { type: "Expr", expr: toWireExpr(arg.expr) } : toWireAny(arg)));
+  return args.map((arg) =>
+    arg.type === "Expr" ? { type: "Expr", expr: toWireExpr(arg.expr) } : arg.type === "InlineDef" ? argumentDefinition(arg) : toWireAny(arg),
+  );
 }
 
 /** The editing form of a list of wire call arguments (what `parse_math_args` returns). */

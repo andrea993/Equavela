@@ -127,6 +127,34 @@ function eq_col(matrix, index::EqRange)
 end
 
 """
+The indices a vector of indices holds (a column or a row vector), in its order, each checked
+against `limit`; a matrix is not a list of indices.
+"""
+function _vector_indices(index::AbstractMatrix, limit::Int, what::AbstractString)
+    (size(index, 1) == 1 || size(index, 2) == 1) ||
+        eqerror("the $what operator takes an index, a range or a vector of indices")
+    indices = Vector{Int}(undef, length(index))
+    for (position, value) in enumerate(index)
+        index_value = _julia_index(value)
+        index_value <= limit || eqerror("$what index out of range")
+        indices[position] = index_value
+    end
+    indices
+end
+
+"`M⟪v⟫`: the matrix of the rows whose indices the vector `v` holds, in its order."
+function eq_row(matrix, index::AbstractMatrix)
+    isarr(matrix) || eqerror("the row operator needs a matrix")
+    matrix[_vector_indices(index, size(matrix, 1), "row"), :]
+end
+
+"`M⟨v⟩`: the matrix of the columns whose indices the vector `v` holds, in its order."
+function eq_col(matrix, index::AbstractMatrix)
+    isarr(matrix) || eqerror("the column operator needs a matrix")
+    matrix[:, _vector_indices(index, size(matrix, 2), "column")]
+end
+
+"""
 `v[a..b]`: the column vector of the elements `a..b` of a vector, in the order of the range
 . A range with no values selects nothing: the result
 is the empty array of .

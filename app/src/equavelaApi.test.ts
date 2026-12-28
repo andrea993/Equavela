@@ -186,6 +186,20 @@ describe("events", () => {
     listen.mock.calls[0][1]({ payload: event });
     expect(handler).toHaveBeenCalledWith(event);
   });
+
+  it("listens to the worksheet events of its own window only", async () => {
+    listen.mockResolvedValue(vi.fn());
+    const internals = window as unknown as Record<string, unknown>;
+    internals.__TAURI_INTERNALS__ = {
+      metadata: { currentWindow: { label: "window-2" }, currentWebview: { windowLabel: "window-2", label: "window-2" } },
+    };
+    try {
+      await onWorksheetEvent(vi.fn());
+      expect(listen.mock.calls[0][2]).toEqual({ target: "window-2" });
+    } finally {
+      delete internals.__TAURI_INTERNALS__;
+    }
+  });
 });
 
 describe("applyWorksheetEvent", () => {

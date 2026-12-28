@@ -1170,6 +1170,50 @@ describe.each(["en-US", "it-IT"] as const)("editor on %s", (layout) => {
     expect(run(layout, [named("Tab", { shiftKey: true })], back).focus).toEqual([0, 0]);
   });
 
+  it("Shift+Enter adds the row above a cell when the caret is at its start, below otherwise", () => {
+    let s = insertMatrixSized(initialState(), 2, 1);
+    s = run(layout, [t("a"), named("Tab"), t("b")], s);
+    // At the end of `b`: the row goes below.
+    const below = run(layout, [named("Enter", { shiftKey: true })], s);
+    expect(ast(below)).toBe("(matrix 3×1 a b □)");
+    expect(below.focus).toEqual([0, 2]);
+    // At the start of `b`: the row goes above, the caret in it.
+    const start = run(layout, [named("ArrowLeft")], s);
+    expect(start.focus).toEqual([0, 1]);
+    const above = run(layout, [named("Enter", { shiftKey: true })], start);
+    expect(ast(above)).toBe("(matrix 3×1 a □ b)");
+    expect(above.focus).toEqual([0, 1]);
+    // An empty cell has no start apart from its end: the row goes below.
+    const empty = run(layout, [named("Enter", { shiftKey: true })], below);
+    expect(ast(empty)).toBe("(matrix 4×1 a b □ □)");
+    expect(empty.focus).toEqual([0, 3]);
+  });
+
+  it("a comma in the index of a column or a row makes a stepped range", () => {
+    const column = run(layout, [t("x:M"), ctrl("KeyC", "C", true), t("1,2..10")]);
+    expect(ast(column)).toBe("(:= x (col M (range 1 2 10)))");
+    const row = run(layout, [t("x:M"), ctrl("KeyR", "R", true), t("0,2..4")]);
+    expect(ast(row)).toBe("(:= x (row M (range 0 2 4)))");
+    // In an index the comma still separates the row from the column.
+    expect(ast(run(layout, [t("x:M[1,2..10")]))).toBe("(:= x (index M 1 (range 2 10)))");
+  });
+
+  it("a local function defined in a call argument is stored as a function head", () => {
+    const s = run(layout, [t("A:matrix(2,2,f(m,n)"), charKey("{", layout), t("m+n")]);
+    expect(ast(s)).toBe("(:= A (call matrix 2 2 (← (call f m n) (+ m n))))");
+    const wire = toWire(s.root) as unknown as {
+      rhs: { args: Array<{ type: string; target?: { type: string; params?: unknown[] } }> };
+    };
+    const definition = wire.rhs.args[2];
+    expect(definition.type).toBe("InlineDef");
+    expect(definition.target?.type).toBe("FunctionHead");
+    expect(definition.target?.params).toHaveLength(2);
+    // As a parenthesised operand a function head is still not a target: it is kept as written,
+    // and the calculation reports it.
+    const operand = run(layout, [t("(f(x)"), named("ArrowRight"), charKey("{", layout), t("1")]);
+    expect(JSON.stringify(toWire(operand.root))).toContain('"target":{"type":"Invalid"');
+  });
+
   it("Right after the final cell leaves the matrix to its right", () => {
     const fill = (start: EditorState, digits: string) => [...digits].reduce((x, d) => run(layout, [t(d), named("Tab")], x), start);
     let square = fill(insertMatrixSized(initialState(), 2, 2), "123");
@@ -2367,6 +2411,19 @@ describe("clicks and the wire form", () => {
     expect(wire.target.type).toBe("Invalid");
     expect(wire.target.expr.type).toBe("Add");
     expect(isEmptyStatement(initialState().root)).toBe(true);
+  });
+
+  it("keeps a local definition whose left side cannot be defined, as written", () => {
+    const name = (text: string) => ({ segments: [{ text, subscript: false }], label: null });
+    const sum = { type: "Add", left: { type: "Ident", name: name("x") }, right: { type: "Num", text: "1" } };
+    const three = { type: "Num", text: "3" };
+    const statement = {
+      type: "ExprRegion",
+      expr: { type: "Call", callee: { type: "Ident", name: name("g") }, args: [{ type: "InlineDef", target: sum, value: three }] },
+    };
+    const wire = toWire(statement as never) as unknown as { expr: { args: Array<{ target: { type: string; expr: { type: string } } }> } };
+    expect(wire.expr.args[0].target.type).toBe("Invalid");
+    expect(wire.expr.args[0].target.expr.type).toBe("Add");
   });
 });
 

@@ -14,6 +14,7 @@ pub mod service;
 pub mod settings;
 pub mod snapshot;
 pub mod spell;
+pub mod window_placement;
 
 use equavela_core::session::{
     DefinitionValue, DocumentView, Inspection, KernelStatus, RegionEntry, RegionKey, WarningInfo,
@@ -26,12 +27,253 @@ use service::{
     ImportedWorksheet, MathFontEdit, OpenedProject, OpenedWorksheet, ProjectChange,
     ProjectImageUsage, ProjectTextFile, ProjectTextRecovery, ProjectTextRecoveryListing,
     ProjectTextSaved, RecoveryInfo, RegionMove, SavedWorksheet, Service, WorksheetSnapshot,
+    MAIN_WINDOW, OPEN_IN_OTHER_WINDOW,
 };
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{Emitter, Manager, RunEvent, State};
 
 type Shared<'a> = State<'a, Arc<Service>>;
+
+/// The event that asks a window to show a worksheet or a project it already has open (a command
+/// of another window tried to open it); the payload names it: `{ "path": … }` or `{ "project": … }`.
+const EVENT_SHOW_DOCUMENT: &str = "show-document";
+
+/// The window last in front among the application windows: a launch with files opens them there.
+struct FrontWindow(std::sync::Mutex<String>);
+
+/// Numbers the windows opened after the first one (`window-2`, `window-3`, …).
+static NEXT_WINDOW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(2);
+
+/// Whether `label` is an application window (not the splash or the manual).
+fn is_app_window(label: &str) -> bool {
+    label == MAIN_WINDOW || label.starts_with("window-")
+}
+
+/// Runs a command of `window` on the service: what it opens belongs to that window. When another
+/// window already shows the document, that window comes to the front and is asked to show
+/// `shown`; the command fails with `open_in_other_window`, which the asking window does not report.
+fn in_window<T>(
+    window: &tauri::WebviewWindow,
+    shown: Option<serde_json::Value>,
+    run: impl FnOnce() -> Result<T, CommandError>,
+) -> Result<T, CommandError> {
+    let result = Service::in_window(window.label(), run);
+    if let Err(error) = &result {
+        if error.kind == OPEN_IN_OTHER_WINDOW {
+            let app = window.app_handle();
+            if let Some(owner) = app.get_webview_window(&error.message) {
+                if let Some(payload) = shown {
+                    let _ = app.emit_to(
+                        tauri::EventTarget::webview_window(owner.label()),
+                        EVENT_SHOW_DOCUMENT,
+                        payload,
+                    );
+                }
+                bring_to_front(&owner);
+            }
+        }
+    }
+    result
+}
+
+fn bring_to_front(window: &tauri::WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+}
+
+/// The default inner size of a new window, in logical pixels.
+const WINDOW_SIZE: (f64, f64) = (1280.0, 800.0);
+
+/// Where the application keeps its own files (a test driver gives its own folder).
+fn config_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    match std::env::var_os("EQUAVELA_DRIVER_DATA_DIR") {
+        Some(dir) => Some(PathBuf::from(dir)),
+        None => app.path().app_config_dir().ok(),
+    }
+}
+
+/// The placement of each window as it was when it was asked to close, kept until it is destroyed.
+#[derive(Default)]
+struct ClosingPlacements(
+    std::sync::Mutex<std::collections::HashMap<String, window_placement::Placement>>,
+);
+
+fn placement_of(window: &tauri::Window) -> Option<window_placement::Placement> {
+    let scale = window.scale_factor().ok()?;
+    let position = window.outer_position().ok()?.to_logical::<f64>(scale);
+    let size = window.inner_size().ok()?.to_logical::<f64>(scale);
+    Some(window_placement::Placement {
+        x: position.x,
+        y: position.y,
+        width: size.width,
+        height: size.height,
+    })
+}
+
+/// Worksheets moved to a window that has not taken them yet, by window label.
+#[derive(Default)]
+struct MovedWorksheets(std::sync::Mutex<std::collections::HashMap<String, Vec<MovedWorksheet>>>);
+
+/// A worksheet moved to a new window, with its modified mark.
+#[derive(Clone, serde::Serialize)]
+struct MovedWorksheet {
+    opened: OpenedWorksheet,
+    modified: bool,
+}
+
+fn next_window_label() -> String {
+    format!(
+        "window-{}",
+        NEXT_WINDOW.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    )
+}
+
+/// Opens a new application window with the interface; it shows itself when it has drawn.
+fn open_window(app: &tauri::AppHandle) -> tauri::Result<tauri::WebviewWindow> {
+    open_window_labelled(app, &next_window_label())
+}
+
+fn open_window_labelled(
+    app: &tauri::AppHandle,
+    label: &str,
+) -> tauri::Result<tauri::WebviewWindow> {
+    let saved = config_dir(app).and_then(|dir| window_placement::load(&dir));
+    let front = app
+        .try_state::<FrontWindow>()
+        .map(|front| front.0.lock().expect("front window").clone())
+        .and_then(|label| app.get_webview_window(&label))
+        .and_then(|window| {
+            let scale = window.scale_factor().ok()?;
+            let position = window.outer_position().ok()?.to_logical::<f64>(scale);
+            Some((position.x, position.y))
+        });
+    let monitors = app.available_monitors().unwrap_or_default();
+    let on_screen = |x: f64, y: f64| {
+        monitors.iter().any(|monitor| {
+            let scale = monitor.scale_factor();
+            let origin = monitor.position().to_logical::<f64>(scale);
+            let size = monitor.size().to_logical::<f64>(scale);
+            x >= origin.x
+                && y >= origin.y
+                && x < origin.x + size.width
+                && y < origin.y + size.height
+        })
+    };
+    let (position, (width, height)) = window_placement::place(saved, front, WINDOW_SIZE, on_screen);
+    let mut builder = tauri::WebviewWindowBuilder::new(app, label, tauri::WebviewUrl::default())
+        .title("Equavela")
+        .inner_size(width, height)
+        .visible(false)
+        .devtools(false);
+    if let Some((x, y)) = position {
+        builder = builder.position(x, y);
+    }
+    let window = builder.build()?;
+    #[cfg(windows)]
+    browser_shortcuts::configure(&window)?;
+    if std::env::var_os("EQUAVELA_DRIVER_OFFSCREEN").is_some() {
+        let _ = window.set_focusable(false);
+        let _ = window.set_position(tauri::PhysicalPosition::new(-32000, -32000));
+    }
+    Ok(window)
+}
+
+/// File › New Window: a new application window. Async: on Windows a window built in a synchronous
+/// command waits for the event loop that runs the command, and both stop.
+#[tauri::command]
+async fn new_window(app: tauri::AppHandle) -> Result<(), CommandError> {
+    open_window(&app)
+        .map(|_| ())
+        .map_err(|error| CommandError::internal(error.to_string()))
+}
+
+/// Move to New Window: the worksheet, with its edits, history and results, becomes the only tab of
+/// a new window. `modified` is the worksheet's modified mark, which the new window shows.
+#[tauri::command]
+async fn move_to_new_window(
+    app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
+    service: Shared<'_>,
+    worksheet: String,
+    modified: bool,
+) -> Result<(), CommandError> {
+    let label = next_window_label();
+    let opened = service.inner().move_to_window(&worksheet, &label)?;
+    if let Some(moved) = app.try_state::<MovedWorksheets>() {
+        moved
+            .0
+            .lock()
+            .expect("moved worksheets")
+            .entry(label.clone())
+            .or_default()
+            .push(MovedWorksheet { opened, modified });
+    }
+    if let Err(error) = open_window_labelled(&app, &label) {
+        // the worksheet stays where it was.
+        let _ = service.inner().move_to_window(&worksheet, window.label());
+        if let Some(moved) = app.try_state::<MovedWorksheets>() {
+            moved.0.lock().expect("moved worksheets").remove(&label);
+        }
+        return Err(CommandError::internal(error.to_string()));
+    }
+    Ok(())
+}
+
+/// The worksheets moved to this window, once: a new window shows them instead of a new worksheet.
+#[tauri::command]
+fn take_moved_worksheets(
+    window: tauri::WebviewWindow,
+    moved: State<'_, MovedWorksheets>,
+) -> Vec<MovedWorksheet> {
+    moved
+        .0
+        .lock()
+        .expect("moved worksheets")
+        .remove(window.label())
+        .unwrap_or_default()
+}
+
+/// When another window shows the worksheet `path` (or, with `project`, the project in folder
+/// `path`), that window comes to the front and shows it; true then, and the asking window opens
+/// nothing. A worksheet of this window, or one open nowhere: false.
+#[tauri::command]
+fn show_in_other_window(
+    window: tauri::WebviewWindow,
+    service: Shared<'_>,
+    path: String,
+    project: Option<bool>,
+) -> bool {
+    let project = project.unwrap_or(false);
+    let owner = if project {
+        service.inner().project_window(Path::new(&path))
+    } else {
+        service
+            .inner()
+            .window_showing(Path::new(&path))
+            .map(|(owner, _)| owner)
+    };
+    let Some(owner) = owner.filter(|owner| owner != window.label()) else {
+        return false;
+    };
+    let app = window.app_handle();
+    let Some(target) = app.get_webview_window(&owner) else {
+        return false;
+    };
+    let payload = if project {
+        serde_json::json!({ "project": path })
+    } else {
+        serde_json::json!({ "path": path })
+    };
+    let _ = app.emit_to(
+        tauri::EventTarget::webview_window(&owner),
+        EVENT_SHOW_DOCUMENT,
+        payload,
+    );
+    bring_to_front(&target);
+    true
+}
 
 /// Returns the version of the Rust core linked into the app.
 #[tauri::command]
@@ -63,10 +305,18 @@ async fn open_manual(app: tauri::AppHandle, page: String) -> Result<(), CommandE
     Ok(())
 }
 
-/// The interface has drawn for the first time: show the main window and close the startup splash.
+/// The interface of a window has drawn for the first time: show that window; the first one also
+/// closes the startup splash.
 #[tauri::command]
-fn app_ready(app: tauri::AppHandle) {
-    show_main_window(&app);
+fn app_ready(app: tauri::AppHandle, window: tauri::WebviewWindow) {
+    if window.label() == MAIN_WINDOW {
+        show_main_window(&app);
+    } else {
+        let _ = window.show();
+        if std::env::var_os("EQUAVELA_DRIVER_OFFSCREEN").is_none() {
+            let _ = window.set_focus();
+        }
+    }
 }
 
 /// Shows the main window and closes the splash; harmless when called again.
@@ -124,23 +374,41 @@ fn start_kernel(service: Shared<'_>) {
 /// Loads a worksheet YAML file and the files it includes.
 #[tauri::command]
 async fn open_worksheet(
+    window: tauri::WebviewWindow,
     service: Shared<'_>,
     path: String,
 ) -> Result<OpenedWorksheet, CommandError> {
-    service.inner().open_worksheet(&PathBuf::from(path))
+    let shown = serde_json::json!({ "path": path });
+    in_window(&window, Some(shown), || {
+        service.inner().open_worksheet(&PathBuf::from(&path))
+    })
 }
 
 /// Imports an .mcdx or .xmcd worksheet as a new untitled worksheet (the file is only read).
 #[tauri::command]
-async fn import_mcdx(service: Shared<'_>, path: String) -> Result<ImportedWorksheet, CommandError> {
-    service.inner().import_mcdx(&PathBuf::from(path))
+async fn import_mcdx(
+    window: tauri::WebviewWindow,
+    service: Shared<'_>,
+    path: String,
+) -> Result<ImportedWorksheet, CommandError> {
+    in_window(&window, None, || {
+        service.inner().import_mcdx(&PathBuf::from(path))
+    })
 }
 
 /// Creates an unsaved worksheet (using the configured default template when available).
 #[tauri::command]
 async fn new_worksheet(
     app: tauri::AppHandle,
+    window: tauri::WebviewWindow,
     service: Shared<'_>,
+) -> Result<OpenedWorksheet, CommandError> {
+    in_window(&window, None, || new_worksheet_here(&app, &service))
+}
+
+fn new_worksheet_here(
+    app: &tauri::AppHandle,
+    service: &Shared<'_>,
 ) -> Result<OpenedWorksheet, CommandError> {
     let default_template = app
         .path()
@@ -161,12 +429,15 @@ async fn new_worksheet(
 /// Creates a new untitled worksheet from a template file (`.eqvt` or `.eqv`).
 #[tauri::command]
 async fn new_worksheet_from_template(
+    window: tauri::WebviewWindow,
     service: Shared<'_>,
     path: String,
 ) -> Result<OpenedWorksheet, CommandError> {
-    service
-        .inner()
-        .new_worksheet_from_template(&PathBuf::from(path))
+    in_window(&window, None, || {
+        service
+            .inner()
+            .new_worksheet_from_template(&PathBuf::from(path))
+    })
 }
 
 /// Saves a copy of an open worksheet as a template file (`.eqvt`).
@@ -249,21 +520,25 @@ async fn choose_save_template_path(
 /// Creates a folder project and opens its initial worksheet.
 #[tauri::command]
 async fn new_project(
+    window: tauri::WebviewWindow,
     service: Shared<'_>,
     destination: String,
     name: String,
     project_id: String,
     worksheet_id: String,
 ) -> Result<OpenedProject, CommandError> {
-    service
-        .inner()
-        .new_project(Path::new(&destination), &name, &project_id, &worksheet_id)
+    in_window(&window, None, || {
+        service
+            .inner()
+            .new_project(Path::new(&destination), &name, &project_id, &worksheet_id)
+    })
 }
 
 /// Convert to project: the standalone worksheet becomes the main worksheet of a new
 /// folder project, which opens in its place.
 #[tauri::command]
 async fn convert_to_project(
+    window: tauri::WebviewWindow,
     service: Shared<'_>,
     worksheet: String,
     destination: String,
@@ -271,19 +546,28 @@ async fn convert_to_project(
     project_id: String,
     worksheet_id: String,
 ) -> Result<OpenedProject, CommandError> {
-    service.inner().convert_to_project(
-        &worksheet,
-        Path::new(&destination),
-        &name,
-        &project_id,
-        &worksheet_id,
-    )
+    in_window(&window, None, || {
+        service.inner().convert_to_project(
+            &worksheet,
+            Path::new(&destination),
+            &name,
+            &project_id,
+            &worksheet_id,
+        )
+    })
 }
 
 /// Opens a folder project and its main worksheet.
 #[tauri::command]
-async fn open_project(service: Shared<'_>, root: String) -> Result<OpenedProject, CommandError> {
-    service.inner().open_project(Path::new(&root))
+async fn open_project(
+    window: tauri::WebviewWindow,
+    service: Shared<'_>,
+    root: String,
+) -> Result<OpenedProject, CommandError> {
+    let shown = serde_json::json!({ "project": root });
+    in_window(&window, Some(shown), || {
+        service.inner().open_project(Path::new(&root))
+    })
 }
 
 /// The Julia environment of a worksheet, its files and its kernel.
@@ -543,15 +827,18 @@ async fn project_image_usage(
 /// a new worksheet (opened), Julia file or folder in `folder` (`""`: the root).
 #[tauri::command]
 async fn project_create(
+    window: tauri::WebviewWindow,
     service: Shared<'_>,
     root: String,
     folder: String,
     name: String,
     kind: String,
 ) -> Result<ProjectChange, CommandError> {
-    service
-        .inner()
-        .project_create(Path::new(&root), &folder, &name, &kind)
+    in_window(&window, None, || {
+        service
+            .inner()
+            .project_create(Path::new(&root), &folder, &name, &kind)
+    })
 }
 
 /// renames a file or folder of the project in place.
@@ -1280,14 +1567,17 @@ fn pending_recoveries(service: Shared<'_>) -> Vec<String> {
 /// Opens a recovery file (see `Service::open_recovery`).
 #[tauri::command]
 async fn open_recovery(
+    window: tauri::WebviewWindow,
     service: Shared<'_>,
     recovery: String,
     original: Option<String>,
 ) -> Result<OpenedWorksheet, CommandError> {
     let original = original.map(PathBuf::from);
-    service
-        .inner()
-        .open_recovery(&PathBuf::from(recovery), original.as_deref())
+    in_window(&window, None, || {
+        service
+            .inner()
+            .open_recovery(&PathBuf::from(recovery), original.as_deref())
+    })
 }
 
 /// The folder of the last worksheet chosen in the Open dialog (the start folder when the current
@@ -1682,9 +1972,13 @@ fn set_settings(
     settings::store(&dir, &settings).map_err(CommandError::internal)
 }
 
-/// The worksheet file named on the command line, if any (opened at start-up).
+/// The worksheet file named on the command line, if any (opened at start-up by the first window;
+/// a new window starts without one).
 #[tauri::command]
-fn initial_worksheet() -> Option<String> {
+fn initial_worksheet(window: tauri::WebviewWindow) -> Option<String> {
+    if window.label() != MAIN_WINDOW {
+        return None;
+    }
     std::env::args()
         .skip(1)
         .find(|argument| !argument.starts_with('-') && PathBuf::from(argument).is_file())
@@ -1692,21 +1986,42 @@ fn initial_worksheet() -> Option<String> {
 
 /// Worksheet paths that other launches of the application asked this instance to open.
 #[tauri::command]
-fn take_open_requests(requests: State<'_, OpenRequests>) -> Vec<String> {
-    requests.take()
+fn take_open_requests(
+    window: tauri::WebviewWindow,
+    requests: State<'_, OpenRequests>,
+) -> Vec<String> {
+    requests.take(window.label())
 }
 
-/// A second launch: queue its file arguments, tell the interface, bring the window to the front.
+/// A second launch. Without files it opens a new window; with files it queues them for the
+/// window last in front, tells that window and brings it to the front.
 fn forward_launch(app: &tauri::AppHandle, args: &[String], cwd: &str) {
     let paths = open_request::file_arguments(args.get(1..).unwrap_or_default(), Path::new(cwd));
-    if let Some(requests) = app.try_state::<OpenRequests>() {
-        requests.push(paths);
+    if paths.is_empty() {
+        // Built off the event loop thread, which runs this callback (see `new_window`).
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            if let Err(error) = open_window(&app) {
+                eprintln!("could not open a new window: {error}");
+            }
+        });
+        return;
     }
-    let _ = app.emit(open_request::EVENT_OPEN_REQUEST, ());
-    if let Some(window) = app.get_webview_window("main") {
-        let _ = window.unminimize();
-        let _ = window.show();
-        let _ = window.set_focus();
+    let front = app
+        .try_state::<FrontWindow>()
+        .map(|front| front.0.lock().expect("front window").clone())
+        .filter(|label| app.get_webview_window(label).is_some())
+        .unwrap_or_else(|| MAIN_WINDOW.to_owned());
+    if let Some(requests) = app.try_state::<OpenRequests>() {
+        requests.push(&front, paths);
+    }
+    let _ = app.emit_to(
+        tauri::EventTarget::webview_window(&front),
+        open_request::EVENT_OPEN_REQUEST,
+        (),
+    );
+    if let Some(window) = app.get_webview_window(&front) {
+        bring_to_front(&window);
     }
 }
 
@@ -2448,6 +2763,57 @@ pub fn run() {
     };
     let app = builder
         .manage(OpenRequests::default())
+        .manage(FrontWindow(std::sync::Mutex::new(MAIN_WINDOW.to_owned())))
+        .manage(MovedWorksheets::default())
+        .manage(ClosingPlacements::default())
+        .on_window_event(|window, event| {
+            let label = window.label();
+            if !is_app_window(label) {
+                return;
+            }
+            let app = window.app_handle();
+            match event {
+                tauri::WindowEvent::Focused(true) => {
+                    if let Some(front) = app.try_state::<FrontWindow>() {
+                        *front.0.lock().expect("front window") = label.to_owned();
+                    }
+                }
+                tauri::WindowEvent::CloseRequested { .. } => {
+                    if let (Some(placement), Some(closing)) =
+                        (placement_of(window), app.try_state::<ClosingPlacements>())
+                    {
+                        closing
+                            .0
+                            .lock()
+                            .expect("closing placements")
+                            .insert(label.to_owned(), placement);
+                    }
+                }
+                tauri::WindowEvent::Destroyed => {
+                    if let Some(service) = app.try_state::<Arc<Service>>() {
+                        service.close_window(label);
+                    }
+                    if let Some(moved) = app.try_state::<MovedWorksheets>() {
+                        moved.0.lock().expect("moved worksheets").remove(label);
+                    }
+                    let placement = app.try_state::<ClosingPlacements>().and_then(|closing| {
+                        closing.0.lock().expect("closing placements").remove(label)
+                    });
+                    if let (Some(placement), Some(dir)) = (placement, config_dir(app)) {
+                        let _ = window_placement::store(&dir, placement);
+                    }
+                    // The application ends with its last window, even with the manual still open.
+                    if !app
+                        .webview_windows()
+                        .keys()
+                        .any(|other| other != label && is_app_window(other))
+                    {
+                        app.exit(0);
+                    }
+                }
+                _ => {}
+            }
+        })
         .manage(spell::SpellService::default())
         .setup(|app| {
             #[cfg(windows)]
@@ -2455,8 +2821,18 @@ pub fn run() {
                 browser_shortcuts::configure(&window)?;
             }
             let handle = app.handle().clone();
+            // A worksheet event names the window that shows the worksheet and goes only there;
+            // the other events reach every window.
             let sink: EventSink = Arc::new(move |name, payload| {
-                let _ = handle.emit(name, payload);
+                match payload.get("window").and_then(|window| window.as_str()) {
+                    Some(window) => {
+                        let target = tauri::EventTarget::webview_window(window);
+                        let _ = handle.emit_to(target, name, payload);
+                    }
+                    None => {
+                        let _ = handle.emit(name, payload);
+                    }
+                }
             });
             let inputs = LocationInputs::from_environment(app.path().resource_dir().ok());
             let service = Service::new(sink, inputs);
@@ -2498,6 +2874,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             app_ready,
+            new_window,
+            move_to_new_window,
+            take_moved_worksheets,
+            show_in_other_window,
             open_manual,
             core_version,
             kernel_status,

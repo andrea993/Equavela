@@ -2890,6 +2890,22 @@ fn a_range_on_the_left_side_is_named_in_the_error_of_its_region() {
 }
 
 #[test]
+fn a_local_definition_whose_left_side_cannot_be_defined_is_an_error_of_its_region() {
+    for src in [
+        "f := program\n  x + 1 ← 3\n  x",
+        "y := max(2, x + 1 ← 3)",
+        "y := 2·(x + 1 ← 3)",
+    ] {
+        let region = regions(&[src]).remove(0);
+        let generated = format!("{region:?}");
+        assert!(
+            generated.contains("The left side of a definition must be a name"),
+            "{src}: {generated}"
+        );
+    }
+}
+
+#[test]
 fn a_definition_whose_left_side_cannot_be_defined_is_an_error_of_its_region() {
     let region = regions(&["x + 1 := 3"]).remove(0);
     let generated = format!("{region:?}");

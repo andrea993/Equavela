@@ -2195,15 +2195,17 @@ export default function Workbench({ backend }: { backend: Backend }) {
           setCompletionIndex((index) => (index + delta + suggestions.length) % suggestions.length);
           return;
         }
-        // A single candidate needs no arrow: `identi` + Tab completes `identity`. With a
-        // longer list Tab keeps moving between placeholders, because there the arrows choose.
-        const chosen = completionPicked.current || suggestions.length === 1;
-        if (event.key === "Tab" && !event.shiftKey && suggestions.length > 0 && chosen) {
-          event.preventDefault();
+        // Tab takes the highlighted candidate, the first until the arrows choose another:
+        // `identi` + Tab completes `identity`, `si` + Tab the first function that starts with it.
+        // When taking it changes nothing (the name is already complete), Tab moves on as usual.
+        if (event.key === "Tab" && !event.shiftKey && suggestions.length > 0) {
           const next = acceptCompletion(editor, suggestions[Math.min(completionIndex, suggestions.length - 1)]);
-          liveEditor.current = next;
-          actions.updateEditor(next);
-          return;
+          if (completionPicked.current || JSON.stringify(next.root) !== JSON.stringify(editor.root)) {
+            event.preventDefault();
+            liveEditor.current = next;
+            actions.updateEditor(next);
+            return;
+          }
         }
         // Backspace or Delete on an empty expression removes the region (a new one is simply dropped).
         if ((event.key === "Backspace" || event.key === "Delete") && !event.ctrlKey && !event.altKey && !event.metaKey && !event.shiftKey && isEmptyStatement(editor.root)) {
@@ -2801,6 +2803,7 @@ export default function Workbench({ backend }: { backend: Backend }) {
         onCloseFile={(id) => void actions.closeFile(id)}
         onReveal={(path) => void backend.revealFile(path).catch((error) => actions.notify(S.documents.revealFailed(error?.message ?? String(error)), "error"))}
         onCopyPath={(path) => void writeClipboard(path)}
+        onMoveToNewWindow={backend.mode === "tauri" ? (id) => void actions.moveToNewWindow(id) : undefined}
         moduleNames={moduleNames}
         />
       <EngineStartNotice kernel={kernelOf(state, active)} activity={activityOf(state, active)} />

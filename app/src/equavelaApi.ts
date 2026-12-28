@@ -719,6 +719,23 @@ export const EVENT_KERNEL_STATUS = "kernel-status";
 export const EVENT_KERNEL_ACTIVITY = "kernel-activity";
 export const EVENT_WORKSHEET = "worksheet-event";
 export const EVENT_OPEN_REQUEST = "open-request";
+/** Another window tried to open a document this window shows: show it. */
+export const EVENT_SHOW_DOCUMENT = "show-document";
+
+/** A worksheet moved to this window, with the modified mark it had. */
+export type MovedWorksheet = { opened: OpenedWorksheet; modified: boolean };
+
+/** What another window asked this one to show: a worksheet file or a project folder. */
+export type ShowDocument = { path?: string; project?: string };
+
+/** The label of the first application window. */
+export const MAIN_WINDOW = "main";
+
+/** Whether this is the first application window (outside the desktop shell, always). */
+export function isFirstWindow(): boolean {
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return true;
+  return getCurrentWebview().label === MAIN_WINDOW;
+}
 
 // ---- commands --------------------------------------------------------------------------
 
@@ -977,6 +994,23 @@ export const equavelaApi = {
   /** Paths that other launches of the application asked this instance to open; drains the queue. */
   takeOpenRequests: () => invoke<string[]>("take_open_requests"),
 
+  /** Opens a new application window. */
+  newWindow: () => invoke<void>("new_window"),
+
+  /** Moves a worksheet, with its edits and history, to a new window. */
+  moveToNewWindow: (worksheet: string, modified: boolean) =>
+    invoke<void>("move_to_new_window", { worksheet, modified }),
+
+  /** The worksheets moved to this window, once. */
+  takeMovedWorksheets: () => invoke<MovedWorksheet[]>("take_moved_worksheets"),
+
+  /**
+   * When another window shows the worksheet `path` (with `project`, the project in folder `path`),
+   * that window comes to the front and shows it: true, and this window opens nothing.
+   */
+  showInOtherWindow: (path: string, project = false) =>
+    invoke<boolean>("show_in_other_window", { path, project }),
+
   getView: (worksheet: string) => invoke<DocumentView>("get_view", { worksheet }),
 
   /**
@@ -1210,9 +1244,23 @@ export function onKernelActivity(
   return listen<KernelActivityEvent>(EVENT_KERNEL_ACTIVITY, (event) => handler(event.payload));
 }
 
+/**
+ * Events sent to one window reach only the listeners of that window; events sent to every window
+ * reach them too. Outside the desktop shell there is no window to name.
+ */
+function thisWindow(): { target: string } | undefined {
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return undefined;
+  return { target: getCurrentWebview().label };
+}
+
+/** Another window asked this one to show a document it has open. */
+export function onShowDocument(handler: (request: ShowDocument) => void): Promise<UnlistenFn> {
+  return listen<ShowDocument>(EVENT_SHOW_DOCUMENT, (event) => handler(event.payload), thisWindow());
+}
+
 /** A second launch queued files to open: the handler should call `takeOpenRequests`. */
 export function onOpenRequest(handler: () => void): Promise<UnlistenFn> {
-  return listen<null>(EVENT_OPEN_REQUEST, () => handler());
+  return listen<null>(EVENT_OPEN_REQUEST, () => handler(), thisWindow());
 }
 
 /**
@@ -1232,9 +1280,7 @@ export function onFileDrop(
 export function onWorksheetEvent(
   handler: (event: WorksheetEvent) => void,
 ): Promise<UnlistenFn> {
-  return listen<WorksheetEvent>(EVENT_WORKSHEET, (event) =>
-    handler(event.payload),
-  );
+  return listen<WorksheetEvent>(EVENT_WORKSHEET, (event) => handler(event.payload), thisWindow());
 }
 
 // ---- helpers ---------------------------------------------------------------------------

@@ -644,6 +644,11 @@ export type ImageSource = { path: string } | { file: Blob };
 /** Distance below an inserted image where the next one or the crosshair goes, points. */
 const GRID_BELOW = 12;
 
+/** The error of opening a document another window shows (that window came to the front). */
+export function isOpenInOtherWindow(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { kind?: unknown }).kind === "open_in_other_window";
+}
+
 export function describeError(error: unknown): string {
   if (typeof error === "string") return error;
   if (error && typeof error === "object" && "message" in error) {
@@ -684,6 +689,8 @@ export function useWorkbench(backend: Backend) {
   // state that carries the message has been rendered (`stateRef` still holds the previous one).
   const lastFailure = useRef("");
   const fail = useCallback((text: (message: string) => string, error: unknown) => {
+    // Another window shows the document and has come to the front: nothing failed here.
+    if (isOpenInOtherWindow(error)) return;
     lastFailure.current = text(describeError(error));
     dispatch({ type: "message", text: lastFailure.current });
   }, []);
@@ -1586,9 +1593,10 @@ export function useWorkbench(backend: Backend) {
   /**
    * Commits the region being edited: one committed edit is one undo step in the document
    * (Rust side); the editor's own history is dropped. An emptied region is deleted (a new
-   * one is simply not created). Leaving a region is never refused: math that cannot be stored
-   * (a definition's left side that cannot be defined is stored, and reported by the calculation)
-   * is undone — the region keeps what it had, a new one is not created — and the message says why.
+   * one is simply not created). Leaving a region is never refused: math is stored as written (a
+   * definition's left side that cannot be defined, for `:=`, `≡` or `←`, is stored and reported
+   * by the calculation); only math the document cannot hold is undone — the region keeps what it
+   * had, a new one is not created — and the message says why.
    */
   const commitEditNow = useCallback(async (after?: Crosshair): Promise<boolean> => {
     if (stateRef.current.textEditing) return commitText(after);
@@ -2786,6 +2794,9 @@ export function useWorkbench(backend: Backend) {
       const isImport = /\.(mcdx?|xmcdz?)$/i.test(path);
       const isTemplate = /\.eqvt$/i.test(path);
       try {
+        // A worksheet another window shows comes to the front there; before the recovery question,
+        // which belongs to the window that shows it.
+        if (!isImport && !isTemplate && (await backend.showInOtherWindow(path).catch(() => false))) return false;
         if (isImport) {
           await importFile(path);
           return true;
@@ -2997,6 +3008,7 @@ export function useWorkbench(backend: Backend) {
   }, [autosave, autosaveEnabled, autosaveMs]);
 
   const loadProject = useCallback(async (mode: "new" | "open", path: string, name: string) => {
+    if (mode === "open" && (await backend.showInOtherWindow(path, true).catch(() => false))) return;
     const opened = mode === "new"
       ? await backend.newProject(path, name, crypto.randomUUID(), crypto.randomUUID())
       : await backend.openProject(path);
@@ -3368,6 +3380,29 @@ export function useWorkbench(backend: Backend) {
     [backend],
   );
 
+  /**
+   * Move to New Window: the worksheet leaves this window and becomes the only tab of a new one, with
+   * its edits, history, results and modified mark. A window's only worksheet stays.
+   */
+  const moveToNewWindow = useCallback(
+    async (id: string) => {
+      const state = stateRef.current;
+      if (state.docs.length < 2 || !state.docs.some((d) => d.id === id)) return;
+      if ((state.editing?.docId === id || state.textEditing?.docId === id) && !(await commitEdit())) return;
+      const doc = stateRef.current.docs.find((d) => d.id === id);
+      if (!doc) return;
+      try {
+        await backend.moveToNewWindow(id, doc.edits !== doc.savedEdits);
+      } catch (error) {
+        dispatch({ type: "message", text: S.documents.moveFailed(describeError(error)), level: "error" });
+        return;
+      }
+      dispatch({ type: "closed", id });
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [backend, commitEdit],
+  );
+
   // ---- confirm before close ---------------------------------------------------------
 
   /**
@@ -3583,6 +3618,16 @@ export function useWorkbench(backend: Backend) {
       const paths = await backend.takeOpenRequests().catch(() => [] as string[]);
       for (const path of paths) if (!cancelled) await open(path);
     };
+    // Another window tried to open a worksheet this one shows: its tab comes to the front.
+    track(
+      backend.onShowDocument((request) => {
+        if (!request.path) return;
+        const doc = stateRef.current.docs.find((d) => pathKey(d.root) === pathKey(request.path!));
+        if (!doc) return;
+        setActiveFile(null);
+        dispatch({ type: "activate", id: doc.id });
+      }),
+    );
     track(
       backend.onOpenRequest(() => {
         if (startedUp) void drainOpenRequests();
@@ -3594,15 +3639,22 @@ export function useWorkbench(backend: Backend) {
       .catch(() => undefined);
     (async () => {
       try {
-        const initial = await backend.initialWorksheet();
+        // A window made for worksheets moved out of another one shows them as they were: no new
+        // worksheet, no recalculation.
+        const moved = await backend.takeMovedWorksheets().catch(() => []);
+        if (cancelled) return;
+        for (const { opened, modified } of moved) dispatch({ type: "opened", opened, modified });
+        if (moved.length > 0) return;
+        const first = backend.isFirstWindow();
+        const initial = first ? await backend.initialWorksheet() : null;
         if (cancelled) return;
         let blank: OpenedWorksheet | null = null;
         if (initial) await openFile(initial);
         else adopt((blank = await backend.newWorksheet()));
         if (cancelled) return;
-        // Backups of unsaved worksheets of an earlier run; the empty worksheet made for this
-        // start is then not needed (it is untouched: the question is modal).
-        if ((await recoverUntitled()) && blank) {
+        // Backups of unsaved worksheets of an earlier run, offered by the first window only; the
+        // empty worksheet made for this start is then not needed (it is untouched: the question is modal).
+        if (first && (await recoverUntitled()) && blank) {
           dispatch({ type: "closed", id: blank.id });
           await backend.closeWorksheet(blank.id).catch(() => undefined);
         }
@@ -3711,6 +3763,7 @@ export function useWorkbench(backend: Backend) {
     createFromTemplate,
     saveAsTemplate,
     close,
+    moveToNewWindow,
     requestClose,
     requestCloseAll,
     closeProject,
