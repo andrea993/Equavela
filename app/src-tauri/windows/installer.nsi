@@ -10,7 +10,11 @@ ManifestDPIAwareness PerMonitorV2
   SetCompress off
 !else
   ; Set the compression algorithm. We default to LZMA.
-  SetCompressor /SOLID "{{compression}}"
+  ; Equavela change: not /SOLID. A solid installer holds the whole payload uncompressed in
+  ; makensis's data block, whose size is a 32-bit int: past 2 GiB the build fails with
+  ; "error mmapping file ... is out of range". Without /SOLID the block holds each file
+  ; compressed, so the limit applies to the compressed payload.
+  SetCompressor "{{compression}}"
 !endif
 
 ; Keep above !include to stay ahead of any plugin command

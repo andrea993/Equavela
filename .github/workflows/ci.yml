@@ -49,6 +49,7 @@ jobs:
       - run: node --test scripts/package-files.test.mjs
       - run: node --test scripts/julia-manifests.test.mjs
       - run: node --test scripts/package-linux-tree.test.mjs
+      - run: node --test scripts/windows-installer.test.mjs
       - name: Check Linux worksheet MIME matching
         if: runner.os == 'Linux'
         run: node --test scripts/linux-mime.test.mjs
