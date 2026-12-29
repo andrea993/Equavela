@@ -1198,6 +1198,13 @@ describe.each(["en-US", "it-IT"] as const)("editor on %s", (layout) => {
     expect(ast(run(layout, [t("x:M[1,2..10")]))).toBe("(:= x (index M 1 (range 2 10)))");
   });
 
+  it("a comma in the range of a for loop makes a stepped range", () => {
+    const loop = run(layout, [t("x:"), charKey("]", layout), t("i"), c.for, t("1,5..20")]);
+    expect(ast(loop)).toBe("(:= x (program (for i (range 1 5 20) □) □))");
+    // A comma in a range that is already stepped changes nothing.
+    expect(ast(run(layout, [t(",")], loop))).toBe("(:= x (program (for i (range 1 5 20) □) □))");
+  });
+
   it("a local function defined in a call argument is stored as a function head", () => {
     const s = run(layout, [t("A:matrix(2,2,f(m,n)"), charKey("{", layout), t("m+n")]);
     expect(ast(s)).toBe("(:= A (call matrix 2 2 (← (call f m n) (+ m n))))");

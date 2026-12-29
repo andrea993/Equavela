@@ -1846,6 +1846,12 @@ function comma(s: EditorState): EditorState {
       const range = { type: "Range", first: parent.index, second: ph(), last: ph() };
       return replaceAt(s, pp, { ...parent, index: range }, [1, 1]);
     }
+    // A comma in the range of a for loop: a stepped range `first, second..last`.
+    if (parent.type === "For" && i === 1) {
+      if (parent.source.type === "Range") return s;
+      const range = { type: "Range", first: parent.source, second: ph(), last: ph() };
+      return replaceAt(s, pp, { ...parent, source: range }, [1, 1]);
+    }
     // A comma in a variable of a gradient adds the next variable after it.
     if (parent.type === "Gradient" && i < parent.vars.length) {
       const vars = parent.vars.slice();
