@@ -223,6 +223,7 @@ export function PlotTab({ section = "plot", context, onCommand, onPlotSpec, onPl
             {command("plotStemTrace", C.stemTrace, "┆", allKinds("stems"))}
             {command("plotBarTrace", C.barTrace, "▮", allKinds("bars"))}
             {command("plotStepTrace", C.stepTrace, "⌐", allKinds("steps"))}
+            {command("plotErrorTrace", C.errorTrace, "⌶", allKinds("error_bars"))}
           </div>
         </Group>
         <Group title={S.ribbon.groups.traceStyle}>
@@ -523,6 +524,7 @@ export function PlotTab({ section = "plot", context, onCommand, onPlotSpec, onPl
                   text={settings.unit ?? ""}
                   label={bandLabel(axis, "unit")}
                   onCommit={(text) => onPlotSpec(setAxisUnit(spec, axis, text))}
+                  unitContext
                 />
               </div>
             );

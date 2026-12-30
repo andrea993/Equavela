@@ -1,6 +1,6 @@
 // Palette catalogues. Pure data: every entry says what it
 // does through the same editor commands the keymap uses. An entry that cannot be used
-//  is listed but disabled with the reason.
+// is listed but disabled with the reason.
 
 import { isNameChar, type Command } from "../editor/model";
 import { builtinEntry } from "./builtins";
@@ -81,7 +81,7 @@ export const SYMBOLIC_MODIFIERS = [
   "tanh", "using", "Φ",
 ];
 
-/** the specification 2.2: the Vector/Matrix Functions palette. */
+/** The Vector/Matrix Functions palette. */
 export const MATRIX_FUNCTIONS = [
   "abs", "augment", "Cholesky", "cols", "cond1", "cond2", "conde", "condi", "convolve", "crosscorr",
   "deconvolve", "det", "diag", "eigenvals", "eigenvec", "eigenvecs", "geninv", "genvals", "genvecs",
@@ -89,8 +89,8 @@ export const MATRIX_FUNCTIONS = [
   "lookup", "lsolve", "LU", "match", "matrix", "max", "min", "norm", "norm1", "norm2", "norme", "normi",
   "QR", "rank", "Rank", "rows", "rref", "stack", "submatrix", "svd", "svds", "tr", "vec", "vhlookup",
   "vlookup",
-  // Equavela extension: the reference application's vector sum `Σv` is an operator (Matrix toolbar), not a
-  // function; we name it `vsum`.
+  // Equavela extension: the vector sum `Σv` is an operator (Matrix toolbar); as a function we
+  // name it `vsum`.
   "vsum",
 ];
 

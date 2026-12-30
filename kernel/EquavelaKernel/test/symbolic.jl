@@ -187,7 +187,7 @@ else
                   Dict{String,Any}("type" => "Imag", "text" => "3", "symbol" => "i")
         end
 
-        @testset "special functions use the reference application names and preserve AST results" begin
+        @testset "special functions use the worksheet names and preserve AST results" begin
             x = V("x")
             @test value_expr(run_symbolic(call("Γ", N("3")))) == N("2")
             @test same(value_expr(run_symbolic(call("Γ", N("2"), N("1")))),
@@ -195,14 +195,14 @@ else
             @test same(value_expr(run_symbolic(Add(call("erf", x), call("erfc", x)))), N("1"))
 
             # The SymPy derivative of J₀ is -J₁; both results must return through
-            # the bridge as registered the reference application built-ins, not SymPy-only names.
+            # the bridge as registered worksheet built-ins, not SymPy-only names.
             @test same(value_expr(run_symbolic(deriv("x", call("Jn", N("0"), x)))),
                 Neg(call("Jn", N("1"), x)))
             jac2 = call("Jac", N("2"), N("0"), N("0"), x)
             legendre2 = Div(Sub(Mul(N("3"), Pw(x, N("2"))), N("1")), N("2"))
             @test same(value_expr(run_symbolic(jac2)), legendre2)
 
-            # the reference application's incomplete beta and generalized hypergeometric argument
+            # The worksheet's incomplete beta and generalized hypergeometric argument
             # conventions are retained as symbolic expressions.
             @test same(value_expr(run_symbolic(call("ibeta", N("0.5"), N("1"), N("1")))), N("0.5"))
             @test same(value_expr(run_symbolic(call("fhyper", N("1"), N("1"), N("2"), N("0.5")))),
@@ -761,7 +761,7 @@ else
             result = value_expr(run_symbolic(Mul(Dict{String,Any}("type" => "Imag", "text" => "1", "symbol" => "i"), x);
                 keywords=Any[kw("assume", Eqn(x, V("real"))), kw("rectangular")]))
             @test same(result, Mul(Dict{String,Any}("type" => "Imag", "text" => "1", "symbol" => "i"), x))
-            # without an assumption the variables are real, as the reference application: e^(i·x) is cos(x) + i·sin(x)
+            # without an assumption the variables are real: e^(i·x) is cos(x) + i·sin(x)
             imag1 = Dict{String,Any}("type" => "Imag", "text" => "1", "symbol" => "i")
             result = value_expr(run_symbolic(Pw(V("e"), Mul(imag1, x)); keywords=Any[kw("rectangular")]))
             @test same(result, Add(call("cos", x), Mul(imag1, call("sin", x))))

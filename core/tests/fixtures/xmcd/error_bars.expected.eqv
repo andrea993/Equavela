@@ -1,0 +1,51 @@
+format: equavela-worksheet/3
+page:
+  size: A4
+  margins: {top: 72, right: 54, bottom: 72, left: 54}
+regions:
+  - id: r1
+    page: 1
+    at: [126, 72]
+    plot:
+      version: 1
+      type: xy
+      size: [171.75, 129.75]
+      axes:
+        x: {show_grid: false}
+        y: {show_grid: false}
+        y2: {show_grid: false}
+      traces:
+        - {id: trace-1, x: "t", y: "augment(sin(t), cos(t))", type: error_bars, line: {color: "#ff0000"}, show_in_legend: false}
+  - id: r2
+    page: 1
+    at: [126, 222]
+    plot:
+      version: 1
+      type: xy
+      size: [171.75, 157.5]
+      axes:
+        x: {show_grid: false}
+        y: {show_grid: false}
+        y2: {show_grid: false}
+      traces:
+        - {id: trace-1, x: "t", y: "sin(t)", line: {color: "#ff0000"}, show_in_legend: false}
+        - {id: trace-2, x: "t/2", y: "cos(t)", line: {style: dot, color: "#0000ff"}, show_in_legend: false}
+        - {id: trace-3, x: "t/2", y: "t/10", line: {style: dash, color: "#00ff00"}, show_in_legend: false}
+  - id: r3
+    page: 1
+    at: [126, 552]
+    math: "t := 0..10"
+  - id: r4
+    page: 1
+    at: [126, 582]
+    plot:
+      version: 1
+      type: xy
+      size: [171.75, 129.75]
+      axes:
+        x: {show_grid: false}
+        y: {show_grid: false}
+        y2: {show_grid: false}
+      traces:
+        - {id: trace-1, x: "t", y: "sin(t)", line: {color: "#ff0000"}, show_in_legend: false}
+        - {id: trace-2, x: "t", y: "cos(t)", line: {style: dot, color: "#0000ff"}, show_in_legend: false}

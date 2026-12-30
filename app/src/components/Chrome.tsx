@@ -1910,7 +1910,7 @@ function pageOf(size: string, fields: ReturnType<typeof fieldsOf>, unit: LengthU
   };
 }
 
-/** Ctrl+M: the size of a new matrix (the reference application's Insert Matrix). */
+/** Ctrl+M: the size of a new matrix (Insert Matrix). */
 export function MatrixDialog({ onInsert, onCancel }: { onInsert: (rows: number, cols: number) => void; onCancel: () => void }) {
   const [rows, setRows] = useState(2);
   const [cols, setCols] = useState(2);

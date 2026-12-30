@@ -257,8 +257,9 @@ export function mockPlotFrame(
 ): PlotFrame {
   const { limits, limit_errors } = mockAxisLimits(spec, state);
   const implicit_x = hasImplicitX(spec);
-  // The demo evaluator cannot evaluate worksheet matrix expressions. Avoid drawing invented data.
-  if (spec.type === "contour") {
+  // The demo evaluator cannot evaluate worksheet matrix expressions, which a contour and an XY
+  // error trace need. Avoid drawing invented data.
+  if (spec.type === "contour" || (spec.type === "xy" && spec.traces.some((trace) => trace.type === "error_bars"))) {
     return {
       region_id: regionId,
       state: "pending",
@@ -615,7 +616,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     const kind = project ? "project" : override ? "override" : "shared";
     return { kind, directory, absolute: false, kernel: directory };
   };
-  //  in the mock: no files, a package list per environment directory.
+  // In the mock: no files, a package list per environment directory.
   /**  in the mock: the packages before the last change, and changes left interrupted. */
   const lastChanges = new Map<string, { change: EnvironmentChange; before: string[] | undefined }>();
   const interruptedChanges = new Map<string, EnvironmentChange>();
@@ -1127,7 +1128,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       compatibilities.set(directory, bounds);
       return environmentInfo(id);
     },
-    //  in the mock: an archive is a copy of the project record; no dialogs.
+    // In the mock: an archive is a copy of the project record; no dialogs.
     packProjectArchive: async (root, destination) => {
       const project = projects.get(root.replace(/[\\/]+$/, ""));
       if (!project) throw { message: "Project not found." };
@@ -1181,7 +1182,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       // creating a project opens no worksheet.
       return { ...clone(project), worksheet: null };
     },
-    //  in the mock: an in-memory tree per project; open docs follow it.
+    // In the mock: an in-memory tree per project; open docs follow it.
     projectTree: async (root) => treeChange(mockProject(root)),
     projectCreate: async (root, folder, name, kind) => {
       const project = mockProject(root);
@@ -1229,7 +1230,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       return treeChange(project);
     },
     projectReveal: async () => undefined,
-    //  in the mock: texts kept by path; a version counts the saves.
+    // In the mock: texts kept by path; a version counts the saves.
     projectReadText: async (root, path) => {
       const project = mockProject(root);
       if (!treeOf(project).has(path)) throw { kind: "project", message: `\`${path}\` is not in the project` };
@@ -1279,7 +1280,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     },
     projectImage: async () => "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0MCIgaGVpZ2h0PSIyMCIvPg==",
     projectOpenExternal: async () => undefined,
-    // the specification in the mock: an export's name is its region id, every export is a value.
+    // In the mock, an export's name is its region id, every export is a value.
     projectReferences: async (root) => {
       const manifest = mockProject(root).manifest;
       const api = (project: MockProject): ProjectApiEntry[] =>
@@ -1312,7 +1313,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       };
     },
     revealFile: async () => undefined,
-    //  in the mock: numbers and sums are evaluated, `println` prints, an open block waits.
+    // In the mock: numbers and sums are evaluated, `println` prints, an open block waits.
     terminalOpen: async () => {
       const data = Array.from(new TextEncoder().encode("Julia is unavailable in browser preview.\r\n"));
       return { generation: 1, sequence: data.length, data };
@@ -1341,7 +1342,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
       }
       return kernelKey;
     },
-    //  in the mock: the file name as a Julia identifier (no numbering of clashes).
+    // In the mock: the file name as a Julia identifier (no numbering of clashes).
     worksheetModuleNames: async () => Object.fromEntries([...docs.entries()].map(([id, doc]) => {
       const stem = (doc.root.split(/[\\/]/).pop() ?? "").replace(/\.eqv$/i, "");
       const name = stem.replace(/[^\p{L}\p{N}_]+/gu, "_").replace(/^_+|_+$/g, "") || "sheet";

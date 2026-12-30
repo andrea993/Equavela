@@ -1,4 +1,4 @@
-//  (GitHub ): a paste into an axis expression stays in the edit, and leaving the slot
+// A paste into an axis expression stays in the edit, and leaving the slot
 // commits it. A keyboard paste reads the clipboard through a hidden textarea, so the focus leaves the
 // slot for a moment: that is not leaving the slot.
 

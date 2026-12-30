@@ -1,6 +1,6 @@
 //! Value check of the `.mcdx` import: imports a real worksheet, evaluates it in
-//! the Julia kernel and compares every real or real-matrix result with the value the reference application saved in
-//! the file (`result.xml`, beside `worksheet.xml`). Needs `julia` and `EQUAVELA_MCDX_VALUES=<one .mcdx file>`;
+//! the Julia kernel and compares every real or real-matrix result with the value saved in the
+//! file (`result.xml`, beside `worksheet.xml`). Needs `julia` and `EQUAVELA_MCDX_VALUES=<one .mcdx file>`;
 //! skipped otherwise. The file is only read. `EQUAVELA_MCDX_VALUES_VERBOSE=1` lists every mismatch and
 //! `EQUAVELA_MCDX_VALUES_DUMP=1` prints our value of every region.
 
@@ -344,7 +344,7 @@ fn imported_worksheet_values_match_saved_results() {
             }
             continue;
         };
-        // A unit override: the reference application saves the value in the display unit, `(SI - offset) / divisor`.
+        // A unit override: the file stores the value in the display unit, `(SI - offset) / divisor`.
         let shown = |x: f64| match &state {
             Some(RegionState::Value {
                 display_unit: Some(unit),

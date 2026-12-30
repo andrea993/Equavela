@@ -5,7 +5,7 @@
 //! regions are accepted and skipped. The deterministic writer is `worksheet_writer`;
 //! this reader is
 //! deliberately tolerant of fields it does not know. Version detection and the migrate steps
-//!  live here too.
+//! live here too.
 
 use crate::ast::{JuliaBlock, JuliaImportDecl, Statement, StatementKind};
 use crate::graph::Region;
@@ -136,7 +136,7 @@ const MIGRATIONS: &[MigrateStep] = &[migrate_1_to_2, migrate_2_to_3];
 pub const SOLVE_LINE_STEP: f64 = 28.0;
 
 /// Version 1 to 2: a boxed `solve:` region becomes
-/// the flat regions of a version 15 of the reference application style block, `Given`, one region per constraint, and the call.
+/// the flat regions of a solve block: `Given`, one region per constraint, and the call.
 /// The `Given` region keeps the id of the box; the others are `<id>-c<n>` and `<id>-call`.
 fn migrate_1_to_2(raw: &mut RawFile) -> Result<(), String> {
     let mut used: HashSet<String> = raw.regions.iter().map(|region| region.id.clone()).collect();
@@ -284,8 +284,8 @@ fn reflow_below(
 /// local binding, loop variable or binder of the same statement, can capture keeps its plain text, so the
 /// step never changes a value that the file resolved to a definition. Unit contexts are untouched: a plain
 /// name is a unit in the unit override of an evaluation and in a table column unit in version 3 too.
-/// The importer's pass over its own output: a name the reference application leaves without a label is
-/// not a unit here (the reference application draws it as an ordinary name; only the unit label makes a unit), but when the
+/// The importer's pass over its own output: a name the source worksheet leaves without a label is
+/// not a unit here (it is an ordinary name; only the unit label makes a unit), but when the
 /// worksheet defines the same spelling as an explicit variable (`L@var`) it is that variable. Text with no
 /// such variable comes back unchanged.
 pub(crate) fn rebind_plain_names(text: &str) -> Result<String, String> {

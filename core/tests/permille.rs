@@ -1,5 +1,5 @@
 //! The per mille operator:
-//! a postfix `‰`, the value divided by 1000, built like the reference application's percent.
+//! a postfix `‰`, the value divided by 1000, built like the percent operator.
 
 mod common;
 use common::*;

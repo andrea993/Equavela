@@ -402,7 +402,6 @@ regions:
 
 #[test]
 fn qualified_julia_names_read_print_and_need_no_block() {
-    // the specification .
     let statement = equavela_core::parse_statement("U(x, y) := julia.Tools.Inner.f!").unwrap();
     assert_eq!(
         equavela_core::print_statement(&statement),

@@ -1,5 +1,4 @@
-# Reading OpenDocument spreadsheets with READODS. Spec: the specification section 22.1
-#, .
+# Reading OpenDocument spreadsheets with READODS.
 #
 # The committed fixtures are made by LibreOffice from `fixtures/readods.fods`:
 #

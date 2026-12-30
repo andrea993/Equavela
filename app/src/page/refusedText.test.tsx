@@ -1,4 +1,4 @@
-// the specification : a text the backend refuses never traps the editor. The first Escape tries
+// A text the backend refuses never traps the editor. The first Escape tries
 // to store it and, refused, the message says that Escape discards; the next Escape discards it.
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";

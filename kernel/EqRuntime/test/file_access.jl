@@ -108,19 +108,19 @@ end
 @testset "PRN headers for complex and string matrices (saved .mcdx files)" begin
     mktempdir() do dir
         complexfile = joinpath(dir, "c.prn")
-        write(complexfile, "// Datafile written by the reference application\r\n// 11/08/26 21:06:43\r\n\r\n.MATRIX 0 1 2 2\r\n  0.2356,    0.326  0.8229,  -0.5799  0.0495,   0.6035  0.4209,   0.5066")
+        write(complexfile, "// Datafile written by Equavela\r\n// 11/08/26 21:06:43\r\n\r\n.MATRIX 0 1 2 2\r\n  0.2356,    0.326  0.8229,  -0.5799  0.0495,   0.6035  0.4209,   0.5066")
         @test EqRuntime.eq_READPRN(complexfile) == ComplexF64[0.2356+0.326im 0.8229-0.5799im; 0.0495+0.6035im 0.4209+0.5066im]
         stringfile = joinpath(dir, "s.prn")
-        write(stringfile, "// Datafile written by the reference application\r\n// 11/08/26 21:08:42\r\n\r\n.MATRIX 0 0 2 1\r\n \"ab\" \"cd\"")
+        write(stringfile, "// Datafile written by Equavela\r\n// 11/08/26 21:08:42\r\n\r\n.MATRIX 0 0 2 1\r\n \"ab\" \"cd\"")
         @test EqRuntime.eq_READPRN(stringfile) == reshape(["ab", "cd"], 2, 1)
         for (name, data) in (("c2.prn", ComplexF64[1+2im 5im; 3-4im 6]), ("s2.prn", ["a b" "c"; "d" "e"]))
             path = joinpath(dir, name)
             EqRuntime.eq_WRITEPRN(path, data)
-            @test startswith(read(path, String), "// Datafile written by the reference application\r\n")
+            @test startswith(read(path, String), "// Datafile written by Equavela\r\n")
             @test EqRuntime.eq_READPRN(path) == data
         end
         nestedfile = joinpath(dir, "n.prn")
-        write(nestedfile, "// Datafile written by the reference application\r\n// 11/08/26 21:19:42\r\n\r\n.MATRIX 0 0 1 2\r\n {1,0,2,1} {2,0,3,1}\r\n.MATRIX 1 0 2 1\r\n       1       2\r\n.MATRIX 2 0 3 1\r\n       3       4       5")
+        write(nestedfile, "// Datafile written by Equavela\r\n// 11/08/26 21:19:42\r\n\r\n.MATRIX 0 0 1 2\r\n {1,0,2,1} {2,0,3,1}\r\n.MATRIX 1 0 2 1\r\n       1       2\r\n.MATRIX 2 0 3 1\r\n       3       4       5")
         nested = EqRuntime.eq_READPRN(nestedfile)
         @test size(nested) == (1, 2)
         @test nested[1] == reshape([1.0, 2.0], 2, 1) && nested[2] == reshape([3.0, 4.0, 5.0], 3, 1)
@@ -129,14 +129,14 @@ end
         @test replace(read(written, String), r"// \d\d/.*\r\n" => "//\r\n") == replace(read(nestedfile, String), r"// \d\d/.*\r\n" => "//\r\n")
         @test EqRuntime.eq_READPRN(written) == nested
         mixedfile = joinpath(dir, "m.prn")
-        write(mixedfile, "// Datafile written by the reference application\r\n// 11/08/26 21:30:04\r\n\r\n.MATRIX 0 0 4 1\r\n {1,0,2,2}       5 {2,0,1,1} \"pippo\"\r\n.MATRIX 1 0 2 2\r\n       1       2       3       4\r\n.MATRIX 2 0 1 1\r\n       6")
+        write(mixedfile, "// Datafile written by Equavela\r\n// 11/08/26 21:30:04\r\n\r\n.MATRIX 0 0 4 1\r\n {1,0,2,2}       5 {2,0,1,1} \"pippo\"\r\n.MATRIX 1 0 2 2\r\n       1       2       3       4\r\n.MATRIX 2 0 1 1\r\n       6")
         mixed = EqRuntime.eq_READPRN(mixedfile)
         @test mixed[1] == [1.0 2; 3 4] && mixed[2] == 5 && mixed[3] == [6.0;;] && mixed[4] == "pippo"
         mixedout = joinpath(dir, "m2.prn")
         EqRuntime.eq_WRITEPRN(mixedout, mixed)
         @test replace(read(mixedout, String), r"// \d\d/.*\r\n" => "//\r\n") == replace(read(mixedfile, String), r"// \d\d/.*\r\n" => "//\r\n")
         varfile = joinpath(dir, "v.prn")
-        write(varfile, "// Datafile written by the reference application\r\n// 11/08/26 21:37:22\r\n\r\n.MATRIX 0 1 4 1\r\n {1,1,2,2}       5,   0.3333 {2,0,1,1} \"pippo\"\r\n.MATRIX 1 1 2 2\r\n       1,        3       2,    3.142       3,        6       4,        8\r\n.MATRIX 2 0 1 1\r\n       6")
+        write(varfile, "// Datafile written by Equavela\r\n// 11/08/26 21:37:22\r\n\r\n.MATRIX 0 1 4 1\r\n {1,1,2,2}       5,   0.3333 {2,0,1,1} \"pippo\"\r\n.MATRIX 1 1 2 2\r\n       1,        3       2,    3.142       3,        6       4,        8\r\n.MATRIX 2 0 1 1\r\n       6")
         var = EqRuntime.eq_READPRN(varfile)
         @test var[1] == ComplexF64[1+3im 2+3.142im; 3+6im 4+8im] && var[2] == 5+0.3333im && var[3] == [6.0;;] && var[4] == "pippo"
         varout = joinpath(dir, "v2.prn")

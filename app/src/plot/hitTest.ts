@@ -1,5 +1,5 @@
 // Finding the trace under a click. Plotly puts a transparent drag rectangle
-//  over the traces, so a click never lands on a trace path itself: the trace
+// over the traces, so a click never lands on a trace path itself: the trace
 // has to be found from the click position. A click is on a trace when it is within a few pixels of
 // its line, of one of its markers, or on one of its bars. Pure DOM and geometry, no Plotly API.
 

@@ -17,7 +17,7 @@ export type RibbonContext =
 export type ContextKind = RibbonContext["kind"];
 
 /**
- * : text editing > the matrix caret or a matrix result > one selected plot, area or image
+ * Text editing > the matrix caret or a matrix result > one selected plot, area or image
  * (nothing edited) > none. `matrixResult` is about the caller's matrix target: the region being
  * edited while a math editor is open, else the single selected region.
  */
@@ -76,6 +76,7 @@ export const PLOT_COMMANDS = [
   "plotStemTrace",
   "plotBarTrace",
   "plotStepTrace",
+  "plotErrorTrace",
   "plotLines",
   "plotMarkers",
   "plotLinesMarkers",
@@ -95,7 +96,13 @@ export function presentationTargets(spec: PlotSpec, selectedTraceId: string | nu
 }
 
 const PRESENTATION ={ plotLines: "line", plotMarkers: "markers", plotLinesMarkers: "line+markers" } as const;
-const TRACE_KIND = { plotLineTrace: "lines", plotStemTrace: "stems", plotBarTrace: "bars", plotStepTrace: "steps" } as const;
+const TRACE_KIND = {
+  plotLineTrace: "lines",
+  plotStemTrace: "stems",
+  plotBarTrace: "bars",
+  plotStepTrace: "steps",
+  plotErrorTrace: "error_bars",
+} as const;
 
 /**
  * The plot after a Plot tab command; null when the command changes nothing.
@@ -110,9 +117,10 @@ export function applyPlotCommand(spec: PlotSpec, command: PlotCommand, selectedT
     case "plotLineTrace":
     case "plotStemTrace":
     case "plotBarTrace":
-    case "plotStepTrace": {
+    case "plotStepTrace":
+    case "plotErrorTrace": {
       // The trace type: the selected trace, or every trace when none is selected,
-      // exactly like the presentation commands of .
+      // exactly like the presentation commands.
       const kind = TRACE_KIND[command];
       const targets = presentationTargets(spec, selectedTraceId);
       if (targets.every((trace) => (trace.type ?? "lines") === kind)) return null;

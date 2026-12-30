@@ -1,6 +1,5 @@
 // Canned results of the demo worksheet (`demo.eqv`) for the browser mock: what the
-// kernel would answer, keyed by region id. Values are in the wire format of
-// `the specification`.
+// kernel would answer, keyed by region id. Values are in the kernel's wire format.
 
 import type { KernelValue, RegionState } from "../equavelaApi";
 

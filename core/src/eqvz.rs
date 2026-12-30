@@ -20,8 +20,8 @@ pub enum EqvzKind {
 pub struct EqvzManifest {
     pub format_version: u32,
     pub kind: EqvzKind,
-    /// The worksheet of a document archive. A project archive has none since :
-    /// empty, not written; archives that name one still read.
+    /// The worksheet of a document archive. A project archive has none: empty, not written;
+    /// archives that name one still read.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub main: String,
     pub worksheets: Vec<String>,

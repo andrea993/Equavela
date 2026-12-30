@@ -1,6 +1,6 @@
 // The chords the webview (WebView2, WebKitGTK) gives its own meaning: developer tools, reload, view
 // source, the browser's print / save / open / find, its zoom, tabs and history. Equavela is an
-// application, not a page: none of them may act (GitHub ). Some are also Equavela's own
+// application, not a page: none of them may act. Some are also Equavela's own
 // chords (Ctrl+Shift+I is Integral, Ctrl+U is Underline in a text region, Ctrl+P prints, Ctrl+F finds): the
 // guard only cancels the **default** action of the webview and never stops the event, so the app's
 // handlers still see it and run the app's command.

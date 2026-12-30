@@ -1,4 +1,4 @@
-//! Import of .mcdx worksheets (`.mcdx`) into an Equavela worksheet.
+//! Import of `.mcdx` worksheets into an Equavela worksheet.
 //!
 //! [`import_mcdx`] reads the package read-only and returns the canonical `.eqv` text of an
 //! untitled worksheet plus a report of everything that was not imported. The
@@ -79,7 +79,7 @@ pub struct ImportReport {
     pub page_breaks: usize,
     /// Content that is missing or changed.
     pub issues: Vec<ImportIssue>,
-    /// Information that is not a loss of content (version 14 of the reference application conversion notes, settings).
+    /// Information that is not a loss of content (conversion notes, settings).
     pub notes: Vec<ImportIssue>,
     /// The display override of the math regions that carry one: the
     /// math font keys of by imported region id. It goes into the document, not the report.
@@ -203,7 +203,7 @@ pub fn import_mcdx_bytes(bytes: &[u8], name: &str) -> Result<Imported, ImportErr
         Some(xml) => page_setup(xml, &mut report),
         None => import_default_page(),
     };
-    // the reference application keeps the header and the footer of every page in two parts of their own.
+    // An .mcdx keeps the header and the footer of every page in two parts of their own.
     let header = page_line(
         &mut package,
         &worksheet_part("header.xml"),
@@ -268,7 +268,7 @@ pub fn import_mcdx_bytes(bytes: &[u8], name: &str) -> Result<Imported, ImportErr
         regions: regions.into_iter().map(std::sync::Arc::new).collect(),
     };
     let text = write_document(&document).map_err(|error| ImportError::Write(error.to_string()))?;
-    // a name the reference application left unlabelled is no unit (it draws it as a name); when the worksheet defines
+    // a name the source left unlabelled is no unit (it is an ordinary name); when the worksheet defines
     // the same spelling as an explicit variable it is that variable.
     let text = crate::worksheet_file::rebind_plain_names(&text).map_err(ImportError::Write)?;
     Ok(Imported { text, report })
@@ -499,14 +499,14 @@ fn page_region_text<R: Read + std::io::Seek>(
                 .find(|n| n.tag_name().name() != "text")?;
             let name = field.tag_name().name();
             let template = field.attribute("template").unwrap_or("");
-            // The fields a page line can hold; any other name is a field of the reference application's that
-            // the model does not know.
+            // The fields a page line can hold; any other name is a field that the model does not
+            // know.
             let token = match name {
                 "pageNumber" => Some("{page}"),
                 "fileName" => Some("{file}"),
                 "dateSaved" => Some("{date}"),
                 // A date field under another name
-                //  is still a date.
+                // is still a date.
                 other if other.starts_with("date") => {
                     report.note(
                         "page-line-field-unknown",
@@ -830,7 +830,7 @@ fn calculation_settings(xml: &str, report: &mut ImportReport) -> CalculationSett
         match node.tag_name().name() {
             "builtInVariables" => {
                 // ORIGIN is a worksheet setting; 0 is the default and is not
-                // stored, the canonical form of .
+                // stored, the canonical form.
                 if let Some(v) = node
                     .attribute("array-origin")
                     .filter(|v| v.trim().parse::<f64>().ok() != Some(0.0))
@@ -838,7 +838,7 @@ fn calculation_settings(xml: &str, report: &mut ImportReport) -> CalculationSett
                     settings.values.insert("ORIGIN".into(), v.trim().to_owned());
                 }
                 // TOL and CTOL are settings we model. A value
-                // equal to the built-in default is not stored, the canonical form of .
+                // equal to the built-in default is not stored, the canonical form.
                 for (source, key, default) in [
                     ("convergence-tolerance", "TOL", 0.001),
                     ("constraint-tolerance", "CTOL", 0.001),
@@ -1266,9 +1266,9 @@ fn area_region<R: Read + std::io::Seek>(
 }
 
 /// A `solveblock`: its nested math regions, in
-/// top order, become flat regions of a version 15 of the reference application style block at the position of the block: a
-/// `Given` region (added when the reference application's block has no such line), then every nested math region
-/// as a region of its own, stacked at the step of . Nothing is validated here: the rules of
+/// top order, become the flat regions of a solve block at the position of the block: a
+/// `Given` region (added when the source block has no such line), then every nested math region
+/// as a region of its own, stacked at `SOLVE_LINE_STEP`. Nothing is validated here: the rules of
 /// section 2 apply when the worksheet is analysed. A nested region that is not math is reported
 /// and left out; a block without a solving call is imported as its lines and noted.
 fn solve_block_regions(
@@ -1379,7 +1379,7 @@ fn region_sources<'a, 'b>(list: Node<'a, 'b>) -> Vec<Source<'a, 'b>> {
         .collect()
 }
 
-///  step 5: a `pageBreak` nested in an `Area` or in a `solveblock` is a region of that container,
+/// A `pageBreak` nested in an `Area` or in a `solveblock` is a region of that container,
 /// not of the page flow. It ends no page and stores no `page-breaks:` entry, but it is counted as a
 /// page break of the report and noted, so nothing is dropped silently.
 fn nested_page_break(source: &Source, report: &mut ImportReport) {
@@ -1474,7 +1474,7 @@ fn place(
                     "page-break-clamped",
                     Some(&source.id),
                     format!(
-                        "the reference application stored the break below the printable area of page {current_page}; it ends that page at its printable bottom, where it frees no space"
+                        "the worksheet stores the break below the printable area of page {current_page}; it ends that page at its printable bottom, where it frees no space"
                     ),
                 );
             }
@@ -1749,13 +1749,14 @@ fn mcdx_trace_kind(value: &str) -> Option<crate::plot::TraceKind> {
         "stems" => Some(TraceKind::Stems),
         "bar" | "bars" => Some(TraceKind::Bars),
         "step" | "steps" => Some(TraceKind::Steps),
+        "error" | "errors" | "error_bars" => Some(TraceKind::ErrorBars),
         _ => None,
     }
 }
 
 /// The marker shape of a `traceStyle symbol` value, matched case-insensitively. `none`
 /// means no marker and is not a shape, so it never reaches here; `None` as a return value is a
-/// value the model cannot place. the reference application's `point` is a small filled marker: the model's circle.
+/// value the model cannot place. The `point` symbol is a small filled marker: the model's circle.
 fn mcdx_marker_shape(value: &str) -> Option<crate::plot::TraceMarkerShape> {
     use crate::plot::TraceMarkerShape;
     match value.to_ascii_lowercase().as_str() {
@@ -1775,7 +1776,7 @@ fn mcdx_plot_color(value: &str) -> Option<String> {
     let hex = value.strip_prefix('#')?;
     let rgb = match hex.len() {
         6 => hex,
-        8 => hex.get(2..)?, // the reference application stores ARGB; the plot model uses opaque CSS RGB.
+        8 => hex.get(2..)?, // an .mcdx stores ARGB; the plot model uses opaque CSS RGB.
         _ => return None,
     };
     rgb.bytes()
@@ -1783,12 +1784,11 @@ fn mcdx_plot_color(value: &str) -> Option<String> {
         .then(|| format!("#{rgb}"))
 }
 
-/// the specification : where the reference application draws one axis, from the `axisLine` child of `xAxis` or
-/// `yAxis`.
+/// Where one axis is drawn, from the `axisLine` child of `xAxis` or `yAxis`.
 ///
 /// `position="origin"` is the axis position `origin`; every other value, and an axis without an
 /// `axisLine`, is the model's default `boundary`. The `origin-positioning` attribute of the `plot`
-/// element is the reference application's own summary of the same thing and is not read: the per-axis value is the
+/// element is a summary of the same thing and is not read: the per-axis value is the
 /// precise one. The comparison is case-insensitive, like the
 /// trace style values.
 fn axis_position(axis: Node) -> crate::plot::PlotAxisPosition {
@@ -1878,7 +1878,7 @@ fn plot_region(
         .descendants()
         .filter(|n| n.is_element() && n.tag_name().name() == "traceStyle")
         .collect();
-    // the specification : the text of `traceStyle` is the type the reference application draws. A text the model
+    // The text of `traceStyle` is the trace type. A text the model
     // does not draw keeps the trace a line trace and is named in one note.
     let mut kinds = Vec::with_capacity(ys.len());
     for (i, _) in ys.iter().enumerate() {
@@ -1945,13 +1945,13 @@ fn plot_region(
                     // A symbol the model cannot place is a circle, and the note names the field.
                     shape: mcdx_marker_shape(symbol)
                         .unwrap_or(crate::plot::TraceMarkerShape::Circle),
-                    // the reference application's `traceStyle` stores no marker size we know of:
+                    // `traceStyle` stores no marker size we know of:
                     // the model default stands.
                     size: crate::plot::TraceMarkerStyle::default().size,
-                    // the reference application stores one colour per trace, so a drawn marker keeps the trace colour.
+                    // An .mcdx stores one colour per trace, so a drawn marker keeps the trace colour.
                     color: if marker_enabled { line_color } else { None },
                 },
-                // the reference application's legend settings are not imported: hidden, as a new trace.
+                // The legend settings are not imported: hidden, as a new trace.
                 show_in_legend: false,
                 legend_label: String::new(),
             }
@@ -2007,7 +2007,7 @@ fn plot_region(
             } else {
                 AxisScale::Linear
             },
-            // the axis line the reference application wrote tells where the axis is drawn.
+            // The stored axis line tells where the axis is drawn.
             position: axis_position(node),
             unit: None,
             min,
@@ -2234,7 +2234,7 @@ mod tests {
         }
     }
 
-    /// every `symbol` value, including the reference application's `point` (the model's circle), and the
+    /// every `symbol` value, including `point` (the model's circle), and the
     /// fallback for a name the model does not know.
     #[test]
     fn trace_style_marker_shapes_are_matched_case_insensitively() {

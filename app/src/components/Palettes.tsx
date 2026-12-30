@@ -20,7 +20,7 @@ import type { OpenPalette, PaletteControls } from "../workbench/usePalettes";
 import { handleInputChord } from "./inputChords";
 
 /**
- * : the sections a panel shows. Without a query, its own palette; with one, the matches of
+ * The sections a panel shows. Without a query, its own palette; with one, the matches of
  * every palette, its own first, the others' sections titled with their palette.
  */
 export function panelSections(kind: PaletteKind, prefix: string, query: string): PaletteSection[] {
@@ -40,7 +40,7 @@ export function panelSections(kind: PaletteKind, prefix: string, query: string):
 const TOP_TOLERANCE = 1;
 
 /**
- * : the section at the top of the list for a scroll offset — the last one whose heading has
+ * The section at the top of the list for a scroll offset — the last one whose heading has
  * passed the top — so a chip stays highlighted until the next section reaches the top.
  */
 export function topSection(tops: readonly number[], scrollTop: number): number {
@@ -52,7 +52,7 @@ export function topSection(tops: readonly number[], scrollTop: number): number {
 }
 
 /**
- * : the scroll offset a chip asks for: the top of its section, or as far as the list goes when
+ * The scroll offset a chip asks for: the top of its section, or as far as the list goes when
  * the section is too near the end to reach the top.
  */
 export function scrollTarget(tops: readonly number[], index: number, maxScroll: number): number {

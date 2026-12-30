@@ -15,7 +15,7 @@ import { AREA_HEADER_PT, MIN_AREA_PT } from "./areas";
 import { GRID_PT, printableArea, snapToGrid } from "./geometry";
 
 /**
- * Height of one inserted worksheet line, points: one line of the reference application's grid. The regions of the the reference application
+ * Height of one inserted worksheet line, points: one line of the worksheet grid. The regions of a
  * worksheet sit at whole multiples of 14.17 pt (5 mm) and consecutive math lines touch at that pitch, so a line
  * is 15 pt on our 3 pt grid.
  */

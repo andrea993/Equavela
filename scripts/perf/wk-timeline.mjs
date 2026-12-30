@@ -1,4 +1,4 @@
-// WebKitGTK diagnostics for GUI performance (GitHub ): records the WebKit Timeline of the
+// WebKitGTK diagnostics for GUI performance: records the WebKit Timeline of the
 // running app through its remote inspector, runs a list of trials separated by console.timeStamp
 // markers, and prints per trial how many layout invalidations, style recalculations, layouts and
 // paints it caused; it also spies DOM, CSSOM and stylesheet writes during crosshair steps.

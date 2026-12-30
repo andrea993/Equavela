@@ -510,7 +510,7 @@ export function toEditing(value: unknown): Node {
 export class WireError extends Error {}
 
 /**
- * : a table is edited with its units row, like the optional bounds of an integral: a
+ * A table is edited with its units row, like the optional bounds of an integral: a
  * table stored without units gets a row of placeholders, which `toWire` drops again if left empty.
  */
 export function withTableUnitSlots(value: Node): Node {

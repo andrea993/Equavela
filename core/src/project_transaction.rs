@@ -21,6 +21,9 @@ use std::{
 };
 
 const JOURNAL: &str = ".equavela-relocation";
+/// How long an operation waits for the one that holds the project. The holder may be flushing a
+/// file to a slow disk, as the calculation thread does when it writes the results of a pass.
+const LOCK_WAIT: Duration = Duration::from_secs(2);
 thread_local! { static LOCKS: RefCell<BTreeMap<PathBuf, Weak<File>>> = const { RefCell::new(BTreeMap::new()) }; }
 
 // Lock names are stable for a canonical root across cooperating same-user processes. The
@@ -149,9 +152,8 @@ impl ProjectGuard {
             let mut file = options
                 .open(&path)
                 .map_err(|e| format!("{}: {e}", path.display()))?;
-            // A just-finished project operation can briefly retain its file handle.
             // Retry only lock contention; real I/O errors must be returned immediately.
-            let deadline = Instant::now() + Duration::from_millis(80);
+            let deadline = Instant::now() + LOCK_WAIT;
             loop {
                 match file.try_lock() {
                     Ok(()) => break,
@@ -1001,14 +1003,14 @@ mod tests {
         ProjectGuard::acquire(&root).unwrap();
     }
     #[test]
-    fn briefly_contended_project_lock_is_retried() {
+    fn project_lock_held_during_a_slow_write_is_waited_for() {
         let (_temp, root) = project();
         let path = root.clone();
         let (ready_tx, ready_rx) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
             let _guard = ProjectGuard::acquire(&path).unwrap();
             ready_tx.send(()).unwrap();
-            std::thread::sleep(Duration::from_millis(15));
+            std::thread::sleep(Duration::from_millis(400));
         });
         ready_rx.recv().unwrap();
         let _guard = ProjectGuard::acquire(&root).unwrap();

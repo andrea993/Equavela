@@ -1,4 +1,4 @@
-// the specification : Run evaluates a block now, in Manual mode too, without changing it.
+// Run evaluates a block now, in Manual mode too, without changing it.
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { createMockBackend } from "../mock/mockBackend";

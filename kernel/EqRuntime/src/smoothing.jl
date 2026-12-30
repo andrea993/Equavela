@@ -1,4 +1,4 @@
-# Data analysis smoothing and local extrema (the vendor the reference application built-ins).
+# Data analysis smoothing and local extrema built-ins.
 
 function _smooth_vector(v, name; real_only=false)
     (v isa AbstractVector || (v isa AbstractMatrix && (size(v,1)==1 || size(v,2)==1))) ||

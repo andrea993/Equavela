@@ -1,7 +1,7 @@
 //! Supervisor for the out-of-process Julia kernel.
 //!
 //! [`KernelManager`] spawns `julia --startup-file=no --project=<EquavelaKernel> bin/kernel.jl`,
-//! speaks the framed JSON-RPC protocol of `the specification` over stdio, or
+//! speaks the kernel's framed JSON-RPC protocol over stdio, or
 //! over an authenticated loopback socket when the child has a terminal PTY, and keeps the
 //! process healthy:
 //!
@@ -1741,7 +1741,7 @@ pub struct RegionError {
     /// The program statement id (`eq_locate`), see `GeneratedWorksheet::statements`.
     #[serde(default)]
     pub statement: Option<i64>,
-    /// Set for exceptions that are not the reference application errors (`MissingPackage` for a package
+    /// Set for exceptions that are not worksheet errors (`MissingPackage` for a package
     /// that is not installed).
     #[serde(default)]
     pub julia_type: Option<String>,

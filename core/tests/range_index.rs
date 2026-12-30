@@ -54,7 +54,7 @@ fn a_range_inside_a_bigger_index_chain_round_trips() {
 
 #[test]
 fn a_range_may_be_either_or_both_subscripts_of_a_matrix_index() {
-    //  (GitHub ): the rows, the columns, or both.
+    // The rows, the columns, or both.
     normalizes("M[0..3, 0..2]", "M[0..3, 0..2]");
     normalizes("M[0..1, 2]", "M[0..1, 2]");
     normalizes("M[2, 0..1]", "M[2, 0..1]");
@@ -68,7 +68,7 @@ fn a_range_may_be_either_or_both_subscripts_of_a_matrix_index() {
 
 #[test]
 fn a_range_may_be_a_function_argument() {
-    //  (GitHub ): a two-bound range in an argument list.
+    // A two-bound range in an argument list.
     normalizes("vec(1..3)", "vec(1..3)");
     normalizes("vec(a..b + 1) =", "vec(a..b + 1) =");
     assert_eq!(sx("vec(1..3)"), "(call vec (range 1 3))");
@@ -148,7 +148,7 @@ fn the_codegen_hands_the_range_to_the_operator() {
 
 // ---------------------------------------------------------------- the whole worksheet
 
-/// 2 and 6 through the kernel (GitHub ). Needs `julia`.
+/// 2 and 6 through the kernel. Needs `julia`.
 #[test]
 fn ranges_and_range_variables_select_sub_vectors_and_sub_matrices() {
     use equavela_core::codegen::GenOptions;

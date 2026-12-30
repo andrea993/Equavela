@@ -195,8 +195,8 @@ function eq_LeastSquaresFit(vx, vy, F, guess, conf, extras...)
 end
 
 """
-`confidence(vx, vy, F, b, conf)`: the confidence interval of the parameters `b` of `F` as the reference application
-returns it (verified with saved results), a `p x 2` table: the first column holds the half-width of
+`confidence(vx, vy, F, b, conf)`: the confidence interval of the parameters `b` of `F`
+(verified with saved results), a `p x 2` table: the first column holds the half-width of
 the `conf` interval of each parameter, the second the Student t value used in its first row
 (`t * standard error = half-width`) and 0 below it.
 """
@@ -265,7 +265,7 @@ end
 
 # ---------------------------------------------------------- polynomial regression
 
-# The letters the reference application names the variables with: A, B, ... and a power is the letter repeated.
+# The letters that name the variables: A, B, ... and a power is the letter repeated.
 _variable_letter(k) = Char('A' + k - 1)
 
 "The name of a term: `Intercept`, `A`, `AB`, `AA`, ..."
@@ -325,7 +325,7 @@ end
 `polyfit(X, Y, n)` / `polyfit(X, Y, M)`: the least-squares polynomial surface as a function.
 `X` is a vector (one variable) or a matrix with one column per variable; `n` selects all terms
 of total degree up to `n`, a string lists the terms (`"A,AA"`) and the exponent matrix `M` (one
-row per term) selects explicit terms. As in the reference application the function takes ONE argument: a number for
+row per term) selects explicit terms. The function takes ONE argument: a number for
 one variable, a vector of the variables otherwise.
 """
 function eq_polyfit(X, Y, spec)
@@ -350,7 +350,7 @@ function _coefficient_statistics(design, ys, conf, name)
     0 < conf < 1 || eqerror("$name: conf must be between 0 and 1")
     inverse = inv(design' * design)
     if dof == 0
-        # As many observations as terms: the fit is exact and the reference application returns NaN for the statistics.
+        # As many observations as terms: the fit is exact and the statistics are NaN.
         return coefficients, fill(NaN, p), NaN, r, dof, inverse
     end
     variance = sum(abs2, r) / dof
@@ -387,7 +387,7 @@ _percent_label(conf) = string(round(100 * conf; digits=6) |> x -> isinteger(x) ?
 
 """
 The table of `polyfitc`: a header row and one row per term with the columns Term, Coefficient,
-Std Error, CI Low, CI High, VIF, T and P (the one-sided p-value of T), as the reference application saves it.
+Std Error, CI Low, CI High, VIF, T and P (the one-sided p-value of T).
 """
 function _coefficient_table(terms, design, ys, conf, name)
     coefficients, errors, t, r, dof, inverse = _coefficient_statistics(design, ys, conf, name)
@@ -488,8 +488,7 @@ function _diagnostics_table(design, ys, r, dof, inverse)
 end
 
 """
-`polyfitstat(X, Y, spec, [conf])`: the statistics of the polynomial regression as the reference application returns
-them, a 10 x 2 table: Standard Deviation, R2, Adjusted R2, Predicted R2, PRESS and Durbin-Watson
+`polyfitstat(X, Y, spec, [conf])`: the statistics of the polynomial regression, a 10 x 2 table: Standard Deviation, R2, Adjusted R2, Predicted R2, PRESS and Durbin-Watson
 as numbers, then the coefficient table (as `polyfitc`), the ANOVA table and the table of
 diagnostics per observation.
 """

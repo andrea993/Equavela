@@ -1,6 +1,6 @@
-# the reference application built-in functions (batch 7): factorizations, singular values,
+# Worksheet built-in functions (batch 7): factorizations, singular values,
 # generalized eigenvalues, polynomials and interpolation, array generators and
-# covariance statistics. Specs: the specification sections 1, 2, 3, 5, 9, 11.
+# covariance statistics.
 
 # ------------------------------------------------------------ factorizations
 
@@ -360,7 +360,7 @@ function _spline(x, y, name)
             -steps[end-1], steps[end] + steps[end-1], -steps[end]
     end
     if name == "cspline" && points == 3
-        # Both cubic end conditions are the same equation: the reference application leaves the last second derivative at 0.
+        # Both cubic end conditions are the same equation: the last second derivative stays at 0.
         second = zeros(3)
         second[2] = rhs[2] * steps[2] / ((steps[1] + steps[2]) * (steps[1] + 2 * steps[2]))
         second[1] = second[2] * (steps[1] + steps[2]) / steps[2]

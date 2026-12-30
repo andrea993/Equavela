@@ -553,7 +553,7 @@ end
 @testset "try / on error and error()" begin
     @test eq_try(() -> 1.0, () -> 2.0) == 1.0
     @test eq_try(() -> eq_error("boom"), () -> 2.0) == 2.0
-    # Julia-level failures are the reference application errors too
+    # Julia-level failures are worksheet errors too
     @test eq_try(() -> eq_index(eq_vec(1), 5.0), () -> -1.0) == -1.0
     @test eq_try(() -> eq_div(1.0, 0.0) |> x -> x, () -> -1.0) isa Number
     @test eq_try(() -> eq_pow(eq_matrix(2, 2, 1, 2, 2, 4), -1.0), () -> -2.0) == -2.0

@@ -27,7 +27,7 @@ export const GLYPH = {
   cross: "×",
   inlineDivide: "/",
   range: "..",
-  /** the reference application's postfix percent. */
+  /** The postfix percent. */
   percent: "%",
   /** The per mille, built like the percent. */
   permille: "‰",

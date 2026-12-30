@@ -546,7 +546,7 @@ fn rename_value(value: &mut Value, rename: &dyn Fn(&Name) -> Option<Name>) {
     }
 }
 
-///  over the provider's `julia/src` files and the Julia regions of its spliced
+/// A hash over the provider's `julia/src` files and the Julia regions of its spliced
 /// documents.
 fn julia_hash(root: &Path, documents: &[ProjectDocument]) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;

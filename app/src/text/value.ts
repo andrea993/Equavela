@@ -4,9 +4,9 @@
 import type { CSSProperties } from "react";
 import type { ParagraphAlign, ParagraphStyle, RichText, RunFormat } from "../equavelaApi";
 
-/** The font sizes of the editors in points: the reference application's list. */
+/** The font sizes of the editors in points. */
 export const FONT_SIZES_PT = [8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72] as const;
-/** The text default, the reference application's Normal style: 10 pt. */
+/** The text default, the Normal style: 10 pt. */
 export const DEFAULT_SIZE_PT = 10;
 
 /** CSS px of a size in points (96 dpi). */

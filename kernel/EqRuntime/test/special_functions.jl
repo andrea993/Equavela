@@ -21,7 +21,7 @@
     @test eq_bei(0, 0) ≈ 0
     # Saved reference values where they agree with the
     # mathematical function: the limits at 0, a complex digamma.
-    # Poles and overflow are errors, as in the reference application.
+    # Poles and overflow are errors.
     for f in (() -> eq_Γ(0), () -> eq_Γ(-2), () -> eq_Γ(172), () -> eq_lnΓ(0), () -> eq_Psi(0), () -> eq_fhyper(1, 2, -2, 0.5))
         @test_throws EqError f()
     end

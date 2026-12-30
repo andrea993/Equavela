@@ -4,7 +4,7 @@
 """
     EqRange
 
-A reference application range variable `a..b` (step +1, or -1 when `b < a`) or `a, next..b`
+A worksheet range variable `a..b` (step +1, or -1 when `b < a`) or `a, next..b`
 (step `next - a`). Values are `start + k*step` and the last value is snapped to
 the end value when it lies within rounding distance of it
 . Works with Unitful
@@ -92,7 +92,7 @@ eq_map_range(f, range::EqRange) =
     narrow(reshape(Any[f(value) for value in range], :, 1))
 
 # ------------------------------------------------- rows, columns and elements of a range
-# the specification, the specification to 5: a range in the row operator, the
+# A range in the row operator, the
 # column operator and the index selects a run of rows, a run of columns or a run of
 # elements, in the order the range gives them.
 

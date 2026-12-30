@@ -2,7 +2,7 @@
 # fixture runner in semantics.jl.
 #
 # Each file in golden/programs/ is hand-written Julia that mimics the generator
-# output for one worksheet (contract: src/programs.jl) and records its the reference application
+# output for one worksheet (contract: src/programs.jl) and records its expected
 # evaluations with `@case "rNN" expression`. Every file is loaded into its own
 # module, because worksheets reuse names (A, N, f, t, ...).
 

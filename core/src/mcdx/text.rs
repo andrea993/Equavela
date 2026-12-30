@@ -231,10 +231,10 @@ impl State<'_> {
     fn inlines(&mut self, node: Node, fmt: &Fmt, runs: &mut Vec<Run>) {
         for child in node.children() {
             // WPF writes a paragraph's text inside a `Run`, but it also lets the text sit in the
-            // paragraph itself, which is how the reference application stores the text of a header or footer field
-            //: a bare text node is a run of the inherited format. A node that holds only
+            // paragraph itself, which is how an .mcdx stores the text of a header or footer field:
+            // a bare text node is a run of the inherited format. A node that holds only
             // spaces and line breaks is the indentation of a pretty-printed part, not text, so it
-            // is dropped (the reference application itself writes every intended space inside a `Run`).
+            // is dropped (an .mcdx keeps every intended space inside a `Run`).
             if child.is_text() {
                 let text = child.text().unwrap_or_default();
                 if !text.trim().is_empty() {
@@ -297,7 +297,7 @@ mod tests {
         convert(&format!("{HEAD}{body}</Section>"), &[])
     }
 
-    /// the paragraph alignment of a reference application text region is ours.
+    /// The paragraph alignment of an imported text region is kept.
     #[test]
     fn paragraph_alignment_is_imported() {
         let (text, outcome) = convert_xaml(
@@ -333,9 +333,23 @@ mod tests {
         assert!(!outcome.style_dropped);
     }
 
-    /// WPF lets a paragraph hold its text without a `Run`, and the reference application writes the text of a header or
-    /// footer field that way: the bare text is a run of
-    /// the inherited format, not a lost paragraph.
+    /// A hyperlink brings no target into the worksheet: neither its URI nor anything of its
+    /// element is imported.
+    #[test]
+    fn a_hyperlink_target_is_not_imported() {
+        let (text, _) = convert_xaml(
+            r#"<Paragraph><Run>See </Run><Hyperlink NavigateUri="javascript:alert(1)"><Run>here</Run></Hyperlink></Paragraph>"#,
+        );
+        let printed = text.print();
+        assert!(printed.starts_with("See"), "{printed}");
+        assert!(
+            !printed.contains("javascript") && !printed.contains("alert"),
+            "{printed}"
+        );
+    }
+
+    /// WPF lets a paragraph hold its text without a `Run`, and an .mcdx stores the text of a header
+    /// or footer field that way: the bare text is a run of the inherited format, not a lost paragraph.
     #[test]
     fn a_paragraph_without_runs_keeps_its_text() {
         let (text, outcome) = convert_xaml(

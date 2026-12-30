@@ -1,6 +1,6 @@
 //! The corpus measurement of the `.xmcd` import: imports every `.xmcd`
 //! under `$XMCD_CORPUS` and prints the import rate and the issues by code and by message. Ignored by
-//! default, because the corpus is the and is not in the repository:
+//! default, because the corpus is not in the repository:
 //!
 //! `XMCD_CORPUS=~/folder cargo test -p equavela-core --release --test xmcd_corpus -- --ignored --nocapture`
 

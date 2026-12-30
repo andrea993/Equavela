@@ -1,4 +1,4 @@
-// the specification in the workbench and the explorer.
+// Project references in the workbench and the explorer.
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProjectTree } from "../components/ProjectTree";

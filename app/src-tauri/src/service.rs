@@ -4391,7 +4391,7 @@ impl Service {
             }
         };
         // A new math region can carry its presentation line breaks in the same undo step
-        //: insert it, then set the breaks on it.
+        // Insert it, then set the breaks on it.
         let insert = EditCommand::Insert {
             region: stored,
             index: usize::MAX,
@@ -5346,7 +5346,7 @@ impl Service {
         ))
     }
 
-    /// Replaces the path of an include region (GitHub ): the text the user typed, stored as
+    /// Replaces the path of an include region: the text the user typed, stored as
     /// says (`/` separators, relative to the worksheet's folder when it is an absolute path below a
     /// common root). The new target is read when it exists; one undo step.
     pub fn set_include_path(
@@ -7186,7 +7186,7 @@ mod tests {
 
     #[test]
     fn an_image_that_does_not_fit_above_the_bottom_margin_starts_on_the_next_page() {
-        // the specification : one undo step, at the top of the next page's printable area.
+        // One undo step, at the top of the next page's printable area.
         let (service, _) = service(Some(PathBuf::from("/nonexistent-julia")));
         let id = service.new_worksheet().unwrap().id;
         let view = full_view(&service, &id);
@@ -7649,7 +7649,7 @@ mod tests {
 
     #[test]
     fn a_portable_document_converts_to_a_project_and_includes_are_refused() {
-        //  with a .eqvz (its archive environment) and a worksheet with an include.
+        // A .eqvz (its archive environment) and a worksheet with an include.
         let temp = tempfile::tempdir().unwrap();
         let (service, _) = service(Some(PathBuf::from("/nonexistent-julia")));
         service.set_environments_dir(temp.path().join("environments"));
@@ -8057,7 +8057,6 @@ mod tests {
 
     #[test]
     fn project_references_lock_exports_reach_open_worksheets_and_need_their_own_trust() {
-        // the specification .
         let temp = tempfile::tempdir().unwrap();
         let (service, _) = service(Some(PathBuf::from("/nonexistent-julia")));
         service.set_environments_dir(temp.path().join("environments"));
@@ -8338,7 +8337,6 @@ mod tests {
 
     #[test]
     fn project_text_files_and_images_open_and_save() {
-        //  through the service.
         let temp = tempfile::tempdir().unwrap();
         let (service, _) = service(Some(PathBuf::from("/nonexistent-julia")));
         service.set_environments_dir(temp.path().join("environments"));
@@ -8383,7 +8381,6 @@ mod tests {
 
     #[test]
     fn the_project_tree_is_managed_and_open_tabs_follow_it() {
-        //  through the service.
         let temp = tempfile::tempdir().unwrap();
         let (service, _) = service(Some(PathBuf::from("/nonexistent-julia")));
         service.set_environments_dir(temp.path().join("environments"));
@@ -9196,34 +9193,35 @@ mod tests {
         service.worksheet_snapshot(id).unwrap().regions
     }
 
-    /// Collects events until a `worksheet-event` named `until` arrives.
-    fn collect_until(events: &Events, until: &str) -> Vec<(String, Value)> {
-        let mut seen = Vec::new();
+    /// Collects events until `done` accepts a `worksheet-event`. A calculation that could not run
+    /// ends the wait with its message, and a timeout shows the events that did arrive.
+    fn collect_events(events: &Events, done: impl Fn(&Value) -> bool) -> Vec<(String, Value)> {
+        let mut seen: Vec<(String, Value)> = Vec::new();
         loop {
-            let event = events
+            let (name, payload) = events
                 .recv_timeout(Duration::from_secs(240))
-                .expect("event before timeout");
-            let done = event.0 == EVENT_WORKSHEET && event.1["event"] == until;
-            seen.push(event);
-            if done {
+                .unwrap_or_else(|error| panic!("{error}; events so far: {seen:#?}"));
+            let worksheet_event = name == EVENT_WORKSHEET;
+            let finished = worksheet_event && done(&payload);
+            let failed = worksheet_event && payload["event"] == "pass_failed";
+            seen.push((name, payload));
+            if finished {
                 return seen;
             }
+            assert!(!failed, "the calculation could not run: {seen:#?}");
         }
+    }
+
+    /// Collects events until a `worksheet-event` named `until` arrives.
+    fn collect_until(events: &Events, until: &str) -> Vec<(String, Value)> {
+        collect_events(events, |payload| payload["event"] == until)
     }
 
     /// Waits until the pass starts the region `region_id` (its `region_started` event).
     fn wait_for_region_started(events: &Events, region_id: &str) {
-        loop {
-            let (name, payload) = events
-                .recv_timeout(Duration::from_secs(240))
-                .expect("event before timeout");
-            if name == EVENT_WORKSHEET
-                && payload["event"] == "region_started"
-                && payload["key"]["region_id"] == region_id
-            {
-                return;
-            }
-        }
+        collect_events(events, |payload| {
+            payload["event"] == "region_started" && payload["key"]["region_id"] == region_id
+        });
     }
 
     #[test]
@@ -9495,6 +9493,15 @@ mod tests {
         }
         assert!(seen.iter().any(|(name, _)| name == EVENT_WORKSHEET));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    #[should_panic(expected = "the calculation could not run")]
+    fn waiting_for_a_pass_that_cannot_run_fails_at_once() {
+        let (service, events) = service(Some(PathBuf::from("no-such-julia")));
+        let opened = service.new_worksheet().unwrap();
+        service.recalculate(&opened.id, false).unwrap();
+        collect_until(&events, "pass_finished");
     }
 
     #[test]
@@ -10604,7 +10611,7 @@ mod tests {
         }
     }
 
-    /// GitHub: the REPL of a worksheet that uses the shared environment
+    /// The REPL of a worksheet that uses the shared environment
     /// runs although that folder does not exist yet. The kernel was
     /// given the missing folder and failed with "Internal error" (-32603).
     #[test]
@@ -10646,7 +10653,7 @@ mod tests {
         service.shutdown();
     }
 
-    /// GitHub : every open worksheet of a project is its own module of `Project`, also
+    /// Every open worksheet of a project is its own module of `Project`, also
     /// when two files of the project share a name (numbered in path order), on every platform.
     #[test]
     fn stored_results_come_back_when_the_worksheet_is_opened_from_another_folder() {
@@ -10767,7 +10774,7 @@ worksheets:
         service.shutdown();
     }
 
-    /// GitHub : the shared environment folder is created while a worksheet is open (a
+    /// The shared environment folder is created while a worksheet is open (a
     /// package is added). The kernel key was the path as given while the folder was missing and
     /// the canonical path (`\?\` on Windows) afterwards, so the REPL reached a second kernel
     /// that knew none of the worksheets.
@@ -10807,7 +10814,7 @@ regions:
         service.shutdown();
     }
 
-    /// the specification : Tab completes in the REPL module, so a name defined in the REPL and a
+    /// Tab completes in the REPL module, so a name defined in the REPL and a
     /// LaTeX name complete, in an untitled worksheet.
     #[test]
     fn repl_completes_names_defined_in_the_repl() {
@@ -12459,7 +12466,7 @@ regions:
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// GitHub : the path of an include is edited in place; the typed text is stored with `/`
+    /// The path of an include is edited in place; the typed text is stored with `/`
     /// separators, an absolute path below the folder becomes relative, the new target is read, an empty
     /// text is refused, and the change is one undo step.
     #[test]

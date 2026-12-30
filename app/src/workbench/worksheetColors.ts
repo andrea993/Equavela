@@ -1,4 +1,4 @@
-// The colours a worksheet already uses (GitHub ): the colour every plot trace is drawn in (its own
+// The colours a worksheet already uses: the colour every plot trace is drawn in (its own
 // or the palette colour of its position), the markers' colours, the text colours and highlights, the math
 // fonts of the math regions. The colour picker offers them as a row, so a colour is taken from the trace of
 // another plot, or from a text, with one click and without leaving the app.

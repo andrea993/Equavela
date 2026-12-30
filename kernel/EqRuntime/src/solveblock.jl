@@ -10,10 +10,10 @@
 # and objectives stay generic over `Real`, so derivatives are taken by automatic
 # differentiation (`differentiation.jl`).
 
-"Default the reference application constraint tolerance (the system variable CTOL)."
+"Default constraint tolerance (the system variable CTOL)."
 const DEFAULT_CTOL = 0.001
 
-"the reference application's dynamically scoped constraint tolerance `CTOL`."
+"The dynamically scoped constraint tolerance `CTOL`."
 const CTOL = ScopedValue(DEFAULT_CTOL)
 
 ctol() = CTOL[]
@@ -290,8 +290,8 @@ function _result(unknowns, z)
     length(vals) == 1 ? vals[1] : eq_stack_values(vals)
 end
 
-# A solve block with several unknowns returns a column vector of them (the reference application: a vector of
-# the scalar solutions); matrix-valued unknowns are not combined.
+# A solve block with several unknowns returns a column vector of them (a vector of the scalar
+# solutions); matrix-valued unknowns are not combined.
 function eq_stack_values(vals)
     all(v -> !(v isa AbstractArray), vals) ||
         eqerror("solve block: several unknowns must all be scalars to be returned as a vector")
@@ -301,7 +301,7 @@ end
 """
     eq_find(constraints, guesses; algorithm, derivatives, max_evaluations, max_time, x_tolerance)
 
-the reference application `Find(x, y, ...)` for a Given block. Solves the constraints from the
+The worksheet `Find(x, y, ...)` for a Given block. Solves the constraints from the
 guess values with the chosen algorithm (`auto` by default: Levenberg-Marquardt, then the trust
 region method on a square system of equations); succeeds when every violation is within `CTOL`
 (base units). One unknown returns its value, several return a column vector. Failure is an
@@ -323,7 +323,7 @@ end
 """
     eq_minerr(constraints, guesses; options...)
 
-the reference application `Minerr(x, ...)`: the same iteration as `eq_find`, but the best approximation is
+The worksheet `Minerr(x, ...)`: the same iteration as `eq_find`, but the best approximation is
 returned even when the constraints are not met (the user must check the result).
 """
 function eq_minerr(constraints, guesses; options...)
@@ -568,7 +568,7 @@ end
     eq_minimize(objective, constraints, guesses; algorithm, derivatives, max_evaluations, max_time, x_tolerance, f_tolerance)
     eq_maximize(objective, constraints, guesses; ...)
 
-the reference application `Minimize(f, x, ...)` / `Maximize(f, x, ...)`. `objective` is a lambda of
+The worksheet `Minimize(f, x, ...)` / `Maximize(f, x, ...)`. `objective` is a lambda of
 the unknowns. The chosen algorithm (`auto` by default: NLopt's SLSQP, then COBYLA, and the
 penalty method when a constraint is `≠`) minimises it under the constraints (possibly none);
 the result is accepted when all violations are within `CTOL`.

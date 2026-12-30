@@ -425,7 +425,7 @@ regions:
 
 #[test]
 fn run_evaluates_a_block_and_its_dependents_again_without_changes() {
-    // the specification : Run evaluates the block again even when nothing changed.
+    // Run evaluates the block again even when nothing changed.
     let Some(kernel) = kernel() else { return };
     let sandbox = Sandbox::new("run");
     sandbox.write(
@@ -470,7 +470,7 @@ regions:
 
 #[test]
 fn a_loaded_project_module_is_reached_by_its_qualified_names() {
-    // the specification : no Julia block, no import.
+    // No Julia block, no import.
     use equavela_core::session::JuliaModules;
     let Some(kernel) = kernel() else { return };
     let sandbox = Sandbox::new("modules");
@@ -578,7 +578,6 @@ regions:
 
 #[test]
 fn a_julia_cell_keeps_its_output_duration_and_trace() {
-    // the specification .
     let Some(kernel) = kernel() else { return };
     let sandbox = Sandbox::new("output");
     sandbox.write(
@@ -629,7 +628,6 @@ regions:
 
 #[test]
 fn the_kernel_completes_julia_names_in_characters() {
-    // the specification, the specification `complete`.
     let Some(kernel) = kernel() else { return };
     kernel.start().unwrap();
     let completions = kernel.complete(None, &[], "y = σ + prin", 12).unwrap();

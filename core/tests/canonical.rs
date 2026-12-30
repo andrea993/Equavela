@@ -131,7 +131,7 @@ fn a_local_definition_may_define_a_function() {
     }
 }
 
-///  (GitHub ): a cell of a destructuring matrix is a target, a
+/// A cell of a destructuring matrix is a target, a
 /// destructuring matrix included, so a nested array is taken apart level by level.
 #[test]
 fn a_destructuring_matrix_cell_may_be_a_matrix() {
@@ -165,7 +165,7 @@ fn a_destructuring_matrix_cell_may_be_a_matrix() {
     }
 }
 
-///  (GitHub ): the target of an inline argument definition is a target
+/// The target of an inline argument definition is a target
 /// of 7.3, so a destructuring matrix is written there too.
 #[test]
 fn an_inline_argument_definition_may_destructure() {

@@ -120,7 +120,7 @@ end
     @test changed == eq_vec(9, 2)
 end
 
-@testset "core the reference application operators" begin
+@testset "core worksheet operators" begin
     u = eq_vec(1, 2, 3)
     v = eq_vec(4, 5, 6)
     @test eq_add(u, 10) == eq_vec(11, 12, 13)
@@ -201,7 +201,7 @@ end
     @test size(eq_mul(eq_vec(1, 2), eq_rowvec(1, 2))) == (2, 2)
     @test_throws EqError eq_mul(u, eq_vec(1, 2))
 
-    #  and section 18 item 3: only the second vector is conjugated
+    # only the second vector is conjugated
     a = eq_vec(1im, 2)
     b = eq_vec(1, 1)
     @test eq_dot(a, b) == 2 + 1im

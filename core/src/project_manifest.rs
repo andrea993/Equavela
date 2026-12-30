@@ -18,7 +18,7 @@ pub struct ProjectManifest {
     pub project_id: String,
     pub name: String,
     pub worksheets: Vec<WorksheetEntry>,
-    /// The main worksheet of manifests written before : read and ignored, never written.
+    /// The main worksheet of older manifests: read and ignored, never written.
     /// A project's worksheets are ordinary files.
     #[serde(default, skip_serializing)]
     pub main_worksheet: Option<String>,

@@ -17,4 +17,5 @@ regions:
         - {id: trace-4, x: "w", y: "D", type: bars, line: {width: 1, color: "#2A8A3A"}, show_in_legend: false}
         - {id: trace-5, x: "w", y: "E", type: steps, line: {width: 1, color: "#7A3FB0"}, show_in_legend: false}
         - {id: trace-6, x: "w", y: "F", type: steps, line: {width: 1, color: "#00778A"}, show_in_legend: false}
-        - {id: trace-7, x: "w", y: "G", line: {width: 1, color: "#9A7400"}, show_in_legend: false}
+        - {id: trace-7, x: "w", y: "G", type: error_bars, line: {width: 1, color: "#9A7400"}, show_in_legend: false}
+        - {id: trace-8, x: "w", y: "H", line: {width: 1, color: "#5A5A5A"}, show_in_legend: false}

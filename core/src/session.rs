@@ -80,7 +80,7 @@ pub struct RegionKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FailureKind {
-    /// The kernel evaluated the region and it failed (the reference application error or Julia exception).
+    /// The kernel evaluated the region and it failed (worksheet error or Julia exception).
     Evaluation,
     /// Not evaluated because a region it depends on failed.
     Blocked,
@@ -102,7 +102,7 @@ pub struct RegionFailure {
     pub span: Option<Span>,
     /// For `Blocked`: the failed region this one depends on.
     pub blocked_by: Option<RegionKey>,
-    /// Set for Julia exceptions that are not the reference application errors.
+    /// Set for Julia exceptions that are not worksheet errors.
     pub julia_type: Option<String>,
     /// The package a `MissingPackage` failure needs.
     #[serde(default)]
@@ -1218,7 +1218,7 @@ impl WorksheetSession {
     /// The environment directory a kernel request may be given: the worksheet's environment when
     /// it exists and holds a `Project.toml`; `None` otherwise, which runs in the kernel's own
     /// environment. The shared environment is created on demand, so before the first
-    /// package is added its folder is missing and the kernel must not be sent it (GitHub ).
+    /// package is added its folder is missing and the kernel must not be sent it.
     pub fn active_environment_directory(&self) -> Option<String> {
         active_environment(self.environment_directory())
     }
@@ -1873,7 +1873,7 @@ impl WorksheetSession {
             region_id: region_id.to_owned(),
         };
         // A command that changes the evaluation context of the whole worksheet
-        //  leaves every result out of date: the generated code does not
+        // leaves every result out of date: the generated code does not
         // hold the value (it reads `tol()` and `ctol()`), so the fingerprints alone would keep
         // the results computed before the change. The settings are compared afterwards, so an
         // Apply that writes the values the worksheet already has recalculates nothing.
@@ -1970,7 +1970,7 @@ impl WorksheetSession {
     /// Reads into the project the worksheets that the include regions of `document` (and, in turn, of
     /// those worksheets) point at and the project does not hold yet. Opening a worksheet loads its
     /// includes (`load_project`); an include inserted or re-pointed while the worksheet is open
-    ///  needs the same, or it would stay a missing include until the file is reopened.
+    /// needs the same, or it would stay a missing include until the file is reopened.
     /// A file that does not exist is left alone (it is the missing-include diagnostic); one that exists and is
     /// not a worksheet is an error of the edit.
     fn load_missing_includes(&mut self, document: &ProjectDocument) -> Result<(), SessionError> {

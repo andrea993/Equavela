@@ -1,4 +1,4 @@
-// the specification : Tab completion in the REPL panel.
+// Tab completion in the REPL panel.
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ReplResult } from "../equavelaApi";

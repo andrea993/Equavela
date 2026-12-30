@@ -1,6 +1,6 @@
-# the reference application built-in functions (batch 5): match/lookup family, ranking, matrix
+# Worksheet built-in functions (batch 5): match/lookup family, ranking, matrix
 # norms and condition numbers, qr, lsolve, geninv, more statistics and number
-# theory. Specs: the specification sections 2, 3, 4, 5, 7.
+# theory.
 
 # ------------------------------------------------- match and lookup family
 
@@ -215,7 +215,7 @@ eq_condi(matrix) = _condition(matrix, "condi", m -> opnorm(m, Inf))
 
 """
 `qr(M)`: `augment(Q, R)` with `Q` m x m orthogonal and `R` m x n upper
-triangular, Julia's Householder QR (the basis and signs are LAPACK's, not the reference application's).
+triangular, Julia's Householder QR (the basis and signs are LAPACK's).
 """
 function eq_qr(matrix)
     basis, triangle = _full_qr(_numeric_matrix(matrix, "qr"))

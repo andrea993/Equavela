@@ -1,5 +1,5 @@
-# the reference application special functions. Numerical kernels come from SpecialFunctions.jl and
-# HypergeometricFunctions.jl; the reference application argument conventions are handled here.
+# Worksheet special functions. Numerical kernels come from SpecialFunctions.jl and
+# HypergeometricFunctions.jl; the worksheet argument conventions are handled here.
 import SpecialFunctions
 import HypergeometricFunctions
 
@@ -11,7 +11,7 @@ function _special_call(f, name, args...)
         err isa InterruptException && rethrow()
         eqerror("$name: $(sprint(showerror, err))")
     end
-    # A pole or an overflow is an error, as in the reference application, not Julia's Inf or NaN: Γ(0), Γ(172).
+    # A pole or an overflow is an error, not Julia's Inf or NaN: Γ(0), Γ(172).
     all(isfinite, result) || eqerror("$name is undefined at this point or its value is too large")
     result
 end

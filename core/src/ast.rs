@@ -332,7 +332,7 @@ pub enum ExprKind {
     Factorial {
         expr: Box<Expr>,
     },
-    /// the reference application's postfix percent `x%`: `x` divided by 100.
+    /// The postfix percent `x%`: `x` divided by 100.
     Percent {
         expr: Box<Expr>,
     },

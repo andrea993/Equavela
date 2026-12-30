@@ -47,7 +47,7 @@ pub fn configure(window: &WebviewWindow) -> tauri::Result<()> {
 
             // Paste from a menu or the ribbon reads the clipboard with the async clipboard API. WebView2
             // asks the user for that permission and, in this window, the question never shows: the read
-            // stays pending and Paste does nothing (GitHub ). The window only shows the
+            // stays pending and Paste does nothing. The window only shows the
             // application's own pages, so reading the clipboard is allowed; no other permission is.
             let handler =
                 webview2_com::PermissionRequestedEventHandler::create(Box::new(|_, args| {

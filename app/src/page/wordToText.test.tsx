@@ -1,4 +1,4 @@
-// the specification : a new math region that is one plain word becomes a text box
+// A new math region that is one plain word becomes a text box
 // when a Space is typed; Ctrl+Z straight after brings the math back.
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";

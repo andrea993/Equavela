@@ -6,10 +6,10 @@
 # ends) in the unit of the guess, so the lambda receives plain numbers or quantities
 # exactly like a worksheet function call.
 
-"Default the reference application convergence tolerance (the system variable TOL)."
+"Default convergence tolerance (the system variable TOL)."
 const DEFAULT_TOL = 0.001
 
-"the reference application's dynamically scoped convergence tolerance `TOL`."
+"The dynamically scoped convergence tolerance `TOL`."
 const TOL = ScopedValue(DEFAULT_TOL)
 
 tol() = TOL[]
@@ -105,7 +105,7 @@ end
     eq_root(f, guess)
     eq_root(f, a, b)
 
-the reference application `root(f(x), x[, a, b])`. With a guess the secant method starts at `guess`
+The worksheet `root(f(x), x[, a, b])`. With a guess the secant method starts at `guess`
 (second point `guess + 1e-4 max(1, |guess|)`), complex guesses find complex roots; it
 stops when the residual is exactly zero or the step falls below `1e-14` relative, and
 accepts that point only if `|f| <= TOL`. With a bracket `[a, b]` (reversed bounds

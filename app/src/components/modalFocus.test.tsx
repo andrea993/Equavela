@@ -1,4 +1,4 @@
-// the specification : a modal dialog owns the keyboard.
+// A modal dialog owns the keyboard.
 import { act, cleanup, fireEvent, render } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { afterEach, expect, it } from "vitest";

@@ -246,6 +246,9 @@ pub enum TraceKind {
     Bars,
     /// A horizontal-then-vertical step line through the points.
     Steps,
+    /// An error bar per point: the `y` expression is a two-column matrix of the two ends of
+    /// each bar.
+    ErrorBars,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -381,7 +384,7 @@ pub struct PlotTrace {
     pub presentation: TracePresentation,
     /// What the trace draws at each point; omitted from the file while it is `lines`, so
     /// a worksheet written before trace types existed stays byte-identical. The file key is
-    /// `type`, the name `the specification` and `the specification` use.
+    /// `type`.
     #[serde(
         rename = "type",
         default,
@@ -764,7 +767,7 @@ fn validate_axis(name: &str, axis: &PlotAxis) -> Result<(), String> {
 }
 
 /// A positioned plot region. Width and height live in [`PlotSpec::size`] so the file shape
-/// remains the one established by .
+/// stays the same.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlotRegion {
     pub id: String,
@@ -1397,6 +1400,9 @@ pub struct TraceData {
     pub id: String,
     pub x: Vec<f64>,
     pub y: Vec<f64>,
+    /// The other end of each bar of an error trace; `y` holds the first end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_end: Option<Vec<f64>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z: Option<ContourGrid>,
     /// SI dimension of each axis; empty for a dimensionless axis.
@@ -1413,7 +1419,7 @@ impl TraceData {
     /// line never bridges them. The worksheet value is unchanged; this is display data.
     pub fn reduce_for_display(&mut self, threshold: usize, buckets: usize) {
         let length = self.x.len();
-        if self.z.is_some() || length <= threshold || buckets == 0 {
+        if self.z.is_some() || self.y_end.is_some() || length <= threshold || buckets == 0 {
             return;
         }
         let size = length.div_ceil(buckets);
@@ -1461,12 +1467,17 @@ impl TraceData {
         self.x.is_empty()
     }
 
-    /// Points with both coordinates finite.
+    /// Points with both coordinates finite; for an error trace, both ends too.
     pub fn finite_points(&self) -> usize {
-        self.x
-            .iter()
-            .zip(&self.y)
-            .filter(|(x, y)| x.is_finite() && y.is_finite())
+        (0..self.x.len())
+            .filter(|&i| {
+                self.x[i].is_finite()
+                    && self.y.get(i).is_some_and(|y| y.is_finite())
+                    && self
+                        .y_end
+                        .as_ref()
+                        .is_none_or(|end| end.get(i).is_some_and(|y| y.is_finite()))
+            })
             .count()
     }
 }
@@ -1727,11 +1738,32 @@ fn y_columns(value: &KernelValue) -> Result<(usize, usize, Vec<Vector>), String>
     if values.len() != rows * cols {
         return Err(not_valid());
     }
-    let mut columns = Vec::with_capacity(*cols);
-    for col in 0..*cols {
+    Ok((*rows, *cols, matrix_columns(*rows, *cols, values)?))
+}
+
+/// The two columns of an error trace's `y` matrix, the two ends of each bar, as
+/// `(rows, 2, [first ends, other ends])`. A `1 × 2` matrix is one bar.
+fn error_columns(value: &KernelValue) -> Result<(usize, usize, Vec<Vector>), String> {
+    match value {
+        KernelValue::Matrix {
+            rows,
+            cols: 2,
+            storage: MatrixStorage::Inline { values },
+        } if values.len() == rows * 2 => Ok((*rows, 2, matrix_columns(*rows, 2, values)?)),
+        _ => Err(format!(
+            "an error trace needs a two-column matrix of bar ends on the y axis, got {}",
+            describe_shape(value)
+        )),
+    }
+}
+
+/// The columns of a column-major real matrix, each with its one dimension.
+fn matrix_columns(rows: usize, cols: usize, values: &[KernelValue]) -> Result<Vec<Vector>, String> {
+    let mut columns = Vec::with_capacity(cols);
+    for col in 0..cols {
         let slice = &values[col * rows..(col + 1) * rows];
         let mut dimension: Option<Vec<DimensionComponent>> = None;
-        let mut numbers = Vec::with_capacity(*rows);
+        let mut numbers = Vec::with_capacity(rows);
         for element in slice {
             let (number, element_dimension): (f64, &[DimensionComponent]) = match element {
                 KernelValue::Real { value } => (value.as_f64(), &[]),
@@ -1757,14 +1789,19 @@ fn y_columns(value: &KernelValue) -> Result<(usize, usize, Vec<Vector>), String>
         }
         columns.push((numbers, dimension.unwrap_or_default()));
     }
-    Ok((*rows, *cols, columns))
+    Ok(columns)
 }
 
 type YColumns = (usize, usize, Vec<Vector>);
 type TakeYColumns = (bool, bool, Option<Result<YColumns, String>>);
 
-/// Consumes the next expression result as y-axis column(s), reporting whether it was missing/stale.
-fn take_y_columns(results: &[ExpressionResult], cursor: &mut usize) -> TakeYColumns {
+/// Consumes the next expression result as y-axis column(s), converted by `columns`
+/// ([`y_columns`] or [`error_columns`]), reporting whether it was missing/stale.
+fn take_y_columns(
+    results: &[ExpressionResult],
+    cursor: &mut usize,
+    columns: fn(&KernelValue) -> Result<YColumns, String>,
+) -> TakeYColumns {
     match results.get(*cursor) {
         None => (true, false, None),
         Some(ExpressionResult::Pending) => {
@@ -1777,11 +1814,11 @@ fn take_y_columns(results: &[ExpressionResult], cursor: &mut usize) -> TakeYColu
         }
         Some(ExpressionResult::Stale(value)) => {
             *cursor += 1;
-            (false, true, Some(y_columns(value)))
+            (false, true, Some(columns(value)))
         }
         Some(ExpressionResult::Value(value)) => {
             *cursor += 1;
-            (false, false, Some(y_columns(value)))
+            (false, false, Some(columns(value)))
         }
     }
 }
@@ -2008,6 +2045,7 @@ impl PlotSpec {
                         id: trace.id.clone(),
                         x,
                         y,
+                        y_end: None,
                         x_dimension,
                         y_dimension,
                         z: Some(ContourGrid {
@@ -2043,6 +2081,8 @@ impl PlotSpec {
             let mut x_parts: Option<Vector> = (implicit_x && has_y)
                 .then(|| implicit_x_vector(self.kind, &self.axes.x, view, evaluated_x));
             let mut y_parts: Option<(usize, usize, Vec<Vector>)> = None;
+            // The type is an XY drawing rule: in a polar plot the two columns stay two traces.
+            let error_bars = self.kind == PlotKind::Xy && trace.kind == TraceKind::ErrorBars;
 
             let axes = trace_axes(trace, scope);
             for axis in axes {
@@ -2061,7 +2101,9 @@ impl PlotSpec {
                         }
                     }
                     TraceAxis::Y => {
-                        let (was_pending, was_stale, parts) = take_y_columns(results, &mut cursor);
+                        let convert = if error_bars { error_columns } else { y_columns };
+                        let (was_pending, was_stale, parts) =
+                            take_y_columns(results, &mut cursor, convert);
                         pending |= was_pending;
                         stale |= was_stale;
                         match parts {
@@ -2080,6 +2122,39 @@ impl PlotSpec {
                 break;
             }
             match (x_parts.as_mut(), y_parts.as_mut()) {
+                (Some((x, x_dimension)), Some((rows, cols, columns))) if error_bars => {
+                    if x.len() != *rows {
+                        let message = format!(
+                            "x has {} values and y is a {rows}x{cols} matrix; y must have {} rows",
+                            x.len(),
+                            x.len()
+                        );
+                        data.error = Some(fail(trace, TraceAxis::Y, message));
+                        break;
+                    }
+                    let (end, end_dimension) = columns.pop().expect("two columns");
+                    let (y, y_dimension) = columns.pop().expect("two columns");
+                    if end_dimension != y_dimension {
+                        data.error = Some(fail(
+                            trace,
+                            TraceAxis::Y,
+                            "the two ends of an error bar must have the same dimension".into(),
+                        ));
+                        break;
+                    }
+                    // Never reduced for display: a reduction by one column would separate the
+                    // two ends of a bar.
+                    data.traces.push(TraceData {
+                        id: trace.id.clone(),
+                        x: std::mem::take(x),
+                        y,
+                        y_end: Some(end),
+                        z: None,
+                        x_dimension: std::mem::take(x_dimension),
+                        y_dimension,
+                        downsampled_from: None,
+                    });
+                }
                 (Some((x, x_dimension)), Some((rows, cols, columns))) => {
                     let is_matrix = *rows > 1 && *cols > 1;
                     let expected_len = columns.first().map_or(0, |(y, _)| y.len());
@@ -2122,6 +2197,7 @@ impl PlotSpec {
                             id,
                             x: x_vec,
                             y,
+                            y_end: None,
                             z: None,
                             x_dimension: x_dim,
                             y_dimension,
@@ -2259,6 +2335,10 @@ impl PlotSpec {
             };
             if let Some(divisor) = divisor(axis) {
                 divide(&mut trace.y, divisor);
+                // A display unit converts both ends of an error bar.
+                if let Some(end) = trace.y_end.as_mut() {
+                    divide(end, divisor);
+                }
             }
         }
         data.units = divisors;
@@ -2411,6 +2491,8 @@ pub struct PlotTraceHeader {
     pub x: PlotBuffer,
     pub y: PlotBuffer,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y_end: Option<PlotBuffer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z: Option<ContourGridHeader>,
     pub x_dimension: Vec<DimensionComponent>,
     pub y_dimension: Vec<DimensionComponent>,
@@ -2468,6 +2550,7 @@ impl PlotData {
                 id: trace.id.clone(),
                 x: push(&trace.x),
                 y: push(&trace.y),
+                y_end: trace.y_end.as_ref().map(|end| push(end)),
                 z: trace.z.as_ref().map(|z| ContourGridHeader {
                     rows: z.rows,
                     cols: z.cols,
@@ -2534,6 +2617,13 @@ impl PlotData {
         for trace in &header.traces {
             let x = read(&trace.x)?;
             let y = read(&trace.y)?;
+            let y_end = trace.y_end.as_ref().map(&read).transpose()?;
+            if y_end.as_ref().is_some_and(|end| end.len() != x.len()) {
+                return Err(format!(
+                    "trace `{}` has unequal x and bar end lengths",
+                    trace.id
+                ));
+            }
             let z = trace
                 .z
                 .as_ref()
@@ -2562,6 +2652,7 @@ impl PlotData {
                 id: trace.id.clone(),
                 x,
                 y,
+                y_end,
                 z,
                 x_dimension: trace.x_dimension.clone(),
                 y_dimension: trace.y_dimension.clone(),
@@ -2638,5 +2729,177 @@ mod matrix_trace_tests {
         let msg = data.error.as_ref().unwrap().message.as_str();
         assert!(msg.contains("4x2 matrix"), "{msg}");
         assert!(msg.contains("3 rows"), "{msg}");
+    }
+
+    #[test]
+    fn the_error_trace_type_is_error_bars_in_the_view_and_the_file() {
+        assert_eq!(
+            serde_json::to_value(TraceKind::ErrorBars).unwrap(),
+            "error_bars"
+        );
+    }
+
+    fn error_spec(kind: PlotKind) -> PlotSpec {
+        let mut spec = PlotSpec::new_xy();
+        spec.kind = kind;
+        spec.traces[0].x = "t".into();
+        spec.traces[0].y = "E".into();
+        spec.traces[0].kind = TraceKind::ErrorBars;
+        spec
+    }
+
+    fn assemble_error(kind: PlotKind, x: KernelValue, y: KernelValue) -> PlotData {
+        let scope = PlotScope::defining(["t", "E"]);
+        let results = vec![ExpressionResult::Value(x), ExpressionResult::Value(y)];
+        error_spec(kind).assemble_in_view("p1", &results, &scope, None)
+    }
+
+    #[test]
+    fn an_error_trace_is_one_trace_with_both_ends_of_each_bar() {
+        // The reference help's example: x = [1, 3, 5], the upper end first.
+        let data = assemble_error(
+            PlotKind::Xy,
+            real_mat(3, 1, &[1.0, 3.0, 5.0]),
+            real_mat(3, 2, &[3.9, 5.2, 3.6, 2.5, 3.5, 1.9]),
+        );
+        assert_eq!(data.state, PlotDataState::Ready, "{:?}", data.error);
+        assert_eq!(data.traces.len(), 1);
+        let trace = &data.traces[0];
+        assert_eq!(trace.id, "trace-1");
+        assert_eq!(trace.x, vec![1.0, 3.0, 5.0]);
+        assert_eq!(trace.y, vec![3.9, 5.2, 3.6]);
+        assert_eq!(trace.y_end.as_deref(), Some(&[2.5, 3.5, 1.9][..]));
+        assert_eq!(trace.finite_points(), 3);
+    }
+
+    #[test]
+    fn a_one_row_matrix_is_one_error_bar() {
+        let data = assemble_error(
+            PlotKind::Xy,
+            real_mat(1, 1, &[2.0]),
+            real_mat(1, 2, &[1.0, 4.0]),
+        );
+        assert_eq!(data.state, PlotDataState::Ready, "{:?}", data.error);
+        assert_eq!(data.traces[0].y, vec![1.0]);
+        assert_eq!(data.traces[0].y_end.as_deref(), Some(&[4.0][..]));
+    }
+
+    #[test]
+    fn an_error_trace_needs_a_two_column_matrix_with_a_row_per_x() {
+        for y in [
+            real_mat(3, 1, &[1.0, 2.0, 3.0]),
+            real_mat(3, 3, &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0]),
+            KernelValue::Real {
+                value: WireFloat::Finite(1.0),
+            },
+        ] {
+            let data = assemble_error(PlotKind::Xy, real_mat(3, 1, &[0.0, 1.0, 2.0]), y);
+            assert_eq!(data.state, PlotDataState::Error);
+            let error = data.error.as_ref().unwrap();
+            assert_eq!(error.axis, TraceAxis::Y);
+            assert!(
+                error.message.contains("two-column matrix"),
+                "{}",
+                error.message
+            );
+        }
+        let data = assemble_error(
+            PlotKind::Xy,
+            real_mat(3, 1, &[0.0, 1.0, 2.0]),
+            real_mat(2, 2, &[1.0, 2.0, 3.0, 4.0]),
+        );
+        let message = &data.error.as_ref().unwrap().message;
+        assert!(
+            message.contains("2x2 matrix") && message.contains("3 rows"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn the_two_ends_of_an_error_bar_have_one_dimension() {
+        let metre = |v: f64| KernelValue::Quantity {
+            magnitude: QuantityMagnitude::Real {
+                value: WireFloat::Finite(v),
+            },
+            dimension: vec![DimensionComponent {
+                base: crate::kernel_value::DimensionBase::Length,
+                power: crate::kernel_value::RationalPower(1, 1),
+            }],
+        };
+        let real = |v: f64| KernelValue::Real {
+            value: WireFloat::Finite(v),
+        };
+        let matrix = |values: Vec<KernelValue>| KernelValue::Matrix {
+            rows: 2,
+            cols: 2,
+            storage: MatrixStorage::Inline { values },
+        };
+        let x = real_mat(2, 1, &[0.0, 1.0]);
+        let data = assemble_error(
+            PlotKind::Xy,
+            x.clone(),
+            matrix(vec![metre(1.0), metre(2.0), real(3.0), real(4.0)]),
+        );
+        let message = &data.error.as_ref().unwrap().message;
+        assert!(message.contains("same dimension"), "{message}");
+        let data = assemble_error(
+            PlotKind::Xy,
+            x,
+            matrix(vec![metre(1.0), metre(2.0), metre(3.0), metre(4.0)]),
+        );
+        assert_eq!(data.state, PlotDataState::Ready, "{:?}", data.error);
+        assert_eq!(data.traces[0].y_dimension.len(), 1);
+    }
+
+    #[test]
+    fn in_a_polar_plot_the_two_columns_stay_two_traces() {
+        let data = assemble_error(
+            PlotKind::Polar,
+            real_mat(2, 1, &[0.0, 1.0]),
+            real_mat(2, 2, &[1.0, 2.0, 3.0, 4.0]),
+        );
+        assert_eq!(data.state, PlotDataState::Ready, "{:?}", data.error);
+        let ids: Vec<&str> = data.traces.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["trace-1#0", "trace-1#1"]);
+        assert!(data.traces.iter().all(|t| t.y_end.is_none()));
+    }
+
+    #[test]
+    fn an_error_trace_crosses_the_frame_whole_and_is_never_reduced() {
+        let n = 50;
+        let mut trace = TraceData {
+            id: "e".into(),
+            x: (0..n).map(f64::from).collect(),
+            y: (0..n).map(|i| f64::from(i).sin()).collect(),
+            y_end: Some((0..n).map(|i| f64::from(i).cos()).collect()),
+            z: None,
+            x_dimension: vec![],
+            y_dimension: vec![],
+            downsampled_from: None,
+        };
+        trace.y_end.as_mut().unwrap()[7] = f64::NAN;
+        let before = trace.clone();
+        trace.reduce_for_display(10, 2);
+        assert_eq!(trace.downsampled_from, None);
+        assert_eq!(
+            (trace.x.len(), trace.y.len()),
+            (before.x.len(), before.y.len())
+        );
+        assert_eq!(trace.finite_points(), n as usize - 1);
+        let data = PlotData {
+            traces: vec![trace],
+            ..assemble_error(
+                PlotKind::Xy,
+                real_mat(1, 1, &[0.0]),
+                real_mat(1, 2, &[0.0, 1.0]),
+            )
+        };
+        let decoded = PlotData::decode_frame(&data.encode_frame()).unwrap();
+        assert_eq!(decoded.traces[0].x, before.x);
+        assert_eq!(decoded.traces[0].y, before.y);
+        let ends = decoded.traces[0].y_end.as_ref().unwrap();
+        assert_eq!(ends.len(), before.x.len());
+        assert!(ends[7].is_nan());
+        assert_eq!(ends[8], before.y_end.as_ref().unwrap()[8]);
     }
 }

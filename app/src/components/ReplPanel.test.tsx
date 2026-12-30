@@ -1,4 +1,4 @@
-// the specification : the Julia REPL panel.
+// The Julia REPL panel.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ReplResult } from "../equavelaApi";

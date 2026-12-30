@@ -438,7 +438,7 @@ export default function Workbench({ backend }: { backend: Backend }) {
     });
   }, [selectedRegions]);
   // The arrow key currently held on the sheet and how many repeat events it has produced: the
-  // crosshair accelerates with the hold and keeps a quick tap precise (GitHub ).
+  // crosshair accelerates with the hold and keeps a quick tap precise.
   const crosshairHold = useRef<{ direction: Direction; repeats: number } | null>(null);
   const replayQueue = useRef<Array<{ event: KeyboardEvent; input: KeyInput }>>([]);
   const replayed = useRef(new WeakMap<Event, KeyInput>());
@@ -1958,7 +1958,7 @@ export default function Workbench({ backend }: { backend: Backend }) {
           return;
         case "insertLine":
           // Enter on the sheet: one worksheet line at the crosshair, the regions at or below it move
-          // down and the crosshair follows onto the new line (GitHub ).
+          // down and the crosshair follows onto the new line.
           await actions.insertLine();
           return;
         case "addSpace":
@@ -2253,7 +2253,7 @@ export default function Workbench({ backend }: { backend: Backend }) {
       const action = resolve(ev, "sheet");
       if (!action) {
         // A math chord on the empty crosshair (Ctrl+Shift+D, Ctrl+Shift+4, Ctrl+M, ...) starts a region
-        // and applies there, as in the reference application (found driving the real app: the chord was ignored).
+        // and applies there (found driving the real app: the chord was ignored).
         if (event.ctrlKey && !event.altKey && !event.metaKey) {
           const math = resolve(ev, "math");
           if (math && math.kind === "command" && math.cmd !== "insertSearch") {

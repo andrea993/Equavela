@@ -1,4 +1,4 @@
-# the reference application physical constants: one table read by
+# Worksheet physical constants: one table read by
 # EqRuntime (constants.jl, which builds the SI quantities) and by the Rust code generator and
 # dimensional analysis (core/src/constants.rs), so both sides agree on names and dimensions.
 #

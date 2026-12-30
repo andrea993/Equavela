@@ -1,4 +1,4 @@
-# the reference application physical constants. The names, dimensions and CODATA values
+# Worksheet physical constants. The names, dimensions and CODATA values
 # are in `constants.tsv`, which the Rust code generator and dimensional analysis also read
 # (`core/src/constants.rs`). Generated code never writes a value: a constant `c` becomes
 # `eq_constant("c")`, which is a quantity in SI base units, like `eq_unit`.
@@ -38,9 +38,9 @@ end
 const _CONSTANT_TABLE, _CONSTANT_NAMES = _read_constants(read(_CONSTANTS_FILE, String))
 
 """
-`eq_constant("c")`: a reference application physical constant as a quantity in SI base units (a plain
+`eq_constant("c")`: a worksheet physical constant as a quantity in SI base units (a plain
 number for the dimensionless fine-structure constant `α`). An unknown name is the error
-the reference application gives for an undefined name.
+of an undefined name.
 """
 function eq_constant(name::AbstractString)
     value = get(_CONSTANT_TABLE, name, nothing)

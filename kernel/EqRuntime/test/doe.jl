@@ -30,7 +30,7 @@ _body(D) = Float64.(D[2:end, :])
     @test_throws EqError eq_plackettburman(10.0)
     B = eq_boxbehnken(3.0)
     @test size(B) == (16, 5) && _body(B)[end, 3:end] == [0, 0, 0]
-    @test _body(eq_boxbehnken(4.0))[10, 2] == 2     # the reference application's blocks
+    @test _body(eq_boxbehnken(4.0))[10, 2] == 2     # the blocks
     @test_throws EqError eq_boxbehnken(2.0)
     @test_throws EqError eq_boxbehnken(8.0)
     @test _body(eq_taguchi(4.0, 3.0))[2, 3:end] == [1, 2, 2, 2]

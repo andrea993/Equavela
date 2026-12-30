@@ -258,7 +258,7 @@ describe.each(["en-US", "it-IT"] as const)("editor on %s", (layout) => {
     expect(s.caret).toEqual({ seg: 0, offset: 1 });
   });
 
-  it("keeps a fraction typed while typing in its operand (the reference application: / takes the operand)", () => {
+  it("keeps a fraction typed while typing in its operand (/ takes the operand)", () => {
     expect(ast(run(layout, [t("a+b/c")]))).toBe("(+ a (/ b c))");
   });
 
@@ -791,7 +791,7 @@ describe.each(["en-US", "it-IT"] as const)("editor on %s", (layout) => {
 
   it("Space at the edge of an expression still encloses the enclosing expression", () => {
     // Nothing extends to the right of the last element, so the group takes the product and then
-    // the sum (the reference application: the whole denominator, then the whole expression).
+    // the sum (the whole denominator, then the whole expression).
     let s = run(layout, [t("a+b*c")]);
     expect(selected(s)).toBe("c");
     s = run(layout, [SPACE], s);
@@ -1095,7 +1095,7 @@ describe.each(["en-US", "it-IT"] as const)("editor on %s", (layout) => {
   });
 
   it("a local assignment inside a parenthesis is a parenthesised local definition", () => {
-    // GitHub : `(`, the target, then `←` puts the definition inside the pair the user
+    // `(`, the target, then `←` puts the definition inside the pair the user
     // typed, and the value takes the caret so the next character goes into it.
     let s = run(layout, [t("(z"), charKey("{", layout), t("3")]);
     expect(ast(s)).toBe("(paren (← z 3))");
@@ -1126,7 +1126,7 @@ describe.each(["en-US", "it-IT"] as const)("editor on %s", (layout) => {
   });
 
   it("a parenthesis on an element starts a call of the element", () => {
-    // GitHub : Right leaves the index, so `(` acts on the element `F[i]` and starts
+    // Right leaves the index, so `(` acts on the element `F[i]` and starts
     // a call — not the product `F[i]·(x)` the printer would write with a space.
     const s = run(layout, [t("F[i"), named("ArrowRight"), t("(x")]);
     expect(ast(s)).toBe("(call (index F i) x)");

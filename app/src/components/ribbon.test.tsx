@@ -141,6 +141,7 @@ describe("plot commands", () => {
     expect(applyPlotCommand(SPEC, "plotStemTrace")?.traces[0]).toMatchObject({ type: "stems", presentation: "line" });
     expect(applyPlotCommand(SPEC, "plotBarTrace")?.traces[0].type).toBe("bars");
     expect(applyPlotCommand(SPEC, "plotStepTrace")?.traces[0].type).toBe("steps");
+    expect(applyPlotCommand(SPEC, "plotErrorTrace")?.traces[0]).toMatchObject({ type: "error_bars", presentation: "line" });
     const two = applyPlotCommand(SPEC, "plotAddTrace")!;
     expect(applyPlotCommand(two, "plotStemTrace", "trace-2")?.traces.map((t) => t.type ?? "lines")).toEqual(["lines", "stems"]);
     expect(applyPlotCommand(two, "plotBarTrace")?.traces.map((t) => t.type)).toEqual(["bars", "bars"]);
@@ -544,7 +545,7 @@ describe("the ribbon component", () => {
     rerender(<Ribbon {...ribbonProps({ context: boxed, hasSelection: true, onCommand })} />);
     const toggle = () => screen.getByRole("button", { name: S.ribbon.commands.axesAtOrigin });
     expect(toggle().getAttribute("aria-pressed")).toBe("false");
-    // No reference application chord on either layout: the tooltip is the label alone.
+    // No chord on either layout: the tooltip is the label alone.
     expect(toggle().getAttribute("title")).toBe(S.ribbon.commands.axesAtOrigin);
     fireEvent.click(toggle());
     expect(onCommand).toHaveBeenCalledWith("plotToggleAxes");
@@ -644,7 +645,7 @@ describe("the ribbon component", () => {
     }
   });
 
-  it("puts Import the reference application, Export PDF and Print in the IO group of the Document tab; the title bar has no File menu", () => {
+  it("puts Import, Export PDF and Print in the IO group of the Document tab; the title bar has no File menu", () => {
     const onCommand = vi.fn();
     render(
       <>
@@ -690,7 +691,7 @@ describe("the ribbon component", () => {
     expect(buttons.map((button) => button.textContent)).toEqual([S.ribbon.commands.pageSetup, S.ribbon.commands.headerFooter]);
     expect(buttons.every((button) => button.querySelector(".ribbon-icon"))).toBe(true);
     const button = within(page).getByRole("button", { name: S.ribbon.commands.headerFooter });
-    // No reference application chord is known on either layout, so the tooltip is the label alone.
+    // No chord is assigned on either layout, so the tooltip is the label alone.
     expect(button.getAttribute("title")).toBe(S.ribbon.commands.headerFooter);
     fireEvent.click(button);
     expect(onCommand).toHaveBeenCalledWith("headerFooter");
@@ -711,7 +712,7 @@ describe("command palette parity", () => {
     for (const command of ["addRowAbove", "addRow", "addColumnLeft", "addColumn", "clearCells", "deleteRow", "deleteColumn", "selectRow", "selectColumn", "label", "literalSubscript", "toggleBreak"]) expect(ids.has(`matrix:${command}`), command).toBe(true);
   });
 
-  it("gives Original Size, Replace and Disable Region no chord on either layout: no reference application chord is known", () => {
+  it("gives Original Size, Replace and Disable Region no chord on either layout", () => {
     {
       expect(shortcutLabel("imageOriginalSize")).toBeNull();
       expect(shortcutLabel("imageReplace")).toBeNull();
@@ -723,7 +724,7 @@ describe("command palette parity", () => {
     }
   });
 
-  it("gives Axes at Origin no chord on either layout: no reference application chord is known", () => {
+  it("gives Axes at Origin no chord on either layout", () => {
     {
       const item = buildCommandItems().find((entry) => entry.id === "cmd:plotToggleAxes");
       expect(item?.shortcut ?? null).toBeNull();
@@ -731,7 +732,7 @@ describe("command palette parity", () => {
     }
   });
 
-  it("gives Calculation Settings… no chord on either layout: no reference application chord is known", () => {
+  it("gives Calculation Settings… no chord on either layout", () => {
     {
       expect(shortcutLabel("calculationSettings")).toBeNull();
       const item = buildCommandItems().find((entry) => entry.id === "cmd:calculationSettings");
@@ -813,7 +814,7 @@ describe("command palette parity", () => {
     expect(searchCommands(buildCommandItems(), "matrix index").some((item) => item.id === "cmd:matrixShowIndices")).toBe(true);
   });
 
-  it("gives Worksheet Format… no chord on either layout: no reference application chord is known", () => {
+  it("gives Worksheet Format… no chord on either layout", () => {
     {
       expect(shortcutLabel("worksheetFormat")).toBeNull();
       const item = buildCommandItems().find((entry) => entry.id === "cmd:worksheetFormat");
@@ -829,12 +830,12 @@ describe("command palette parity", () => {
       expect(item?.label).toBe("Header and footer…");
       expect(item?.shortcut ?? null).toBeNull();
     }
-    // The palette finds it by what a reference application user would type.
+    // The palette finds it by what a user would type.
     expect(searchCommands(buildCommandItems(), "footer")[0]?.id).toBe("cmd:headerFooter");
     expect(searchCommands(buildCommandItems(), "page number")[0]?.id).toBe("cmd:headerFooter");
   });
 
-  it("searchable Page setup carries no chord either: no reference application chord is known", () => {
+  it("searchable Page setup carries no chord either", () => {
     {
       expect(shortcutLabel("pageSetup")).toBeNull();
       const item = buildCommandItems().find((entry) => entry.id === "cmd:pageSetup");
@@ -846,7 +847,7 @@ describe("command palette parity", () => {
     expect(searchCommands(buildCommandItems(), "page orientation")[0]?.id).toBe("cmd:pageSetup");
   });
 
-  it("keeps the reference application import searchable and the palette shortcut available on US and Italian layouts", () => {
+  it("keeps the worksheet import searchable and the palette shortcut available on US and Italian layouts", () => {
     {
       expect(buildCommandItems().some((item) => item.id === "cmd:importMcdx")).toBe(true);
       expect(shortcutLabel("commandPalette")).toBe("Ctrl+K");

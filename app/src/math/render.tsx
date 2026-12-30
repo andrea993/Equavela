@@ -415,7 +415,7 @@ const BREAKABLE = new Set(["Add", "Sub", "Mul", "InlineDiv"]);
 /**
  * Whether an equation break lies on this level of the expression: in a chain of breakable
  * operators that no fence interrupts. A fence around such a chain
- * holds several lines and is centred on the math axis, as the reference application draws it.
+ * holds several lines and is centred on the math axis.
  */
 export function breaks(expr: Expr): boolean {
   if (!BREAKABLE.has(expr.type)) return false;
@@ -635,7 +635,7 @@ function exprContent(expr: Expr, path: Path | undefined): ReactNode {
           <span className="postfix">!</span>
         </>
       );
-    // the reference application's percent: the value and the sign with no space, the same on screen and in the
+    // Percent: the value and the sign with no space, the same on screen and in the
     // PDF.
     case "Percent":
       return (
@@ -700,7 +700,7 @@ function exprContent(expr: Expr, path: Path | undefined): ReactNode {
           {operand(expr.left, at(path, 0), lvl)}
           {/* An equation break: a forced line break before the
               operator, so the operator starts the continuation line, which begins at the left edge
-              of the innermost fence (or of the region), as in the reference application. */}
+              of the innermost fence (or of the region). */}
           {expr.split && <LineBreak />}
           {glyph}
           {operand(expr.right, at(path, 1), lvl, true)}
@@ -1242,7 +1242,7 @@ function StmtView({ stmt, path }: { stmt: Stmt; path: Path | undefined }): React
 
 // ---- statements -------------------------------------------------------------------------
 
-/** The keywords of a symbolic evaluation, shown above the arrow as the reference application does. */
+/** The keywords of a symbolic evaluation, shown above the arrow. */
 function SymbolicArrow({ keywords, path, first }: { keywords: Node[]; path: Path | undefined; first: number }) {
   if (!keywords || keywords.length === 0) {
     return <Op glyph={GLYPH.symbolic} className="symbolic" />;

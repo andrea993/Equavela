@@ -1,4 +1,4 @@
-// The shell must not hand the user the browser's tools (GitHub ): no developer tools chord,
+// The shell must not hand the user the browser's tools: no developer tools chord,
 // in a debug build or in a release one.
 
 import { readFileSync } from "node:fs";
@@ -22,7 +22,7 @@ describe("the Tauri shell", () => {
   });
 
   // Tauri injects a Ctrl+Shift+I listener into every debug build that invokes this command, which opens
-  // the developer tools whatever the WebView2 settings say (GitHub ).
+  // the developer tools whatever the WebView2 settings say.
   it("the main window may not call Tauri's developer tools toggle", () => {
     const capability = JSON.parse(read("capabilities/default.json")) as { permissions: string[] };
     expect(capability.permissions).toContain("core:webview:deny-internal-toggle-devtools");

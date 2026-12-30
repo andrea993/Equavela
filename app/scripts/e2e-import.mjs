@@ -1,4 +1,4 @@
-// Import of a real the reference application worksheet in the real desktop app:
+// Import of an .mcdx worksheet in the real desktop app:
 //   1. `window.__equavela.openPath(<.mcdx>)` (what File > Import and the Open dialog do after the native
 //      dialog) imports the file as a new UNTITLED worksheet with regions on the page;
 //   2. the notice says how many regions came over and what is missing;

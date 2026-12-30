@@ -1,7 +1,7 @@
 //! Multi-document worksheet analysis and include expansion.
 //!
-//! Includes are expanded as definitions at their position, matching the reference application's "as if
-//! pasted" semantics. The expanded math is then passed to [`crate::graph`], so ordinary
+//! Includes are expanded as definitions at their position, as if their regions were pasted
+//! there. The expanded math is then passed to [`crate::graph`], so ordinary
 //! redefinition, lexical function capture and contextual labels have exactly the same
 //! behaviour within and across files.
 

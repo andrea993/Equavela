@@ -115,7 +115,7 @@ ok_value(result, i) = JSON3.read(JSON3.write(result.result["regions"][i]["value"
         @test regions[7]["error"]["message"] == "bad definition"
         @test regions[8]["status"] == "error"
         @test occursin("z_v1", regions[8]["error"]["message"])
-        # a wrong argument count reads as the reference application says it, not as a Julia MethodError
+        # a wrong argument count reads as a worksheet error, not as a Julia MethodError
         @test regions[10]["error"]["message"] == "sin needs 1 argument but is applied to 2"
         @test regions[11]["error"]["message"] == "mod needs 2 arguments but is applied to 1"
         @test regions[9]["status"] == "error"

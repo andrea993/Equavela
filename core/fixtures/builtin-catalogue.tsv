@@ -3,7 +3,7 @@ dft	dft(A)	Fourier and wavelet	Forward Fourier transform of a complex vector or 
 idft	idft(Z)	Fourier and wavelet	Inverse of dft.
 dftr	dftr(B)	Fourier and wavelet	Forward Fourier transform of real data.
 idftr	idftr(Z)	Fourier and wavelet	Inverse of dftr.
-cfft	cfft(v)	Fourier and wavelet	Deprecated legacy name, replaced by dft (still works in the reference application).
+cfft	cfft(v)	Fourier and wavelet	Deprecated legacy name, replaced by dft.
 icfft	icfft(v)	Fourier and wavelet	Deprecated legacy name, replaced by idft.
 cpt	cpt(a, n)	Fourier and wavelet	Local cosine packet table, n levels.
 Bspline	Bspline(m, n)	Fourier and wavelet	Analysis and synthesis spline wavelet filters.
@@ -48,8 +48,8 @@ READBIN	READBIN("file", "type", [[endian], [cols], [skip], [maxrows]])	File acce
 WRITEBIN	WRITEBIN("file", "type", endian, M)	File access	Writes binary data.
 READCSV	READCSV("file")	File access	Reads CSV.
 WRITECSV	WRITECSV("file", M, [rows, [cols, ["decsymb"]]])	File access	Writes CSV.
-READPRN	READPRN("file")	File access	Reads numeric PRN and the reference application `.MATRIX` files with complex or string data.
-WRITEPRN	WRITEPRN("file", M, [rows, [cols]])	File access	Writes numeric PRN, or a the reference application `.MATRIX` file for complex or string data, and returns the selected matrix.
+READPRN	READPRN("file")	File access	Reads numeric PRN files and `.MATRIX` files with complex or string data.
+WRITEPRN	WRITEPRN("file", M, [rows, [cols]])	File access	Writes numeric PRN, or a `.MATRIX` file for complex or string data, and returns the selected matrix.
 APPENDPRN	APPENDPRN("file", M)	File access	Appends numeric rows to PRN, serialized within the kernel process, and returns M.
 WRITEEXCEL	WRITEEXCEL("file", M, [rows, [cols]], ["range"])	File access	Writes an .xls or .xlsx range.
 READ_IMAGE	READ_IMAGE("file")	File access	Grayscale image matrix (BMP, GIF, JPG, TGA, PCX, PBM, PGM, PPM, TIF).
@@ -98,7 +98,7 @@ boxplot	boxplot(Data)	Other data analysis (graphical, outliers, PCA, smoothing, 
 boxplotgraph	boxplotgraph(Data)	Other data analysis (graphical, outliers, PCA, smoothing, local extrema)	Two-element vector for box-plot drawing in an XY plot.
 pareto	pareto(Data)	Other data analysis (graphical, outliers, PCA, smoothing, local extrema)	Matrix for a Pareto plot.
 fullfact	fullfact(k, [levels])	Other data analysis (graphical, outliers, PCA, smoothing, local extrema)	Full factorial design of k factors.
-fractfact	fractfact(k, p)	Other data analysis (graphical, outliers, PCA, smoothing, local extrema)	Two-level fractional factorial 2^(k-p) with the reference application's generators.
+fractfact	fractfact(k, p)	Other data analysis (graphical, outliers, PCA, smoothing, local extrema)	Two-level fractional factorial 2^(k-p) with a fixed table of generators.
 plackettburman	plackettburman(n)	Other data analysis (graphical, outliers, PCA, smoothing, local extrema)	Plackett-Burman design of n runs for n-1 factors.
 boxbehnken	boxbehnken(k)	Other data analysis (graphical, outliers, PCA, smoothing, local extrema)	Box-Behnken design of 3 to 7 factors.
 taguchi	taguchi(k, levels)	Other data analysis (graphical, outliers, PCA, smoothing, local extrema)	Taguchi orthogonal array for k factors.

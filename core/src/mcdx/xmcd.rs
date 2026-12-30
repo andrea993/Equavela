@@ -1,5 +1,5 @@
-//! Import of legacy `.xmcd` worksheets (the XML format of the reference application before
-//! `.mcdx`) into an Equavela worksheet.
+//! Import of legacy `.xmcd` worksheets (the XML worksheet format that preceded `.mcdx`) into an
+//! Equavela worksheet.
 //!
 //! The math language of an `.xmcd` is the ancestor of the `.mcdx` one, so the math goes through the
 //! `.mcdx` translator (`math.rs`), which knows the `.xmcd` elements too. What
@@ -24,7 +24,7 @@ use std::io::Read;
 use std::path::Path;
 
 /// The namespace every `.xmcd` worksheet element starts with. It is the format's own
-/// internal name, kept in this one constant (GitHub ).
+/// internal name, kept in this one constant.
 const WORKSHEET_NAMESPACE: &str = "http://schemas.mathsoft.com/worksheet";
 
 /// Implicit `.xmcd` constants: `g` is standard gravity in `.xmcd` (mapped to `g@const`), while
@@ -484,8 +484,8 @@ fn convert_regions(
     let Some(list) = child(root, "regions") else {
         return (Vec::new(), Vec::new());
     };
-    // an area's regions take their place in the flow; the area itself is a band of the
-    // reference application's own that the model draws differently.
+    // an area's regions take their place in the flow; the area itself is a band that the model
+    // draws differently.
     let mut sources: Vec<Source> = Vec::new();
     for region in child_elements(list)
         .into_iter()
@@ -532,7 +532,7 @@ fn convert_regions(
             width: attr_f64(source.region, "width").unwrap_or(0.0),
             height: attr_f64(source.region, "height").unwrap_or(0.0),
         };
-        // the reference application lines regions up, and orders their calculation, by
+        // An .xmcd lines regions up, and orders their calculation, by
         // the anchor of their math (`align-y`), not by the top of the box; a stored `y` is that
         // anchor too. A tall result beside its definition therefore stays
         // after it.
@@ -562,6 +562,7 @@ fn convert_regions(
                     page,
                     item,
                     &definitions.units(),
+                    &definitions.range_names(),
                     report,
                 )
             }
@@ -820,7 +821,7 @@ fn other_region(source: &Source, report: &mut ImportReport) {
 
 // ---- math --------------------------------------------------------------------------------
 
-/// The names the worksheet defines, for the implicit units of .
+/// The names the worksheet defines, for the implicit units.
 struct Definitions {
     /// The unlabelled names that receive `@unit` or `@const`: our unit table (except `g`) and
     /// standard gravity `g`, less what the worksheet defines anywhere (a definition, a function
@@ -876,9 +877,18 @@ impl Definitions {
         self.units.clone()
     }
 
+    /// The range variables defined so far.
+    fn range_names(&self) -> HashSet<Name> {
+        self.ranges
+            .borrow()
+            .iter()
+            .map(|(n, _)| n.clone())
+            .collect()
+    }
+
     /// records a range variable, and turns a definition whose index uses range variables
     /// into a program that assigns one element per value (`d := program { for k ∈ 0..N
-    /// { d[k + 1] ← d[k]·q }; d }`), as the reference application computes it value by value.
+    /// { d[k + 1] ← d[k]·q }; d }`), so the array is computed value by value.
     /// When an earlier region gave the array a value, the program starts with `d ← d`.
     /// The loops run over the ranges as written in their definitions, because inside a nested
     /// loop the name of an outer range variable is already the loop's scalar. The plain
@@ -1058,7 +1068,7 @@ fn indexed_root(target: &Target) -> Option<(Name, Vec<Expr>)> {
 }
 
 /// The names an expression reads, in the order they are written.
-fn expr_names(expr: &Expr) -> Vec<Name> {
+pub(super) fn expr_names(expr: &Expr) -> Vec<Name> {
     fn walk(value: &serde_json::Value, out: &mut Vec<Name>) {
         match value {
             serde_json::Value::Object(object) => {

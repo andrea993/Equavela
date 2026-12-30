@@ -1,4 +1,4 @@
-// the specification : the wheel over a result box.
+// The wheel over a result box.
 import { describe, expect, it } from "vitest";
 import { boxPassingWheel, wheelPixels } from "./boxWheel";
 

@@ -1,4 +1,4 @@
-//! Editable the reference application input tables.
+//! Editable input tables.
 use serde::{Deserialize, Serialize};
 
 /// Check a unit expression against the same built-in unit catalog used by the kernel.

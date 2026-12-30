@@ -1,4 +1,4 @@
-//! the specification : ORIGIN is a worksheet setting. A `.eqv` file that stores it
+//! ORIGIN is a worksheet setting. A `.eqv` file that stores it
 //! loads it as it is, with no note.
 
 use equavela_core::project::DocumentId;

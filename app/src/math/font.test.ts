@@ -32,14 +32,14 @@ describe("the math font of a region", () => {
       }),
     ).toEqual({ sizePt: 11, color: "#c00000", highlight: "#ffff00" });
     expect(mathFontOf(undefined)).toEqual(DEFAULT_MATH_FONT);
-    // the reference application's default math size.
+    // The default math size.
     expect(DEFAULT_MATH_FONT).toEqual({ sizePt: 11, color: "#000000", highlight: null });
   });
 
   it("ignores what the drawing cannot use instead of failing, as a hand-written file may hold it", () => {
     expect(mathFontOf({ [MATH_SIZE_KEY]: "5" }).sizePt).toBe(DEFAULT_MATH_SIZE_PT);
     expect(mathFontOf({ [MATH_SIZE_KEY]: "12.5" }).sizePt).toBe(DEFAULT_MATH_SIZE_PT);
-    // An older step outside the reference application's list is still drawn, and steps to the nearest one.
+    // An older step outside the size list is still drawn, and steps to the nearest one.
     expect(mathFontOf({ [MATH_SIZE_KEY]: "15" }).sizePt).toBe(15);
     expect(stepMathSize(15, 1)).toBe(16);
     expect(stepMathSize(15, -1)).toBe(14);
@@ -81,7 +81,7 @@ describe("the math font of a region", () => {
   });
 
   it("steps through the size list and stays at its ends", () => {
-    // the reference application's list.
+    // The size list.
     expect(MATH_SIZES_PT).toEqual([8, 9, 10, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72]);
     // The default 11 pt has no key: Increase writes 12 and Decrease writes 10.
     expect(stepMathSize(DEFAULT_MATH_SIZE_PT, 1)).toBe(12);

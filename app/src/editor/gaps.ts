@@ -87,7 +87,7 @@ export function caretGaps(root: Node): GapSequence {
         append("L");
         crossing({ kind: "edge", owner: focus, side: "L" });
       }
-      // Editing children are in reading order. The 2-D slot conventions are in .
+      // Editing children are in reading order.
       slots.forEach((slot, index) => {
         if (index > 0) crossing({ kind: "join", owner: focus, slot: index });
         visit(slot, [...focus, index]);

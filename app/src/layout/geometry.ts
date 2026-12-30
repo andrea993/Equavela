@@ -244,7 +244,7 @@ export function crossesPageBreak(setup: PageSetup, y: number, h: number): boolea
 
 /**
  * The last page a region reaches when the print view cuts it at the bottom edge of the pages
- * : a region at `y` of `page` with height `h` that ends below the page edge continues
+ * A region at `y` of `page` with height `h` that ends below the page edge continues
  * at the top of the next page, and so on. Equal to `page` for a region that ends on its page.
  */
 export function lastPageReached(setup: PageSetup, page: number, y: number, h: number): number {
@@ -752,9 +752,9 @@ export function freeSpot(
 
 /**
  * The least room, in points, a growing text box has before it wraps
- * : the right margin when it is further away, this otherwise — outside the paper in the draft
+ * The right margin when it is further away, this otherwise — outside the paper in the draft
  * view the space to the right margin is negative. The average of the two widths a new box used to
- * take, 487.28 pt on A4 from the left margin and 12 pt outside the paper (GitHub ).
+ * take, 487.28 pt on A4 from the left margin and 12 pt outside the paper.
  */
 export const NEW_TEXT_BOX_WIDTH_PT = 249;
 

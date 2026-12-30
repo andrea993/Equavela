@@ -547,13 +547,13 @@ export DEFAULT_ORIGIN,
     with_base_dir,
     with_tol
 
-"Default the reference application array origin (ORIGIN)."
+"Default array origin (ORIGIN)."
 const DEFAULT_ORIGIN = 0
 
 """
     eq_index(origin::Integer, i::Integer)
 
-Convert a reference application index `i` (given `origin`) to a Julia 1-based index.
+Convert a worksheet index `i` (given `origin`) to a Julia 1-based index.
 """
 eq_index(origin::Integer, i::Integer) = i - origin + 1
 

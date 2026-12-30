@@ -1,7 +1,7 @@
 //! Julia code generation from the canonical AST.
 //!
 //! The generator turns worksheet math into Julia source that calls **only** EqRuntime
-//! helpers for the reference application semantics (`eq_add`, `eq_index`, `eq_range`, ...). Generated code
+//! helpers for the worksheet semantics (`eq_add`, `eq_index`, `eq_range`, ...). Generated code
 //! never uses a Julia operator on a worksheet value; the only plain Julia constructs are
 //! control flow, assignment, closures and literals. The program shape follows the contract
 //! at the top of `kernel/EqRuntime/src/programs.jl`.
@@ -1114,7 +1114,7 @@ enum Resolution {
     /// A physical constant (`eq_constant("c")`, `core/src/constants.rs`).
     Physical(&'static str),
     Builtin(&'static str),
-    /// A reference application unit name (`eq_unit("km")`).
+    /// A unit name (`eq_unit("km")`).
     Unit(String),
     Julia(JuliaImport),
     /// A name defined by the code of a `julia` region: read through `from_julia`.
@@ -1599,7 +1599,7 @@ impl Generator {
             K::Not { expr } => format!("eq_not({})", self.expression(expr)?),
             K::Factorial { expr } => format!("eq_factorial({})", self.expression(expr)?),
             K::Transpose { expr } => format!("eq_transpose({})", self.expression(expr)?),
-            // the reference application's percent is a runtime operation, never an inline division.
+            // Percent is a runtime operation, never an inline division.
             K::Percent { expr } => format!("eq_percent({})", self.expression(expr)?),
             K::Permille { expr } => format!("eq_permille({})", self.expression(expr)?),
             K::Conj { expr } => format!("eq_conj({})", self.expression(expr)?),
@@ -1619,7 +1619,7 @@ impl Generator {
                 self.binary("eq_div", left, right)?
             }
             K::Cross { left, right } => self.binary("eq_cross", left, right)?,
-            // the reference application's convolution operators are convolve with its defaults.
+            // The convolution operators are convolve with its defaults.
             K::Conv { left, right } => self.binary("eq_convolve", left, right)?,
             // The polar form is a runtime operation.
             K::Polar { left, right } => self.binary("eq_polar", left, right)?,
@@ -2416,7 +2416,7 @@ impl Generator {
         let local = local_ident(&var.name);
         let value = self.read_ident(&var.name, var.span);
         // `ⅆ[u] y(u)` of a function the enclosing definition binds locally (the unknown functions
-        // of an `odesolve` block, the reference application's way of writing `y′(u)`) differentiates the function
+        // of an `odesolve` block, another way of writing `y′(u)`) differentiates the function
         // itself, which is what carries the order of the equation.
         let own = match &body.kind {
             ExprKind::Call { callee, args } => match (&callee.kind, args.as_slice()) {
@@ -4297,7 +4297,7 @@ pub fn generate_unit(unit: &Expr) -> Result<String, CodegenError> {
 }
 
 /// Generates a worksheet: regions are ordered by the dependency graph
-///  and redefinitions get new versions in that order.
+/// and redefinitions get new versions in that order.
 pub fn generate_worksheet(
     worksheet: &Worksheet,
     options: GenOptions,

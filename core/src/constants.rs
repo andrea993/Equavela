@@ -1,4 +1,4 @@
-//! The reference application physical constants the engine defines.
+//! The physical constants the engine defines.
 //!
 //! The table is `kernel/EqRuntime/src/constants.tsv`, the file EqRuntime reads to build the SI
 //! quantities, so the generator, the static dimensional analysis and the kernel agree on the
@@ -145,7 +145,7 @@ mod tests {
 
     /// The fixture is written by EqRuntime (`eq_constant_names()`); the Julia test compares
     /// the same file. Regenerate with: `julia --project=kernel/EqRuntime -e 'using EqRuntime;
-    /// write("the specification", join(eq_constant_names(), "\n") * "\n")'`.
+    /// write("core/fixtures/constant-names.txt", join(eq_constant_names(), "\n") * "\n")'`.
     #[test]
     fn the_name_list_matches_eqruntime() {
         let fixture = include_str!("../fixtures/constant-names.txt");

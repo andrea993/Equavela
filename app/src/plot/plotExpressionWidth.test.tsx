@@ -1,4 +1,4 @@
-//  (GitHub ): a y expression is measured as it is typeset and the plot area shifts
+// A y expression is measured as it is typeset and the plot area shifts
 // right by the width it needs, so a long expression such as `T_cell(X_sim1[0, k], X_sim1[1, k])` is
 // fully readable on the page. The margins still come from the stored specification and the bundled
 // fonts only — never from an edit in progress — and the screen and the print view use the same ones.

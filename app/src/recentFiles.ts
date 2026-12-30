@@ -1,7 +1,7 @@
 // The recent worksheets of the title bar's Recent menu: the files opened, imported
 // or saved on this machine, most recent first, at most RECENT_FILES_MAX. The list is per user and
 // never part of a worksheet. It lives in the web view's localStorage next to the panel and ribbon
-// layout: it is navigation state, not an option, so it is not one of the settings of .
+// layout: it is navigation state, not an option, so it is not one of the settings.
 
 /** The localStorage key of the list (a JSON array of absolute paths). */
 export const RECENT_FILES_KEY = "equavela.recentFiles";

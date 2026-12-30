@@ -1,4 +1,4 @@
-// the specification : the full path of a document tab and its context menu.
+// The full path of a document tab and its context menu.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { DocumentTabs } from "./Chrome";

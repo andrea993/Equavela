@@ -272,7 +272,7 @@ fn root_with_an_interval_binds_its_unknown() {
     assert_eq!(unresolved, [Some("root"), Some("k")]);
 }
 
-/// the specification : a plain name is never a unit, so `2 L` reads the variable `L`
+/// A plain name is never a unit, so `2 L` reads the variable `L`
 /// and depends on its definition — while `2 L@unit` is a name of its own, a unit, and reaches the
 /// unit-labelled definition of the same spelling, not the variable.
 #[test]

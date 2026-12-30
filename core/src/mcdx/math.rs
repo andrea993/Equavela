@@ -1,7 +1,7 @@
 //! `ml:` math of a `.mcdx` to the worksheet's linear math text.
 //!
 //! The emitter builds text with its binding level, so it adds parentheses only where the grammar
-//! of `the specification` section 5 needs them. The caller validates the text with
+//! needs them. The caller validates the text with
 //! `parse_statement`; nothing here is trusted to be valid.
 
 use crate::ast::EllipsisForm;
@@ -99,7 +99,7 @@ const L_ATOM: u8 = 14;
 /// Why a region cannot be translated.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MathError {
-    /// An `ml:` element (or element shape) outside the mapping of .
+    /// An `ml:` element (or element shape) outside the mapping.
     Unsupported(String),
     /// A matrix whose element count is not `rows * cols`.
     MatrixSize,
@@ -306,7 +306,7 @@ fn id_text(node: Node) -> String {
         && subscripts == 0
         && crate::units::is_unit(&out)
     {
-        // the reference application's explicit VARIABLE label on a name that is also a unit (`A`, `V`, `m`) keeps
+        // An explicit VARIABLE label on a name that is also a unit (`A`, `V`, `m`) keeps
         // it a variable; without the label it would read and draw as the unit.
         out.push_str("@var");
     } else if label.is_none() && subscripts == 0 && !unit_context() {
@@ -376,7 +376,7 @@ fn expr(node: Node) -> R {
                 return Ok(Emit::new(quote_part(text.trim()), L_ATOM));
             }
             // An `.xmcd` keeps a binary, octal or hexadecimal literal as its digits and a `base`
-            //: the value is written in decimal.
+            // The value is written in decimal.
             if let Some(base) = node.attribute("base").and_then(|b| b.parse::<u32>().ok()) {
                 if base != 10 {
                     let value = u64::from_str_radix(text.trim(), base)
@@ -431,7 +431,7 @@ fn expr(node: Node) -> R {
             Ok(Emit::new(format!("program {{ {} }}", stmt(node)?), L_ATOM))
         }
         // A local definition in an operand position is the parenthesised operand of
-        // the specification : its value is the value of its right side and no name
+        // Its value is the value of its right side and no name
         // is bound, so nothing of the target survives the text beyond the definition itself.
         "localDefine" => {
             // A function head is a target of a definition only, and an
@@ -457,8 +457,8 @@ fn range(node: Node) -> R {
     if k.len() != 2 {
         return unsupported("range (shape)");
     }
-    // a comparison as a bound is its Boolean value, 0 or 1 (the reference application: `(j = 1)..3` with
-    // j = 1 is 1..3, a test worksheet); `fit` puts it in parentheses.
+    // a comparison as a bound is its Boolean value, 0 or 1 (`(j = 1)..3` with j = 1 is 1..3);
+    // `fit` puts it in parentheses.
     let bound = |n: Node| expr(n).map(|e| fit(&e, L_ADD, true));
     if name_of(k[0]) == "sequence" {
         let first = kids(k[0]);
@@ -559,13 +559,13 @@ fn operands<'a, 'b>(rest: &[Node<'a, 'b>]) -> Vec<Node<'a, 'b>> {
     }
 }
 
-/// The glue of an operator with the reference application's equation break: the operator, a
+/// The glue of an operator with an equation break: the operator, a
 /// line break and the continuation indented 4 spaces.
 fn split_glue(glue: &str) -> String {
     format!("{}\n    ", glue.trim_end())
 }
 
-/// Whether the operator element carries the reference application's equation break.
+/// Whether the operator element carries an equation break.
 fn is_split(head: Node) -> bool {
     head.attribute("split") == Some("true")
 }
@@ -806,7 +806,7 @@ fn apply(node: Node) -> R {
             Ok(Emit::new(format!("¬{}", fit(&a, L_NOT, false)), L_NOT))
         }
         "transpose" | "factorial" | "percent" => {
-            // `percent` is the reference application's postfix percent `3.4%`:
+            // `percent` is the postfix percent `3.4%`:
             // the operand, then the sign with no space.
             if args.len() != 1 {
                 return unsupported(format!("{op} (arity)"));
@@ -920,7 +920,7 @@ fn apply(node: Node) -> R {
             ))
         }
         "convolution" => {
-            // the reference application's convolution operator is the built-in `convolve` with its defaults:
+            // The convolution operator is the built-in `convolve` with its defaults:
             // the full 1-D convolution of two vectors.
             if args.len() != 2 {
                 return unsupported("convolution (arity)");
@@ -979,7 +979,7 @@ fn calculus(op: &str, rest: &[Node]) -> R {
     }
     let vars = kids(lk[0]);
     if vars.len() == 1 && name_of(vars[0]) == "placeholder" {
-        // `∑ v`, the reference application's vector sum: the sum of the elements of the array, which we write as the
+        // `∑ v`, the vector sum: the sum of the elements of the array, which we write as the
         // built-in function `vsum(v)`. The other
         // operators of this group have no such form, and a real bound beside a placeholder
         // variable is not a vector sum either: those stay reported.
@@ -1018,7 +1018,7 @@ fn calculus(op: &str, rest: &[Node]) -> R {
         "summation" => "∑",
         "product" => "∏",
         "integral" => "∫",
-        // the reference application's partial derivative is our `∂[x] e`.
+        // The partial derivative is our `∂[x] e`.
         "partDerivative" => "∂",
         _ => "ⅆ",
     };
@@ -1226,7 +1226,7 @@ fn local_define(node: Node) -> Result<String, MathError> {
     Ok(format!("{} ← {}", target_text(k[0])?, expr(k[1])?.text))
 }
 
-/// `if c { … } else if d { … } else { … }`. the reference application writes the chain as one `ml:if` holding a `test`, a `then`, any
+/// `if c { … } else if d { … } else { … }`. An .mcdx stores the chain as one `ml:if` holding a `test`, a `then`, any
 /// number of `ml:elseif` (each a `test` and a `then`, in order) and an optional `else`; an `else` holding a single
 /// `if` continues the chain as well.
 fn if_text(node: Node) -> Result<String, MathError> {
@@ -1245,7 +1245,7 @@ fn if_text(node: Node) -> Result<String, MathError> {
             cond.text,
             statements_text(&wrapper_statements(then))?
         ));
-        // The `elseif` branches, in the order the reference application stores them (a missing one would silently drop a branch of the
+        // The `elseif` branches, in the order the file stores them (a missing one would silently drop a branch of the
         // algorithm).
         for branch in k.iter().filter(|n| name_of(**n) == "elseif") {
             let parts = kids(*branch);
@@ -1420,7 +1420,7 @@ fn sym_eval_text(node: Node) -> Result<String, MathError> {
         } else {
             parts
         };
-        // the reference application saves a keyword with two or more arguments as left-nested sequences,
+        // An .mcdx stores a keyword with two or more arguments as left-nested sequences,
         // `((series, x), 4)`: unfold them into one flat list.
         while items
             .first()

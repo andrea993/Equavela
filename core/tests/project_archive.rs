@@ -302,7 +302,6 @@ fn the_archive_holds_hidden_files_but_not_version_control_data() {
 
 #[test]
 fn packing_embeds_referenced_projects_and_their_package_paths() {
-    // the specification .
     use equavela_core::project_archive::REFERENCES_FOLDER;
     use equavela_core::project_manifest::{ExportEntry, ReferenceEntry};
     use equavela_core::project_reference::{load_references, read_api};

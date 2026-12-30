@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   barWidth,
   buildFigure,
+  ERROR_CAP_PT,
   axisLimits,
   axisRange,
   fitTextWidths,
@@ -23,7 +24,7 @@ import {
   BASE_MARGIN,
   NO_RIGHT_AXIS_MARGIN,
 } from "./adapter";
-import { decodePlotFrame, encodePlotFrame, makeTrace, type PlotFrame } from "./frame";
+import { decodePlotFrame, encodePlotFrame, makeErrorTrace, makeTrace, type PlotFrame } from "./frame";
 import { limitText, nextTraceId, parseLimit, removeTrace, sharedX, withNewTrace } from "./PlotView";
 import { setLimit, toggleHideAxisExpressions } from "./edit";
 import { EMPTY_X_MESSAGE, mockPlotFrame } from "../mock/mockBackend";
@@ -52,7 +53,7 @@ const frame = (
   unit_errors: [],
 });
 
-describe("trace types: lines, stems, bars and steps", () => {
+describe("trace types: lines, stems, bars, steps and error bars", () => {
   it("expands a matrix y expression into one trace and legend entry per column with distinct colours", () => {
     const plot = spec();
     plot.traces[0] = { id: "trace-1", x: "t", y: "Y", presentation: "line" };
@@ -125,7 +126,7 @@ describe("trace types: lines, stems, bars and steps", () => {
   });
 
   it("draws a marker-only stem trace as the markers at the tops of the stems, with no segment", () => {
-    // the reference application's `line-style="None"` with a symbol.
+    // An imported `line-style="None"` with a symbol.
     const plot = kind("stems");
     plot.traces[0].presentation = "markers";
     const figure = drawn(plot);
@@ -193,12 +194,89 @@ describe("trace types: lines, stems, bars and steps", () => {
     expect(x(figure.data[0])).toEqual([0, 1, 2]);
   });
 
+  // The reference help's example: x = [1, 3, 5], the upper end first.
+  const errorFrame = () => frame([makeErrorTrace("trace-1", [1, 3, 5], [3.9, 5.2, 3.6], [2.5, 3.5, 1.9])]);
+  const y = (data: Record<string, unknown>) => Array.from(data.y as ArrayLike<number | null>);
+
+  it("draws an error trace as a bar from one end to the other at each x, with a cap at each end", () => {
+    const plot = kind("error_bars");
+    plot.traces[0].line = { style: "dash", width: 2, color: "#123ABC" };
+    const figure = drawn(plot, false, errorFrame());
+    expect(figure.data).toHaveLength(2);
+    // The bars never join: each is a vertical pair and a gap, in the trace's line style.
+    expect(x(figure.data[0])).toEqual([1, 1, null, 3, 3, null, 5, 5, null]);
+    expect(y(figure.data[0])).toEqual([3.9, 2.5, null, 5.2, 3.5, null, 3.6, 1.9, null]);
+    expect(figure.data[0]).toMatchObject({ type: "scatter", mode: "lines", line: { color: "#123ABC", dash: "dash", width: 2 * 4 / 3 } });
+    // The caps are horizontal line markers of a fixed width in points, solid, at both ends.
+    expect(figure.data[1].mode).toBe("markers");
+    expect(x(figure.data[1])).toEqual([1, 1, 3, 3, 5, 5]);
+    expect(y(figure.data[1])).toEqual([3.9, 2.5, 5.2, 3.5, 3.6, 1.9]);
+    expect(figure.data[1].marker).toEqual({
+      symbol: "line-ew",
+      size: ERROR_CAP_PT * 4 / 3,
+      color: "#123ABC",
+      line: { color: "#123ABC", width: 2 * 4 / 3 },
+    });
+    // Every part is the one worksheet trace: one legend entry, and a click on any part selects it.
+    expect(figure.owners).toEqual([
+      { layer: "scatterlayer", traceId: "trace-1" },
+      { layer: "scatterlayer", traceId: "trace-1" },
+    ]);
+    plot.traces[0].show_in_legend = true;
+    expect(legendEntries(plot, errorFrame())).toHaveLength(1);
+  });
+
+  it("adds the markers at both ends with markers, and draws only them without a line", () => {
+    const plot = kind("error_bars");
+    plot.traces[0].presentation = "line+markers";
+    plot.traces[0].marker = { shape: "diamond", size: 7, color: "#ABCDEF" };
+    const both = drawn(plot, false, errorFrame());
+    expect(both.data).toHaveLength(3);
+    expect(both.data[2].marker).toMatchObject({ symbol: "diamond", size: 7, color: "#ABCDEF" });
+    expect(x(both.data[2])).toEqual([1, 1, 3, 3, 5, 5]);
+    plot.traces[0].presentation = "markers";
+    const markers = drawn(plot, false, errorFrame());
+    expect(markers.data).toHaveLength(1);
+    expect(markers.data[0].marker).toMatchObject({ symbol: "diamond" });
+  });
+
+  it("leaves out a bar with a missing end, and one that a logarithmic axis cannot show", () => {
+    const plot = kind("error_bars");
+    const f = frame([makeErrorTrace("trace-1", [1, 2, NaN, 4], [1, NaN, 1, -1], [2, 3, 3, 5])]);
+    expect(x(drawn(plot, false, f).data[0])).toEqual([1, 1, null, 4, 4, null]);
+    plot.axes.y.scale = "log10";
+    expect(x(drawn(plot, false, f).data[0])).toEqual([1, 1, null]);
+  });
+
+  it("never reduces an error trace for print, and never draws it with WebGL", () => {
+    const n = SVG_POINT_LIMIT + 10;
+    const xs = Array.from({ length: n }, (_, i) => i);
+    const f = frame([makeErrorTrace("trace-1", xs, xs.map((v) => Math.sin(v)), xs.map((v) => Math.sin(v) + 1))]);
+    const plot = kind("error_bars");
+    for (const printing of [false, true]) {
+      const data = drawn(plot, printing, f).data;
+      expect(data.every((trace) => trace.type === "scatter")).toBe(true);
+      expect(x(data[1])).toHaveLength(2 * n);
+    }
+  });
+
+  it("carries the other end of each error bar in the frame", () => {
+    const encoded = encodePlotFrame(errorFrame());
+    const decoded = decodePlotFrame(encoded);
+    expect(Array.from(decoded.traces[0].y_end ?? [])).toEqual([2.5, 3.5, 1.9]);
+    expect(decoded.traces[0].finite).toBe(3);
+    expect(decodePlotFrame(encodePlotFrame(frame())).traces[0]).not.toHaveProperty("y_end");
+  });
+
   it("draws every type the same on screen and in print (WYSIWYG)", () => {
     for (const type of ["lines", "stems", "bars", "steps"] as const) {
       const plot = kind(type);
       plot.traces[0].presentation = "line+markers";
       expect(drawn(plot, true).data).toEqual(drawn(plot).data);
     }
+    const errors = kind("error_bars");
+    errors.traces[0].presentation = "line+markers";
+    expect(drawn(errors, true, errorFrame()).data).toEqual(drawn(errors, false, errorFrame()).data);
   });
 
   it("draws the presentation in a polar plot whatever the stored type", () => {

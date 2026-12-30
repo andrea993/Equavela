@@ -117,7 +117,7 @@ export function mathHit(container: Element, target: EventTarget | null, clientX:
 }
 
 /**
- * : a click on an operator, a separator or the gap between two operands of `element` (not
+ * A click on an operator, a separator or the gap between two operands of `element` (not
  * inside one of its operands) puts the cursor next to the operator: at the end of the nearest
  * operand to the left when the click is left of the operator's middle, else at the start of the
  * nearest operand to the right. `null` when there is no operand on both sides of the click (an
@@ -168,7 +168,7 @@ export function matrixDragHit(container: Element, anchor: Path, clientX: number,
 
 /**
  * A press or a drag inside the frame of the region being edited but off its math
- * : the hit on the nearest node of the expression, as if the
+ * The hit on the nearest node of the expression, as if the
  * pointer were on its nearest edge. The result is not the expression and is never a candidate.
  */
 export function nearestMathHit(container: Element, clientX: number, clientY: number): Hit | null {

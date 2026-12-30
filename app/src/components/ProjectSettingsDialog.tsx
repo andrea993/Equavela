@@ -5,7 +5,7 @@ import { S } from "../strings";
 /** The project settings that are safe to change without renaming its Julia package or environment. */
 export function ProjectSettingsDialog({ project, exports, onStopExporting, onGoToExport, onEnvironment, onReveal, onUsage, onClose }: {
   project: OpenedProject;
-  /** the specification : the project's exports, when known. */
+  /** The project's exports, when known. */
   exports?: ExportInfo[];
   onStopExporting?: (path: string, region: string) => Promise<void>;
   onGoToExport?: (path: string, region: string) => Promise<void>;

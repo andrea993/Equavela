@@ -66,7 +66,7 @@ const EXTRA_TITLES: Record<string, string> = {
 
 /**
  * The label of a command in the menu: the plain word for the edit commands, else the palette title.
- * The disable toggle names what it will do to the pressed regions, as in the reference application:
+ * The disable toggle names what it will do to the pressed regions:
  * `allDisabled` says they are all disabled already.
  */
 export function contextLabel(cmd: string, allDisabled = false): string {

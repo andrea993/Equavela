@@ -935,7 +935,7 @@ describe("a parenthesised local definition", () => {
     expect(target.querySelector(".sub.idx.nested")?.textContent).toBe("i");
   });
 
-  it("draws the reference application's percent after its value with no space", () => {
+  it("draws the percent after its value with no space", () => {
     const percent = (expr: unknown) => ({ type: "Percent", expr });
 
     const value = renderStatement({

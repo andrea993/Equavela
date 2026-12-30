@@ -1,5 +1,4 @@
-# Reading OpenDocument spreadsheets: the built-in READODS. Spec: the specification
-# section 22.1 and .
+# Reading OpenDocument spreadsheets: the built-in READODS.
 #
 # An .ods file is a zip archive whose content.xml holds the sheets. This file reads it with
 # the standard library only: a small zip reader (end-of-central-directory record, central
@@ -484,7 +483,7 @@ function _days_from_civil(year::Int, month::Int, day::Int)
     return era * 146097 + day_of_era - 719468
 end
 
-"The spreadsheet serial day of 1899-12-30, where the reference application and Calc start counting."
+"The spreadsheet serial day of 1899-12-30, where the worksheet functions and Calc start counting."
 const ODS_SERIAL_EPOCH = _days_from_civil(1899, 12, 30)
 
 const _ODS_DATE = r"^(-?\d{1,6})-(\d{1,2})-(\d{1,2})(?:[T ](\d{1,2}):(\d{1,2})(?::(\d{1,2}(?:\.\d+)?))?)?"
@@ -878,8 +877,7 @@ end
 """
     eq_READODS("file", ["range", [emptyfill]])
 
-The cells of a range of an OpenDocument spreadsheet (`.ods`) as a matrix: rules to
- of the specification section 22.1. The file is read at every
+The cells of a range of an OpenDocument spreadsheet (`.ods`) as a matrix. The file is read at every
 evaluation; a relative path is resolved against the worksheet directory of the request.
 """
 eq_READODS(file) = _readods(file, nothing, NaN)

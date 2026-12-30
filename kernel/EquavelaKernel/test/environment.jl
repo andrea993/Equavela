@@ -405,7 +405,7 @@
         @test result.result["regions"][1]["value"]["value"] == false
         @test repl(Dict("code" => "k", "reset" => true))["error"] !== nothing
         # An environment folder that does not exist is an invalid request that names the folder,
-        # not an opaque internal error (GitHub ).
+        # not an opaque internal error.
         missing_env = joinpath(tempdir(), "equavela-no-such-environment")
         failure = try repl(Dict("code" => "1+1", "environment" => missing_env)) catch exception exception end
         @test failure isa EquavelaKernel.KernelFailure && failure.code == -32602
@@ -413,7 +413,7 @@
     end
 
     @testset "develop_packages" begin
-        # the specification : a referenced project's package, by relative path.
+        # A referenced project's package, by relative path.
         function develop(params)
             out = IOBuffer()
             context = EquavelaKernel.RequestContext(7, out, 0)

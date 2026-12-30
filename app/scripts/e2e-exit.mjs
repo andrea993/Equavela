@@ -1,4 +1,4 @@
-// Phase 6 exit check on the real desktop app: a the reference application user writes a ~50-region worksheet (definitions,
+// Phase 6 exit check on the real desktop app: a user writes a ~50-region worksheet (definitions,
 // units, matrices, programs, evaluations, symbolic evaluation, a text region) using only keyboard events
 // from the shortcut tables, and every result is verified against an independently computed value.
 // Needs a debug build (`pnpm --dir app tauri build --debug --no-bundle`).

@@ -1,4 +1,4 @@
-// the specification : window commands from the text fields of the chrome.
+// Window commands from the text fields of the chrome.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "../App";

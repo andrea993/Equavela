@@ -3,7 +3,7 @@
 //
 // Generates large synthetic Equavela worksheets for the GUI performance benchmarks.
 // Plain Node.js (ESM, no dependencies, Node 20+). Writes `format: equavela-worksheet/3` files
-//  whose math is the linear syntax of `the specification`.
+// whose math is in the linear syntax of worksheets.
 // Every construct emitted here is copied from a real fixture:
 //   app/src/mock/demo.eqv, app/scripts/fixtures/real-smoke/{main,plot}.eqv,
 //   app/scripts/fixtures/print/print.eqv, core/tests/fixtures/mcdx/{areas,plots,inlinemath}.expected.eqv
@@ -96,7 +96,7 @@ const PLAIN_SENTENCES = [
   'The check below repeats the calculation with the rounded inputs of the previous page.',
   'All dimensions are in metres and all forces in kilonewtons unless stated otherwise.',
   'The reviewer signed off the geometry and the material constants in the same meeting.',
-  'Results follow the reference application conventions for units and result formats.',
+  'Results follow the usual conventions for units and result formats.',
   'The remaining cases reuse the same model with a modified load position.',
 ];
 

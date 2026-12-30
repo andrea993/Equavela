@@ -1588,9 +1588,9 @@ static LAST_OPEN_DIRECTORY: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex
 const IMPORT_FILTER: &str = "Worksheets to import (*.mcdx, *.xmcd, *.xmcdz, *.mcd)";
 const IMPORT_EXTENSIONS: &[&str] = &["mcdx", "xmcd", "xmcdz", "mcd"];
 
-/// Shows the native Open dialog (filters: Worksheets `*.eqv` and `*.eqvz` first, the reference application `*.mcdx` and `*.xmcd` (first for
-/// `import`), All files;
-/// multi-select) and returns the chosen paths, empty when it is cancelled. It starts in the folder of
+/// Shows the native Open dialog (filters: Worksheets `*.eqv` and `*.eqvz` first, the worksheets to
+/// import `*.mcdx`, `*.xmcd`, `*.xmcdz` and `*.mcd` (first for `import`), All files; multi-select)
+/// and returns the chosen paths, empty when it is cancelled. It starts in the folder of
 /// the worksheet `worksheet` when that has a file, else in the last-used folder.
 #[tauri::command]
 async fn choose_open_paths(
@@ -1609,9 +1609,9 @@ async fn choose_open_paths(
                 .and_then(|last| last.clone())
         });
     start = start.filter(|directory| directory.is_dir());
-    // File > Import starts on the reference application filter; both dialogs offer both.
+    // File > Import starts on the import filter; both dialogs offer both.
     let spec = dialogs::DialogSpec::new(if import {
-        "Import the reference application worksheet"
+        "Import .mcdx, .xmcd or .mcd worksheet"
     } else {
         "Open worksheet"
     });
@@ -2491,7 +2491,7 @@ fn set_plot(
 /// The transient on-screen x range of a plot, which resamples its implicit x traces:
 /// `None` ends mean reset-to-data-range. Not an undo step and not a
 /// change to the worksheet. Returns whether the plot has something new to draw.
-/// Replaces the path of an include region with the text the user typed (GitHub ).
+/// Replaces the path of an include region with the text the user typed.
 #[tauri::command]
 fn set_include_path(
     service: Shared<'_>,
@@ -3097,6 +3097,40 @@ mod include_path_tests {
         assert_eq!(
             include_path(None, Path::new("/home/a/proj/h.eqv")),
             "/home/a/proj/h.eqv"
+        );
+    }
+}
+
+#[cfg(test)]
+mod content_security_policy_tests {
+    /// The policy of every bundled page: scripts only from the app itself, no `eval`, no remote
+    /// origin, no plugins or frames; only `style-src` is left without Tauri's nonces, because the
+    /// pages set inline styles.
+    #[test]
+    fn the_bundled_pages_run_only_their_own_code() {
+        let config: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let security = &config["app"]["security"];
+        let csp = security["csp"].as_object().expect("a CSP directive map");
+        let directive = |name: &str| csp[name].as_str().unwrap_or_default().to_owned();
+        assert_eq!(directive("default-src"), "'self'");
+        assert_eq!(directive("script-src"), "'self'");
+        assert_eq!(directive("object-src"), "'none'");
+        assert_eq!(directive("frame-src"), "'none'");
+        for (name, sources) in csp {
+            let sources = sources.as_str().unwrap();
+            assert!(!sources.contains("unsafe-eval"), "{name}: {sources}");
+            for source in sources.split_whitespace() {
+                let remote = source.starts_with("http:") || source.starts_with("https:");
+                assert!(
+                    !remote || source == "http://ipc.localhost",
+                    "{name} allows the remote origin {source}"
+                );
+            }
+        }
+        assert_eq!(
+            security["dangerousDisableAssetCspModification"],
+            serde_json::json!(["style-src"])
         );
     }
 }

@@ -1,4 +1,4 @@
-//! The reference application unit names the engine knows.
+//! The unit names the engine knows.
 //!
 //! The table is `kernel/EqRuntime/src/units.tsv`, the same file EqRuntime reads to build
 //! its Unitful quantities, so the generator, the static dimensional analysis and the
@@ -7,8 +7,8 @@
 //!
 //! A unit is a **labelled** name: the table says which spellings
 //! are available as units, and [`is_unit`] answers only that question. The bottom of this file labels
-//! the unit names a version 2 worksheet resolved by context, for the format migration of
-//! the specification, and [`labelled_unit_text`] labels a unit expression that becomes
+//! the unit names a version 2 worksheet resolved by context, for the format migration, and
+//! [`labelled_unit_text`] labels a unit expression that becomes
 //! generated math (a table column unit).
 
 use crate::ast::{
@@ -75,7 +75,7 @@ pub fn unit_exponents(name: &str) -> Option<UnitExponents> {
     table().names.get(name).copied()
 }
 
-/// Whether `name` is a reference application unit name.
+/// Whether `name` is a unit name of the unit table.
 pub fn is_unit(name: &str) -> bool {
     table().names.contains_key(name)
 }
@@ -241,10 +241,10 @@ struct LabelCtx<'a> {
     rebind: Option<&'a HashSet<String>>,
 }
 
-/// Importer, the specification : a plain name of the unit table in a value position is not a unit (the reference application
-/// draws it as a name unless it carries the unit label), but when the worksheet defines the same spelling
-/// as an explicit variable (`L@var`) it is that variable, as the reference application resolves a name by its spelling. Unit
-/// contexts are untouched.
+/// Importer: a plain name of the unit table in a value position is not a unit (an imported
+/// worksheet marks a unit with the unit label; a name without it is an ordinary name), but when the
+/// worksheet defines the same spelling as an explicit variable (`L@var`) it is that variable, since a
+/// name is resolved by its spelling. Unit contexts are untouched.
 pub fn rebind_plain_names_to_variables(statement: &mut Statement, variables: &HashSet<String>) {
     let mut bound = HashSet::default();
     collect_bound_names(statement, &mut bound);
@@ -943,7 +943,7 @@ mod tests {
     /// The fixture is written by EqRuntime (`eq_unit_names()`); the Julia test compares
     /// the same file, so a change to `units.tsv` that one side reads differently fails.
     /// Regenerate with: `julia --project=kernel/EqRuntime -e 'using EqRuntime;
-    /// write("the specification", join(eq_unit_names(), "\n") * "\n")'`.
+    /// write("core/fixtures/unit-names.txt", join(eq_unit_names(), "\n") * "\n")'`.
     #[test]
     fn the_name_list_matches_eqruntime() {
         let fixture = include_str!("../fixtures/unit-names.txt");

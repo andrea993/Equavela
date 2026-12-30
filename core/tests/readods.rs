@@ -201,7 +201,7 @@ fn recalc(session: &mut WorksheetSession) {
 
 #[test]
 fn the_evaluate_request_serialises_base_dir_when_the_worksheet_has_a_directory() {
-    // the specification section 7: the field is optional and is not sent when the
+    // The field is optional and is not sent when the
     // worksheet has no directory (an untitled one).
     let with = |base_dir: Option<&str>| EvaluateRequest {
         worksheet: "ws".into(),

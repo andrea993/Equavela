@@ -1,4 +1,4 @@
-# the reference application units.
+# Worksheet units.
 #
 # Generated code never names a Unitful unit: a worksheet unit name `km` becomes
 # `eq_unit("km")`. The table is read from `units.tsv` (also read by the Rust static
@@ -90,7 +90,7 @@ end
 An offset temperature unit, `°C` or `°F`
 : a number in front of it becomes the absolute temperature in kelvin at
 once, `scale·v + offset`, and from then on it is an ordinary kelvin value (so `20 °C + 5 °C` is
-571.3 K, as in the reference application). Shown with the unit override `°C` or `°F`, the offset is taken off again.
+571.3 K). Shown with the unit override `°C` or `°F`, the offset is taken off again.
 """
 struct OffsetUnit
     name::String
@@ -130,7 +130,7 @@ for operation in (:eq_add, :eq_sub, :eq_div, :eq_pow)
 end
 eq_neg(unit::OffsetUnit) = _offset_misuse(unit)
 
-"Whether `name` is a reference application unit name known to EqRuntime."
+"Whether `name` is a worksheet unit name known to EqRuntime."
 eq_is_unit(name::AbstractString) = haskey(_UNIT_TABLE, name)
 
 "All unit names, sorted (tests compare them with the Rust table)."
@@ -138,8 +138,7 @@ eq_unit_names() = sort!(collect(keys(_UNIT_TABLE)))
 
 """
 `eq_unit("km")`: the unit as a quantity in SI base units (`1000.0 m`), or a plain number
-for a dimensionless unit (`deg` is pi/180). An unknown name is the error the reference application gives
-for an undefined name.
+for a dimensionless unit (`deg` is pi/180). An unknown name is the error of an undefined name.
 """
 function eq_unit(name::AbstractString)
     offset = get(_OFFSET_UNITS, name, nothing)

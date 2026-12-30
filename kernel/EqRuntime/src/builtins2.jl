@@ -1,5 +1,5 @@
-# the reference application built-in functions (batch 4): multiples, mod, atan2, combin, sorting
-# and descriptive statistics. Specs: the specification sections 3, 4, 5, 7.
+# Worksheet built-in functions (batch 4): multiples, mod, atan2, combin, sorting
+# and descriptive statistics.
 
 # ------------------------------------------ multiples (Floor, Ceil, Round, Trunc)
 

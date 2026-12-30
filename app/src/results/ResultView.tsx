@@ -616,7 +616,7 @@ function MatrixResult({
       body
     );
   if (!boxed) return indexed(<>{classic}{unitLabel}</>);
-  // A large classic matrix sits in the box of : the stored size, the corner handle,
+  // A large classic matrix sits in its box: the stored size, the corner handle,
   // and scroll bars on screen. A matrix that is not large keeps its natural size and has no box.
   const box = format.tableSize;
   const scrollsX = !still && extent !== null && extent.w > extent.cw + 1;

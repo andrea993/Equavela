@@ -14,7 +14,7 @@ regions:
     at: [54, 96]
     text: |
       The beam spans L. The load q acts over the whole span. Results follow the
-      the reference application conventions for units and result formats.
+      usual conventions for units and result formats.
   - id: m1
     page: 1
     at: [54, 150]

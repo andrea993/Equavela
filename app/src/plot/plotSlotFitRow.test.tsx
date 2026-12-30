@@ -1,4 +1,4 @@
-//  (GitHub ): a Plot tab field is one ribbon row high. A taller expression is drawn scaled
+// A Plot tab field is one ribbon row high. A taller expression is drawn scaled
 // down to the row; while it is edited it opens full size in a fixed box anchored at the field, because the
 // ribbon groups clip anything taller than their rows. jsdom has no layout: the heights are stubbed.
 

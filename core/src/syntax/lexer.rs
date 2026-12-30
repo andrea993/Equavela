@@ -52,7 +52,7 @@ pub(crate) enum Tok {
     Transpose,
     Bang,
     Prime,
-    /// `%`: the reference application's postfix percent.
+    /// `%`: the postfix percent.
     Percent,
     /// `‰` or `\permille`: the per mille.
     Permille,

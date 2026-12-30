@@ -25,10 +25,10 @@ export type LabelStyle = {
 /** The styles of a worksheet, one per label. */
 export type LabelStyles = Record<LabelKind, LabelStyle>;
 
-/** The unit colour of the specification (`--unit-color` in `app/src/styles/math.css`). */
+/** The unit colour (`--unit-color` in `app/src/styles/math.css`). */
 export const UNIT_COLOR = "#1d3a99";
 
-/** The constant colour of the built-in style: the reference application's olive. */
+/** The constant colour of the built-in style: olive. */
 export const CONSTANT_COLOR = "#556b2f";
 
 /** The default text colour: black, the colour of every name that has no style of its own. */
@@ -37,9 +37,8 @@ export const DEFAULT_LABEL_COLOR = "#000000";
 /**
  * The built-in style of each label:
  * a variable italic, a constant italic in olive, a function upright, a unit bold italic in the
- * unit blue (the reference application's look), a system variable and a keyword upright and bold. A Greek name stays upright whatever its
- * label. the reference application draws constants bold italic too; we keep them
- * at the regular weight.
+ * unit blue, a system variable and a keyword upright and bold. A Greek name stays upright whatever its
+ * label. Constants stay at the regular weight.
  */
 export const DEFAULT_LABEL_STYLES: LabelStyles = {
   var: { bold: false, italic: true, underline: false, color: DEFAULT_LABEL_COLOR },
@@ -97,8 +96,8 @@ function flag(text: string | undefined, builtIn: boolean): boolean {
 }
 
 /**
- * The styles a worksheet uses: the stored value when the drawing can use it, the built-in style of
- *  otherwise, so a hand-written file never fails and never draws something impossible.
+ * The styles a worksheet uses: the stored value when the drawing can use it, the built-in style
+ * otherwise, so a hand-written file never fails and never draws something impossible.
  */
 export function labelStylesOf(settings?: Record<string, string>): LabelStyles {
   const styles = {} as LabelStyles;
@@ -176,7 +175,7 @@ export type NameStyle = {
  * What a name of `kind` carries: only the properties the worksheet stores a value for that
  * differs from the built-in style, so a name of a worksheet with no stored style draws exactly what
  * the classes of `math.css` drew before. The colour is not an inline declaration (that would beat
- * the red of a failed region): it is the attribute that selects the stylesheet rule of .
+ * the red of a failed region): it is the attribute that selects the stylesheet rule.
  */
 export function nameStyle(styles: LabelStyles, kind: LabelKind): NameStyle {
   const style = styles[kind];

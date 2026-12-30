@@ -84,7 +84,7 @@ end
     @test coupled[:, 3] ≈ coupled[:, 1] atol = 1e-6
     @test_throws EqError EqRuntime.eq_numol(col([0, 1]), 21, col([0, 1]), 2, 1, 0, heat, x -> [1.0], Any[0.0 0.0 "Q"])
 
-    # the reference application's x scheme: the five-point fourth-order difference,
+    # The x scheme: the five-point fourth-order difference,
     # exact for a polynomial of degree 4, and the same difference applied twice for u_xx.
     grid = collect(range(0, 1; length=7))
     @test EqRuntime._numol_derivative(grid .^ 4, 1 / 6) ≈ 4 .* grid .^ 3 atol = 1e-12
@@ -108,7 +108,7 @@ end
         x -> [sin(3.14159265358979 * x)], t -> Any[0.0 0.0 "D"])
     @test drift[2, 2:3] ≈ [0.30444288942166214, 0.1878740762297414] atol = 5e-6
     @test drift[5, 2:3] ≈ [0.5903214698595043, 0.34318445921774904] atol = 5e-6
-    # the reference application: "There are too few spatial discretization points" below 6.
+    # "There are too few spatial discretization points" below 6.
     @test_throws EqError EqRuntime.eq_numol(col([0, 1]), 5, col([0, 0.1]), 2, 1, 0, heat, x -> [1.0], Any[0.0 0.0 "N"])
 
     n = 9
@@ -134,7 +134,7 @@ end
     @test EqRuntime.eq_multigrid(centred, 10)[5, 5] ≈ -0.007640165441181068
     centre5 = zeros(5, 5); centre5[3, 3] = 1
     @test EqRuntime.eq_multigrid(centre5, 1)[3, 3] ≈ -0.0234375
-    # And for relax (the reference application's stopping rule): rjac = 0.5 and 0.95.
+    # And for relax (its stopping rule): rjac = 0.5 and 0.95.
     five = ones(5, 5); source5 = zeros(5, 5); source5[3, 3] = 1
     @test EqRuntime.eq_relax(five, five, five, five, fill(-4.0, 5, 5), source5, zeros(5, 5), 0.5)[3, 3] ≈ -0.3749997583998037
     @test EqRuntime.eq_relax(five, five, five, five, fill(-4.0, 5, 5), source5, zeros(5, 5), 0.95)[3, 3] ≈ -0.3749996721489395
