@@ -16,6 +16,10 @@ It brings live mathematics, explanatory text, physical units, matrices, and visu
 |---|---|
 | ![Newton's method as a program](https://equavela.org/assets/shots/newton-method-1.webp) | ![Predator-prey model with Julia block and phase portrait](https://equavela.org/assets/shots/lotka-volterra-2.webp) |
 
+| Automatic differentiation & linearization | Differential equations & energy |
+|---|---|
+| ![A pendulum linearized with three Jacobians: nonlinear against linear motion](https://equavela.org/assets/shots/linearization-3.webp) | ![Runge-Kutta solution of a damped oscillator with its energy](https://equavela.org/assets/shots/damped-oscillator-2.webp) |
+
 ## Features
 
 - **Live Calculations & Symbolic Math:** Write formulas in standard mathematical notation. Numerical evaluation is powered by Julia, and symbolic manipulation is backed by SymPy.
