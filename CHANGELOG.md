@@ -24,6 +24,8 @@ tagged and are not listed.
 ### Fixed
 
 - The drop-downs of the Plot and Traces tabs are no longer clipped on Linux (WebKitGTK).
+- Recalculating, editing or saving a project worksheet right after a calculation no longer fails with
+  "project is busy" when the disk is slow.
 
 ## [0.1.1-alpha.13] - 2026-12-29
 

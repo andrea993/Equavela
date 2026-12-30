@@ -9193,34 +9193,35 @@ mod tests {
         service.worksheet_snapshot(id).unwrap().regions
     }
 
-    /// Collects events until a `worksheet-event` named `until` arrives.
-    fn collect_until(events: &Events, until: &str) -> Vec<(String, Value)> {
-        let mut seen = Vec::new();
+    /// Collects events until `done` accepts a `worksheet-event`. A calculation that could not run
+    /// ends the wait with its message, and a timeout shows the events that did arrive.
+    fn collect_events(events: &Events, done: impl Fn(&Value) -> bool) -> Vec<(String, Value)> {
+        let mut seen: Vec<(String, Value)> = Vec::new();
         loop {
-            let event = events
+            let (name, payload) = events
                 .recv_timeout(Duration::from_secs(240))
-                .expect("event before timeout");
-            let done = event.0 == EVENT_WORKSHEET && event.1["event"] == until;
-            seen.push(event);
-            if done {
+                .unwrap_or_else(|error| panic!("{error}; events so far: {seen:#?}"));
+            let worksheet_event = name == EVENT_WORKSHEET;
+            let finished = worksheet_event && done(&payload);
+            let failed = worksheet_event && payload["event"] == "pass_failed";
+            seen.push((name, payload));
+            if finished {
                 return seen;
             }
+            assert!(!failed, "the calculation could not run: {seen:#?}");
         }
+    }
+
+    /// Collects events until a `worksheet-event` named `until` arrives.
+    fn collect_until(events: &Events, until: &str) -> Vec<(String, Value)> {
+        collect_events(events, |payload| payload["event"] == until)
     }
 
     /// Waits until the pass starts the region `region_id` (its `region_started` event).
     fn wait_for_region_started(events: &Events, region_id: &str) {
-        loop {
-            let (name, payload) = events
-                .recv_timeout(Duration::from_secs(240))
-                .expect("event before timeout");
-            if name == EVENT_WORKSHEET
-                && payload["event"] == "region_started"
-                && payload["key"]["region_id"] == region_id
-            {
-                return;
-            }
-        }
+        collect_events(events, |payload| {
+            payload["event"] == "region_started" && payload["key"]["region_id"] == region_id
+        });
     }
 
     #[test]
@@ -9492,6 +9493,15 @@ mod tests {
         }
         assert!(seen.iter().any(|(name, _)| name == EVENT_WORKSHEET));
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    #[should_panic(expected = "the calculation could not run")]
+    fn waiting_for_a_pass_that_cannot_run_fails_at_once() {
+        let (service, events) = service(Some(PathBuf::from("no-such-julia")));
+        let opened = service.new_worksheet().unwrap();
+        service.recalculate(&opened.id, false).unwrap();
+        collect_until(&events, "pass_finished");
     }
 
     #[test]
