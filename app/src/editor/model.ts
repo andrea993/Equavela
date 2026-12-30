@@ -1,5 +1,4 @@
-// Editing model: a selection over the editing tree (`tree.ts`), the reference application style
-// (compatibility section 14, spike C).
+// Editing model: a selection over the editing tree (`tree.ts`).
 //
 // - `focus` is the node enclosed by the editing lines (never a transparent node).
 // - `side` is where the vertical insertion line sits (left or right edge of the focus).
@@ -1090,7 +1089,7 @@ function deleteOwner(s: EditorState): EditorState {
     case "Neg":
     case "Not":
     case "Factorial":
-    // the reference application's percent is a postfix operator of one operand.
+    // Percent is a postfix operator of one operand.
     case "Percent":
     case "Permille":
     case "Transpose":
@@ -1926,7 +1925,7 @@ export function matrixControls(
   return cell ? { canDeleteRow: true, canDeleteColumn: true, rows: cell.node.rows, cols: cell.node.cols } : null;
 }
 
-/** Shift+Enter inside a symbolic keyword: a new keyword slot after it (the reference application: a new line with a keyword placeholder). */
+/** Shift+Enter inside a symbolic keyword: a new keyword slot after it (a new line with a keyword placeholder). */
 function addKeyword(s: EditorState): EditorState {
   for (let len = s.focus.length; len >= 1; len--) {
     const group = s.focus.slice(0, len);
@@ -2856,10 +2855,10 @@ function runRaw(s: EditorState, cmd: Command): EditorState {
     case "mul": return insertBinary(s, "Mul");
     case "inlineDiv": return insertBinary(s, "InlineDiv");
     case "cross": return insertBinary(s, "Cross");
-    // the reference application's convolution operators, from the palette.
+    // The convolution operators, from the palette.
     case "conv": return insertBinary(s, "Conv");
     case "circConv": return insertBinary(s, "CircConv");
-    // the reference application's polar operator, from the palette.
+    // The polar operator, from the palette.
     case "polar": return insertBinary(s, "Polar");
     case "addBreak": return insertBinary(s, "Add", true);
     case "subBreak": return insertBinary(s, "Sub", true);
@@ -2871,7 +2870,7 @@ function runRaw(s: EditorState, cmd: Command): EditorState {
     case "less": return insertBinary(s, "Lt");
     case "greater": return combineRelation(s, ">") ?? insertBinary(s, "Gt");
     case "lessEq": return insertBinary(s, "Le");
-    // Not equal, range and the reference application's scaling operator (the implicit product), from the palette.
+    // Not equal, range and the scaling operator (the implicit product), from the palette.
     case "notEq": return insertBinary(s, "Ne");
     case "range": return rangeFrom(s);
     case "scale": return insertBinary(s, "Juxt");

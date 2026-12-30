@@ -7,8 +7,8 @@
 
 # --------------------------------------------------------------------- setup
 
-# Internal relative tolerance: far tighter than the worksheet TOL (the reference application's solvers are
-# usually much more accurate than TOL suggests), floored at 1e-12.
+# Internal relative tolerance: far tighter than the worksheet TOL (the solvers are expected to be
+# much more accurate than TOL suggests), floored at 1e-12.
 _ode_tolerance() = clamp(tol() * 1e-5, 1e-12, 1e-8)
 
 function _ode_state(init, name)
@@ -565,7 +565,7 @@ end
 """
 `bvalfit(v1, v2, x1, x2, xf, D, load1, load2, score)`: shoots from `x1` and from `x2` to the match
 point `xf` and returns the row of the values left unspecified at `x1` followed by those left
-unspecified at `x2` for which `score(xf, y)` agrees (a `1 x (n1 + n2)` row, as the reference application returns it).
+unspecified at `x2` for which `score(xf, y)` agrees (a `1 x (n1 + n2)` row).
 """
 function eq_bvalfit(v1, v2, x1, x2, xf, D, load1, load2, score)
     g1, g2 = _real_column(v1, "bvalfit"), _real_column(v2, "bvalfit")
@@ -599,7 +599,7 @@ end
 
 """
 The x derivative of the grid values `c` with spacing `h`: five-point fourth-order differences, centred
-in the interior and one-sided at the two nodes next to each end. These are the weights the reference application's `numol`
+in the interior and one-sided at the two nodes next to each end. These are the weights `numol`
 uses.
 """
 function _numol_derivative(c::AbstractVector, h::Real)
@@ -618,7 +618,7 @@ end
 """
 `numol(x_endpts, xpts, t_endpts, tpts, num_pde, num_pae, pde_func, pinit, bc_func)`: method of
 lines for `u_t = pde_func(x, t, u, u_x, u_xx)` (and algebraic equations `0 = pde_func(...)` for the
-last `num_pae` entries) with the reference application's x scheme and Radau IIA in time. `u_x` is the five-point
+last `num_pae` entries) with the x scheme above and Radau IIA in time. `u_x` is the five-point
 fourth-order difference and `u_xx` is that difference applied to `u_x`; a Dirichlet value replaces `u`
 at its end before differentiating and a Neumann value replaces `u_x` at its end before the second
 difference. The result has `xpts` rows; the solution of each function takes `tpts` consecutive columns
@@ -818,7 +818,7 @@ _mg_coarsest(f) = (u = zeros(3, 3); u[2, 2] = -f[2, 2] / 16; u)
 """
 `multigrid(M, ncycle)`: solves `laplacian(u) = M` on the unit square for a `(2^k + 1)` square
 source matrix `M`, with zero boundary values; `ncycle` V-cycles are done on every level of a full
-multigrid sweep (so a small `ncycle` leaves an unconverged result, as in the reference application).
+multigrid sweep (so a small `ncycle` leaves an unconverged result).
 """
 function eq_multigrid(M, ncycle)
     M isa AbstractMatrix && all(x -> x isa Real && !(x isa Unitful.AbstractQuantity), M) || eqerror("multigrid needs a real matrix")

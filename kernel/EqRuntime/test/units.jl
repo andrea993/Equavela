@@ -1,4 +1,4 @@
-# the reference application units: the unit table, quantities through the operators,
+# Worksheet units: the unit table, quantities through the operators,
 # dimension errors, unit overrides and the kernel encoding.
 
 function _dimension_exponents(value)
@@ -78,7 +78,7 @@ end
     @test eq_sin(eq_mul(30.0, eq_unit("deg"))) ≈ 0.5
     @test eq_mul(2.0, eq_unit("Hz")) == 2.0u"s^-1"
     @test eq_pow(eq_mul(9.0, eq_pow(m, 2.0)), 0.5) == 3.0u"m"
-    # unit errors are the reference application errors
+    # unit errors are worksheet errors
     for failing in (
         () -> eq_add(x, eq_mul(1.0, s)),
         () -> eq_sub(x, 1.0),
@@ -226,7 +226,7 @@ end
     @test eq_lt(eq_mul(20.0, C), eq_mul(300.0, K)) == 1.0
     @test kelvin(eq_mul(eq_neg(300.0), C)) ≈ -26.85                       # no absolute-zero check
     @test_throws EqError eq_add(eq_mul(20.0, C), 1.0)
-    @test_throws EqError eq_mul(eq_vec(10, 20, 30), C)                  # the reference application: an error
+    @test_throws EqError eq_mul(eq_vec(10, 20, 30), C)                  # an error
     @test_throws EqError eq_div(eq_unit("W"), C)
     @test_throws EqError eq_mul(eq_mul(2.0, eq_unit("m")), C)
     @test eq_display_unit(eq_mul(20.0, C), C) === C

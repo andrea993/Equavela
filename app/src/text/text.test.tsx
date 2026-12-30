@@ -59,7 +59,7 @@ describe("text value", () => {
 
   it("draws a paragraph with the CSS of its style and alignment, on whole-px lines", () => {
     // One helper builds the CSS of the render and of the editor, so it is spelled once.
-    // the reference application's Normal, 10 pt.
+    // Normal, 10 pt.
     expect(paragraphStyle("normal", "left")).toEqual({
       fontSize: "13.333px",
       fontWeight: 400,
@@ -83,7 +83,7 @@ describe("text value", () => {
     );
     // The default 20 px space after stays in the stylesheet, where the last paragraph of a region has none.
     expect(paragraphCss("normal")).toBe("font-size: 13.333px; font-weight: 400; line-height: 17px; text-align: left");
-    // the reference application's style sizes in points, on whole-px line heights.
+    // The style sizes in points, on whole-px line heights.
     const points = { normal: 10, title: 28, subtitle: 18, heading1: 16, heading2: 13, heading3: 12 } as const;
     for (const [style, pt] of Object.entries(points) as [keyof typeof points, number][]) {
       const css = paragraphCss(style);
@@ -284,6 +284,15 @@ describe("TextView", () => {
     expect((root.querySelector(".tx-i.tx-u") as HTMLElement).style.lineHeight).toBe("30px");
     expect(root.querySelector(".math.tx-math")).not.toBeNull();
     expect(root.querySelector(".tx-bad")?.textContent).toBe("x +");
+  });
+
+  it("draws markup in a text run as text: no element, handler or link comes from the worksheet", () => {
+    const markup = `<img src="x" onerror="alert(1)"><script>alert(2)</script><a href="javascript:alert(3)">link</a>`;
+    const value: RichText = [{ runs: [{ kind: "text", text: markup }] }];
+    const { container } = render(<TextView paragraphs={value} width={400} />);
+    const root = container.querySelector(".text-region")!;
+    expect(root.querySelector("img, script, a, [onerror]")).toBeNull();
+    expect(root.textContent).toBe(markup);
   });
 
   it("draws the style and the alignment of every paragraph", () => {

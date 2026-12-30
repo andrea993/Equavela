@@ -1,4 +1,4 @@
-//! the reference application's percent operator:
+//! The percent operator:
 //! a postfix `%`, the value divided by 100.
 //!
 //! The text round-trips (R1, R2, R3), the tree is `Percent{expr}`, the codegen calls the

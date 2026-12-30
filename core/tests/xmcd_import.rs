@@ -51,7 +51,7 @@ fn report_text(imported: &Imported) -> String {
     out
 }
 
-///  on one worksheet: page, header and footer, settings, text, math with the `.xmcd`
+/// One worksheet with page, header and footer, settings, text, math with the `.xmcd`
 /// forms, implicit units, pictures, a page break, an area, and the reported kinds.
 #[test]
 fn basic_worksheet_matches_the_golden_worksheet() {
@@ -75,6 +75,30 @@ fn other_xml_is_refused() {
     assert!(matches!(error, ImportError::Xml { .. }), "{error}");
 }
 
+/// A hyperlink region is reported and left out: its target never reaches the worksheet.
+#[test]
+fn a_hyperlink_is_reported_and_its_target_is_not_imported() {
+    let sheet = concat!(
+        "<worksheet xmlns=\"http://schemas.mathsoft.com/worksheet30\"><regions>",
+        "<region region-id=\"1\" left=\"0\" top=\"0\" width=\"80\" height=\"20\">",
+        "<link href=\"javascript:alert(1)\"/></region>",
+        "</regions></worksheet>"
+    );
+    let imported = import_xmcd_bytes(sheet.as_bytes(), "link.xmcd").unwrap();
+    let issue = imported
+        .report
+        .issues
+        .iter()
+        .find(|issue| issue.code == "link-not-imported")
+        .expect("the hyperlink is reported");
+    assert!(
+        issue.message.contains("javascript:alert(1)"),
+        "{}",
+        issue.message
+    );
+    assert!(!imported.text.contains("javascript"), "{}", imported.text);
+}
+
 /// plots made for the purpose with the reference application, one setting changed per
 /// plot (limits, traces, pairing, log scale, grid, crossed axes, line style, colour, points,
 /// bars, stems, symbol, labels and title, legend label and visibility, column, call, root).
@@ -84,6 +108,22 @@ fn plots_match_the_golden_worksheet() {
     check_golden(fixtures().join("plots.expected.eqv"), &imported.text);
     check_golden(
         fixtures().join("plots.report.expected.txt"),
+        &report_text(&imported),
+    );
+    let id = equavela_core::project::DocumentId::new("/t.eqv").unwrap();
+    equavela_core::worksheet_file::parse_document(id, &imported.text)
+        .expect("the imported worksheet reads back");
+}
+
+/// two consecutive traces of the error type become one error trace whose y is the matrix of
+/// the bar ends; a pair with different x expressions, a trace with no partner and a pair that
+/// uses a range variable stay lines, each with a note.
+#[test]
+fn error_pairs_match_the_golden_worksheet() {
+    let imported = import("error_bars");
+    check_golden(fixtures().join("error_bars.expected.eqv"), &imported.text);
+    check_golden(
+        fixtures().join("error_bars.report.expected.txt"),
         &report_text(&imported),
     );
     let id = equavela_core::project::DocumentId::new("/t.eqv").unwrap();

@@ -44,7 +44,7 @@ pub enum WriteError {
 /// Serializes a document to its canonical YAML text (always ends with one LF).
 pub fn write_document(document: &ProjectDocument) -> Result<String, WriteError> {
     let mut out = String::new();
-    //  / : the identifying key is byte zero.
+    // The identifying key is byte zero.
     let _ = writeln!(out, "format: {FORMAT_ID}");
     write_page(&mut out, &document.page)?;
     write_page_breaks(&mut out, document)?;
@@ -690,6 +690,7 @@ fn write_plot(out: &mut String, region: &PlotRegion) -> Result<(), WriteError> {
             TraceKind::Stems => line.push_str(", type: stems"),
             TraceKind::Bars => line.push_str(", type: bars"),
             TraceKind::Steps => line.push_str(", type: steps"),
+            TraceKind::ErrorBars => line.push_str(", type: error_bars"),
         }
         if trace.line != crate::plot::TraceLineStyle::default() {
             let mut fields = Vec::new();

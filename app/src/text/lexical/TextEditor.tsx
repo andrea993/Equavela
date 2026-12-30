@@ -1,4 +1,4 @@
-// The text region editor: Lexical behind the adapter of . Nothing outside
+// The text region editor: Lexical behind an adapter. Nothing outside
 // `text/lexical/` imports Lexical. The adapter takes a `RichText`, reports a `RichText`, and
 // offers a handle for the Text Formatting tab; the region is committed by the workbench (one
 // `set_text` edit, one document undo step), the editor's own history is local while it is open.

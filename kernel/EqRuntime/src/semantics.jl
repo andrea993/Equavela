@@ -1,7 +1,7 @@
-# the reference application value and operator semantics. Generated worksheet code calls these
+# Worksheet value and operator semantics. Generated worksheet code calls these
 # functions instead of Julia operators directly.
 
-"An evaluation error that can be caught by a reference application `on error` branch."
+"An evaluation error that can be caught by an `on error` branch."
 struct EqError <: Exception
     message::String
     "Index of the program statement that raised the error, set by `eq_locate`."
@@ -16,7 +16,7 @@ function Base.showerror(io::IO, error::EqError)
 end
 eqerror(message::AbstractString) = throw(EqError(String(message)))
 
-"the reference application's dynamically scoped array origin."
+"The dynamically scoped array origin."
 const ORIGIN = ScopedValue(DEFAULT_ORIGIN)
 
 origin() = ORIGIN[]
@@ -77,7 +77,7 @@ eq_vec(elements...) = eq_matrix(length(elements), 1, elements...)
 eq_rowvec(elements...) = eq_matrix(1, length(elements), elements...)
 
 """
-Copy arrays at the reference application value-semantics boundaries. Arrays that may hold other
+Copy arrays at the worksheet value-semantics boundaries. Arrays that may hold other
 arrays (`Matrix{Any}`) are copied deeply, so nested element assignment on the
 copy never reaches the original.
 """
@@ -265,7 +265,7 @@ eq_sub(left, right) = (_check_strings(left, right); _elementwise(_scalar_sub, le
 """
     eq_percent(value)
 
-the reference application's postfix percent, `x%`: the value
+The postfix percent, `x%`: the value
 divided by 100, with the division semantics of `/` (`eq_div`). It adds no unit of its own, so
 `3.4%` is `0.034` and a value that carries units keeps them (`(5·m)%` is `0.05 m`); an array is
 divided elementwise. ``: what the reference application shows as the value of
@@ -284,7 +284,7 @@ eq_permille(value) = eq_div(value, 1000)
 """
     eq_polar(magnitude, angle)
 
-the reference application's polar operator `r∠θ`: the complex
+The polar operator `r∠θ`: the complex
 number of magnitude `r` and angle `θ`, `r·e^(i·θ)`, with the semantics of `·` and `exp`.
 """
 eq_polar(magnitude, angle) = eq_mul(magnitude, eq_exp(eq_mul(im, angle)))
@@ -324,7 +324,7 @@ function _matrix_multiply(left::AbstractMatrix, right::AbstractMatrix)
     narrow(result)
 end
 
-"Dot product; the reference application conjugates the second vector for complex values."
+"Dot product; the second vector is conjugated for complex values."
 function eq_dot(left::AbstractMatrix, right::AbstractMatrix)
     size(left, 2) == 1 && size(right, 2) == 1 && size(left, 1) == size(right, 1) ||
         eqerror("the dot product needs two vectors of the same length")

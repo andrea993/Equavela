@@ -246,7 +246,7 @@ fn odesolve_blocks_calculate_through_the_kernel() {
     assert!((real(&session, &root, "value") - 1f64.sin()).abs() < 1e-8);
     // z' = -2 z with z(0) = 3 is 3 exp(-2 s).
     assert!((real(&session, &root, "value2") - 3.0 * (-1f64).exp()).abs() < 1e-8);
-    // the reference application writes the derivative as the operator (ⅆ[s] w(s), ⅆ[s^2] v(s)): w' = -w is exp(-s) and
+    // The derivative is written as the operator (ⅆ[s] w(s), ⅆ[s^2] v(s)): w' = -w is exp(-s) and
     // v'' = -v with v(0) = 0, v(pi/2) = 1 is sin(s).
     assert!((real(&session, &root, "value3") - (-1f64).exp()).abs() < 1e-8);
     assert!((real(&session, &root, "value4") - 1f64.sin()).abs() < 1e-8);

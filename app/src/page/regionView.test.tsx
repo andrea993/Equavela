@@ -172,7 +172,7 @@ describe("the math font of a math region", () => {
 
   it("draws a region without a font of its own exactly as before", () => {
     const { container } = render(regionPage({ ...MATH, format: undefined }));
-    // No declaration at all: the stylesheet draws the reference application's 11 pt (14.667 px on 18 px of line) in black.
+    // No declaration at all: the stylesheet draws the default 11 pt (14.667 px on 18 px of line) in black.
     expect(mathBox(container).getAttribute("style")).toBeNull();
   });
 

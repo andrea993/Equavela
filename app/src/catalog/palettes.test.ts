@@ -32,7 +32,7 @@ describe("palette catalogues", () => {
     expect(all.find((e) => e.label === "stack")?.title).toContain("stack(A, B, C, …)");
     expect(all.find((e) => e.label === "convolve")?.title).toContain("convolve(S, K, [BC], [OV])");
     expect(all.find((e) => e.label === "Jacob")?.title).toContain("Jacob(F(x), x, [k])");
-    // The vector sum is our own name for the reference application's `Σv` operator.
+    // `vsum` is our own name for the vector sum operator `Σv`.
     expect(all.find((e) => e.label === "vsum")?.title).toContain("vsum(v)");
   });
 

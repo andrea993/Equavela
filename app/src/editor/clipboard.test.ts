@@ -198,7 +198,7 @@ describe("a run of call arguments", () => {
   it("refuses a list of several arguments outside a call, and keeps the paste of one expression", async () => {
     expect(await pasteMath(io, state("x+y"), "a, b")).toHaveProperty("error");
     expect(await pasteMath(io, initialState(), "a, b")).toHaveProperty("error");
-    // One expression keeps the ordinary paste of : it types into the name at the caret.
+    // One expression keeps the ordinary paste: it types into the name at the caret.
     const atName = placeCaret(state("f(x)"), [0, 1], "R");
     const typedName = await pasteMath(io, atName, "ab");
     expect("state" in typedName && root(typedName.state)).toBe(root(state("f(xab)")));

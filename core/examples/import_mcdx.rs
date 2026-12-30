@@ -1,4 +1,4 @@
-//! Imports a reference application `.mcdx` and prints the `.eqv` text and the report.
+//! Imports an `.mcdx` and prints the `.eqv` text and the report.
 //!
 //!     cargo run -q -p equavela-core --example import_mcdx -- <file.mcdx> [<out.eqv>]
 

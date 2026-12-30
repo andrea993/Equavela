@@ -1,0 +1,5 @@
+regions 4 of 4, page breaks 0
+note plot-style-dropped - number formats, tick and grid counts, grid and marker colours, equal scales, hidden arguments, the title position, symbol weights and symbol frequencies of plots are not imported
+note plot-style-dropped 2 traces 1 and 2 have the trace type error, but their x expressions differ; they are imported as lines
+note plot-style-dropped 2 trace 3 has the trace type error with no error trace after it to pair with, imported as a line
+note plot-style-dropped 4 traces 1 and 2 have the trace type error, but their y expressions use a range variable; they are imported as lines

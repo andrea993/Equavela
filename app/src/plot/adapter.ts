@@ -466,10 +466,13 @@ export type PlotlyFigure = {
 /** The fraction of the smallest x step a bar leaves empty on each side. */
 export const BAR_FILL = 0.8;
 
+/** The width of the cap at each end of an error bar, points: fixed, whatever the zoom or the scale. */
+export const ERROR_CAP_PT = 6;
+
 /**
  * The width of the bars of one trace: 0.8 of the smallest spacing between neighbouring x values,
  * in worksheet order. A trace whose points share one x value has no neighbouring spacing
- * and draws one data unit wide bars; the reference application's own width is unverified.
+ * and draws one data unit wide bars.
  */
 export function barWidth(x: ArrayLike<number>): number {
   let step = Infinity;
@@ -511,8 +514,8 @@ export function traceBase(
 /**
  * The drawing-library traces of one plot: a line trace is one of them, a stem trace its
  * segments and, when it draws markers, a second one for the markers on top, a bar trace its bars
- * and the same markers. Print and the screen use this one builder, so what renders is the same in
- * both.
+ * and the same markers, an error trace its bars, their caps and the markers at both ends. Print and
+ * the screen use this one builder, so what renders is the same in both.
  */
 export function plotlyTraces(
   spec: PlotSpec,
@@ -527,7 +530,7 @@ export function plotlyTraces(
         const assignment = spec.traces.find((item) => item.id === baseTraceId(trace.id))?.y_axis;
         return which === "y2" ? assignment === "right" : assignment !== "right";
       })
-      .map((trace) => trace.y);
+      .flatMap((trace) => (trace.y_end ? [trace.y, trace.y_end] : [trace.y]));
   return traces.flatMap((trace, index) => {
     const baseId = baseTraceId(trace.id);
     const traceSpec = spec.traces.find((item) => item.id === baseId);
@@ -537,13 +540,13 @@ export function plotlyTraces(
     const kind: NonNullable<PlotSpec["traces"][number]["type"]> =
       spec.type === "polar" ? "lines" : (traceSpec?.type ?? "lines");
     const mode = spec.type === "polar" ? "svg" : renderMode(trace.x.length, printing);
-    const reduced = printing && spec.type !== "contour" ? reduceForPrint(trace.x, trace.y) : trace;
+    const reduced = printing && spec.type !== "contour" && !trace.y_end ? reduceForPrint(trace.x, trace.y) : trace;
     const style = traceStyle(spec, trace.id, index);
     // The trace selection is screen-only: print always uses the normal style.
     const selected = !printing && (selectedTraceId === trace.id || selectedTraceId === baseId);
     const lineWidth = ptToPx(selected ? style.lineWidth + 1.5 : style.lineWidth);
     const markerSize = selected ? style.markerSize + 3 : style.markerSize;
-    // The presentation of : which parts of the trace are drawn, whatever its type.
+    // The presentation: which parts of the trace are drawn, whatever its type.
     const drawsLine = presentation !== "markers";
     const drawsMarkers = presentation !== "line";
     const yaxis = spec.type === "xy" ? { yaxis: assignment } : {};
@@ -606,6 +609,58 @@ export function plotlyTraces(
           },
         },
       ];
+    }
+    if (kind === "error_bars" && trace.y_end) {
+      // An error bar per row from one end to the other, never reduced for print and always SVG:
+      // a reduction by one column would separate the two ends of a bar.
+      const ends = trace.y_end;
+      const valid = (value: number, log: boolean) => Number.isFinite(value) && (!log || value > 0);
+      const xLog = spec.axes.x.scale === "log10";
+      const yLog = spec.axes[assignment]?.scale === "log10";
+      const xs: (number | null)[] = [];
+      const ys: (number | null)[] = [];
+      const endX: number[] = [];
+      const endY: number[] = [];
+      for (let i = 0; i < trace.x.length; i++) {
+        const x = trace.x[i];
+        const low = trace.y[i];
+        const high = ends[i];
+        if (!valid(x, xLog) || !valid(low, yLog) || !valid(high, yLog)) continue;
+        xs.push(x, x, null);
+        ys.push(low, high, null);
+        endX.push(x, x);
+        endY.push(low, high);
+      }
+      const out: PlotlyTrace[] = [];
+      if (drawsLine) {
+        out.push({
+          layer: "scatterlayer",
+          traceId: baseId,
+          data: { type: "scatter", mode: "lines", x: xs, y: ys, ...yaxis, connectgaps: false, line, hoverinfo: "skip" },
+        });
+        // A cap is a horizontal line marker: its width is in points on screen and in print.
+        out.push({
+          layer: "scatterlayer",
+          traceId: baseId,
+          data: {
+            type: "scatter",
+            mode: "markers",
+            x: endX,
+            y: endY,
+            ...yaxis,
+            marker: { symbol: "line-ew", size: ptToPx(ERROR_CAP_PT), color: style.lineColor, line: { color: style.lineColor, width: lineWidth } },
+            hoverinfo: "skip",
+          },
+        });
+      }
+      if (drawsMarkers) {
+        out.push({
+          layer: "scatterlayer",
+          traceId: baseId,
+          data: { type: "scatter", mode: "markers", x: endX, y: endY, ...yaxis, marker, hoverinfo: "skip" },
+        });
+      }
+      return out;
     }
     if (kind === "stems") {
       const base = traceBase(frame, assignment, spec.axes[assignment]?.scale ?? "linear", onAxis(assignment));

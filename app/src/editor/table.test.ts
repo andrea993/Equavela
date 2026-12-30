@@ -1,4 +1,4 @@
-// the specification: a table in the math editor.
+// A table in the math editor.
 import { describe, expect, it } from "vitest";
 import { initialState, placeCaret, runCommand } from "./model";
 import { ph, toWire, withTableUnitSlots, type Node } from "./tree";

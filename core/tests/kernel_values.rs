@@ -151,7 +151,7 @@ fn numbered(rows: usize, cols: usize) -> KernelValue {
 
 #[test]
 fn a_large_matrix_reaches_the_frontend_as_its_first_block() {
-    // the specification : more than 10 000 elements -> the first 100 x 50 block.
+    // More than 10 000 elements -> the first 100 x 50 block.
     let large = numbered(300, 80);
     let json = serde_json::to_value(large.display_form().as_ref()).unwrap();
     assert_eq!(json["rows"], 300);

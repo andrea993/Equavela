@@ -7,9 +7,9 @@
     product = eq_convolve(eq_vec(1, 2, 3), eq_vec(4, 5))
     @test vec(product) == [4.0, 13, 22, 15]
     @test size(product) == (4, 1)
-    # A row vector is a matrix of one row: the result has the size of the signal (the reference application).
+    # A row vector is a matrix of one row: the result has the size of the signal.
     @test eq_convolve(eq_rowvec(1, 2, 3, 4), eq_rowvec(1, 2, 3)) == [4.0 10 16 17]
-    # A row signal with a column kernel is the signal (the reference application).
+    # A row signal with a column kernel is the signal.
     @test eq_convolve(eq_rowvec(1, 2, 3, 4), eq_vec(1, 2, 3)) == [1.0 2 3 4]
     # Complex elements.
     @test vec(eq_convolve(eq_vec(1 + im, 2), eq_vec(1, -im))) ≈ [1+im, 3-im, -2im]
@@ -21,7 +21,7 @@ end
 
 @testset "crosscorr: the kernel is not reversed, 1-D" begin
     signal, kernel = eq_vec(1, 2, 3, 4), eq_vec(1, 2, 3)
-    # the reference application: the positive lags first, then the negative ones.
+    # The positive lags first, then the negative ones.
     @test vec(eq_crosscorr(signal, kernel)) == [14.0, 20, 11, 4, 3, 8]
     @test size(eq_crosscorr(eq_vec(1, 2, 3), eq_vec(4, 5))) == (4, 1)
     @test vec(eq_crosscorr(signal, kernel, 0.0, 2.0)) == [8.0, 14, 20, 11, 4, 3]
@@ -122,7 +122,7 @@ end
     @test size(eq_deconvolve(product, kernel)) == (3, 1)
     @test vec(eq_deconvolve(eq_vec(1, 3, 3, 1), eq_vec(1, 1))) ≈ [1.0, 2, 1]
     @test vec(eq_deconvolve(eq_vec(6, 5, 1), eq_vec(3, 1))) ≈ [2.0, 1]
-    # Inexact divisions, as the reference application returns them.
+    # Inexact divisions.
     @test vec(eq_deconvolve(eq_vec(1, 3, 3, 1, 5), eq_vec(1, 1))) ≈ [-1.5, 4.5, -1.5, 2.5]
     @test vec(eq_deconvolve(eq_vec(1, 3, 3, 1), eq_vec(1, 1, 1))) ≈ [5 / 3, 5 / 3]
     # A divisor that starts with zero is a shift.

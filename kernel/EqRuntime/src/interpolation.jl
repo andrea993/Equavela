@@ -188,7 +188,7 @@ from the knots by its length, so `Spline2(x, y, n, u)` works. `u` lists ALL the 
 included; the ends are clipped to the range of the data and only the points inside take part in the fit.
 Without `u` the knots are equally spaced over the data and one interval is added at a time until the
 Durbin-Watson statistic of the residuals reaches 2; the standard deviations and `level` are then
-ignored (as in the reference application). The result is the column `[n + 1; k; the k + 1 knots; the n + k
+ignored. The result is the column `[n + 1; k; the k + 1 knots; the n + k
 coefficients; standard error; 0; Durbin-Watson statistic; q1; q2]` for `Binterp` and `DWS`, with
 `q1 = q2 = 1e30` and a negated standard error when only one degree of freedom is left. `q1` and `q2` (two
 probabilities of the Durbin-Watson test) are not reproduced and are `NaN`.
@@ -384,7 +384,7 @@ end
 
 """
 `polyint(vx, vy, x)`: `[value; error estimate]` of the polynomial through all points; the error
-estimate is the last correction of the algorithm, with its sign (as in the reference application).
+estimate is the last correction of the algorithm, with its sign.
 """
 function eq_polyint(vx, vy, x)
     xs, ys = _interpolation_data(vx, vy, "polyint")
@@ -413,7 +413,7 @@ function eq_polyiter(vx, vy, x, N, e)
     reshape([0.0, float(last_order), steps[last_order+1][1]], :, 1)
 end
 
-"`rationalint(vx, vy, x)`: `[value; error estimate]` of the Bulirsch-Stoer rational interpolant; the error estimate keeps its sign (as in the reference application)."
+"`rationalint(vx, vy, x)`: `[value; error estimate]` of the Bulirsch-Stoer rational interpolant; the error estimate keeps its sign."
 function eq_rationalint(vx, vy, x)
     xs, ys = _interpolation_data(vx, vy, "rationalint")
     at = _real_bare(x, "rationalint")

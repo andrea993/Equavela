@@ -1,5 +1,4 @@
-# the reference application built-in functions (batch 2). Specs: the specification and
-# compatibility . Every function returns the reference application values (Float64,
+# Worksheet built-in functions (batch 2). Every function returns worksheet values (Float64,
 # ComplexF64, Unitful quantities, strings, 2-D matrices) and signals user-visible
 # failures with EqError.
 
@@ -120,7 +119,7 @@ end
 
 """
 `vsum(v)`: the sum of the elements of an array, in reading order (a matrix row by row) and with
-`+` semantics - the reference application's vector sum operator `Σv`
+`+` semantics - the vector sum operator `Σv`
 . No index is computed, so the result never depends on `ORIGIN`; the units of the terms ride
 through the addition and an empty array sums to 0.
 """
@@ -305,8 +304,7 @@ eq_sin(value) = _function_of(sin, x -> sin(_plain(x, "sin")), value)
 eq_cos(value) = _function_of(cos, x -> cos(_plain(x, "cos")), value)
 eq_tan(value) = _function_of(tan, x -> tan(_plain(x, "tan")), value)
 
-# Outside [-1, 1] the value is Julia's complex one (decision 2026-11-10: `acos(2) = -1.317i`,
-# where the reference application takes the other side of the cut).
+# Outside [-1, 1] the value is Julia's complex one (`acos(2) = -1.317i`).
 _across_cut(x::Real) = complex(Float64(x))
 
 function _inverse_trig(f, name)

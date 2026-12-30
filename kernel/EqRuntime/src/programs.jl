@@ -1,4 +1,4 @@
-# the reference application programs: the runtime API that generated code calls.
+# Worksheet programs: the runtime API that generated code calls.
 # The Rust code generator (later) emits plain Julia
 # control flow plus the helpers below; all reference-specific semantics live
 # here. test/programs.jl contains hand-written Julia that
@@ -19,7 +19,7 @@
 # one declaration per line (`local a = nothing, b = nothing` parses as a tuple).
 # `local` is required: in a closure a bare `x = ...` would write to a variable
 # of the enclosing program, and Julia's soft scope would make an assignment
-# inside `for`/`if` private to that block, while the specification says a local is visible
+# inside `for`/`if` private to that block, while a local of a worksheet program is visible
 # after the block in which it was made. `nothing` means "not defined yet".
 #   - the first `x[i] <- v` on `nothing` creates the array;
 #   - a read that may happen before any assignment (assigned only inside an
@@ -101,7 +101,7 @@
 #                        end
 #                      `eq_caught` re-throws interrupts so a user
 #                      interrupt is never swallowed; every other Exception, Julia
-#                      ones included (bounds, domain, singular), is a reference application
+#                      ones included (bounds, domain, singular), is a worksheet
 #                      error.
 #   error("text") `eq_error("text")`; catchable by `try`.
 #   lazy operands `eq_and(a, () -> b)`, `eq_or(a, () -> b)`,
@@ -131,7 +131,7 @@ eq_result(value) =
 """
     eq_for_items(source)
 
-Iteration source of a reference application `for`: a range variable as is, a matrix or row
+Iteration source of a worksheet `for`: a range variable as is, a matrix or row
 vector as its elements row by row, a column vector as its elements.
 Arrays are copied, so assigning into the source in the loop body does not change
 the iteration. A scalar iterates once (spec silent).

@@ -17,10 +17,12 @@ export type TraceFrame = {
   id: string;
   x: Float64Array;
   y: Float64Array;
+  /** The other end of each bar of an error trace; `y` holds the first end. */
+  y_end?: Float64Array;
   z?: { rows: number; cols: number; values: Float64Array; dimension: DimensionComponent[] };
   x_dimension: DimensionComponent[];
   y_dimension: DimensionComponent[];
-  /** Points with both coordinates finite; the others are gaps (NaN). */
+  /** Points with both coordinates finite (for an error trace, both ends); the others are gaps (NaN). */
   finite: number;
   /** The worksheet length when the trace was reduced for display. */
   downsampled_from: number | null;
@@ -85,6 +87,7 @@ type Header = {
     id: string;
     x: Buffer;
     y: Buffer;
+    y_end?: Buffer;
     z?: { rows: number; cols: number; values: Buffer; dimension: DimensionComponent[] };
     x_dimension: DimensionComponent[];
     y_dimension: DimensionComponent[];
@@ -129,6 +132,8 @@ export function decodePlotFrame(frame: ArrayBuffer | Uint8Array): PlotFrame {
     traces: header.traces.map((trace) => {
       const x = read(trace.x);
       const y = read(trace.y);
+      const yEnd = trace.y_end ? read(trace.y_end) : undefined;
+      if (yEnd && yEnd.length !== x.length) throw new Error(`trace \`${trace.id}\` has unequal x and bar end lengths`);
       const z = trace.z ? { ...trace.z, values: read(trace.z.values) } : undefined;
       if (z && (z.rows < 2 || z.cols < 2 || z.rows !== y.length || z.cols !== x.length || z.rows * z.cols !== z.values.length)) {
         throw new Error("contour grid shape does not match its buffers");
@@ -138,6 +143,7 @@ export function decodePlotFrame(frame: ArrayBuffer | Uint8Array): PlotFrame {
         id: trace.id,
         x,
         y,
+        ...(yEnd ? { y_end: yEnd } : {}),
         ...(z ? { z } : {}),
         x_dimension: trace.x_dimension,
         y_dimension: trace.y_dimension,
@@ -173,6 +179,7 @@ export function encodePlotFrame(frame: PlotFrame): Uint8Array {
       id: trace.id,
       x: push(trace.x),
       y: push(trace.y),
+      ...(trace.y_end ? { y_end: push(trace.y_end) } : {}),
       ...(trace.z ? { z: { ...trace.z, values: push(trace.z.values) } } : {}),
       x_dimension: trace.x_dimension,
       y_dimension: trace.y_dimension,
@@ -199,4 +206,15 @@ export function makeTrace(id: string, x: ArrayLike<number>, y: ArrayLike<number>
   let finite = 0;
   for (let i = 0; i < xs.length; i++) if (Number.isFinite(xs[i]) && Number.isFinite(ys[i])) finite++;
   return { id, x: xs, y: ys, x_dimension: [], y_dimension: [], finite, downsampled_from: null };
+}
+
+/** An error trace built from plain numbers: `y` and `yEnd` are the two ends of each bar. */
+export function makeErrorTrace(id: string, x: ArrayLike<number>, y: ArrayLike<number>, yEnd: ArrayLike<number>): TraceFrame {
+  const trace = makeTrace(id, x, y);
+  const ends = Float64Array.from(yEnd, (v) => (Number.isFinite(v) ? v : NaN));
+  let finite = 0;
+  for (let i = 0; i < trace.x.length; i++) {
+    if (Number.isFinite(trace.x[i]) && Number.isFinite(trace.y[i]) && Number.isFinite(ends[i])) finite++;
+  }
+  return { ...trace, y_end: ends, finite };
 }

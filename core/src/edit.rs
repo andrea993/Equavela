@@ -70,14 +70,14 @@ pub enum EditCommand {
         values: BTreeMap<String, Option<String>>,
     },
     /// Disables the region
-    ///  or enables it again; content, place and size stay as they are.
+    /// or enables it again; content, place and size stay as they are.
     SetEnabled { region_id: String, enabled: bool },
     /// Replaces the page setup of the document. The
     /// regions that would sit in the new left or top margin move into the printable area in the
     /// same undo step, so the inverse is a batch that restores the old page setup first.
     SetPageSetup { page: PageSetup },
     /// Sets or clears (`None`, or an empty map) the result-format override of a math region
-    ///: keys of the `format.*` display settings.
+    /// Keys of the `format.*` display settings.
     SetResultFormat {
         region_id: String,
         format: Option<BTreeMap<String, String>>,
@@ -89,7 +89,7 @@ pub enum EditCommand {
         options: Option<BTreeMap<String, String>>,
     },
     /// Sets (`Some`) or removes (`None`) entries of the worksheet `settings:` mapping: the
-    /// worksheet-wide result format of `the specification`, keys of the
+    /// worksheet-wide result format, keys of the
     /// `format.*` display settings. Only display settings are accepted: a calculation setting
     /// (`TOL`, `exact-boolean`) changes results and has no edit path yet. The values themselves
     /// are not checked here; the reader that uses them ignores the ones it does not know
@@ -98,7 +98,7 @@ pub enum EditCommand {
         values: BTreeMap<String, Option<String>>,
     },
     /// Sets (`Some`) or removes (`None`) the calculation settings of the worksheet
-    /// `settings:` mapping: the two tolerances `TOL` and `CTOL` of `the specification`.
+    /// `settings:` mapping: the two tolerances `TOL` and `CTOL`.
     /// Only those two keys are accepted: a
     /// display setting belongs to [`EditCommand::SetResultDefaults`], and the settings this
     /// feature does not model are refused. The values themselves are not checked here (a
@@ -109,8 +109,8 @@ pub enum EditCommand {
         values: BTreeMap<String, Option<String>>,
     },
     /// Sets (`Some`) or removes (`None`) entries of the worksheet `settings:` mapping: the
-    /// worksheet-wide label styles of `the specification`, keys of the form
-    /// `label-style.<label>.<property>` with a label of `the specification` (variable,
+    /// worksheet-wide label styles, keys of the form
+    /// `label-style.<label>.<property>` with a label (variable,
     /// constant, function, unit, system, keyword) and a property `bold`, `italic`, `underline` or
     /// `color`. Only a label style is accepted: a
     /// result format belongs to [`EditCommand::SetResultDefaults`], a calculation setting to
@@ -186,7 +186,7 @@ pub enum EditCommand {
     /// together: the line commands lay the pages out again and send the result with the moves in
     /// the same [`EditCommand::Batch`]. The inverse sets the old list back.
     SetPageBreaks { breaks: Vec<PageBreak> },
-    /// Replaces the path of an include region (GitHub ): another file to include, or the new
+    /// Replaces the path of an include region: another file to include, or the new
     /// name of the same one. The path is stored as given; it must not be
     /// empty and must resolve against the document's folder.
     SetIncludePath { region_id: String, path: String },

@@ -101,7 +101,7 @@ fn symbolic_command_sequence_arguments_import_in_order() {
         .expect("the worksheet reader accepts the imported symbolic command");
 }
 
-/// the reference application saves a keyword with two or more arguments as left-nested sequences; they import as
+/// An .mcdx stores a keyword with two or more arguments as left-nested sequences; they import as
 /// one keyword group.
 #[test]
 fn nested_symbolic_command_sequences_import_as_one_group() {
@@ -124,7 +124,7 @@ fn nested_symbolic_command_sequences_import_as_one_group() {
     );
 }
 
-///  / : a named function definition can be an inline argument to a call.
+/// A named function definition can be an inline argument to a call.
 #[test]
 fn a_function_definition_as_a_call_argument_imports() {
     let imported = import("functionarg");
@@ -203,7 +203,7 @@ fn unsupported_content_is_reported_never_dropped_silently() {
     check_report_golden("issues", &imported);
 }
 
-///  and the smaller math gaps of slice 2: every imported program passed `parse_statement`
+/// Programs: every imported program passes `parse_statement`
 /// (the importer validates), and the golden shows the canonical block form.
 #[test]
 fn programs_and_math_gaps_match_the_golden_worksheet() {
@@ -215,7 +215,7 @@ fn programs_and_math_gaps_match_the_golden_worksheet() {
         .expect("the worksheet reader accepts the imported programs");
 }
 
-///  (GitHub ): a program's local definition may define a function, and in
+/// A program's local definition may define a function, and in
 /// `.mcdx` its target is an `ml:function` (`ml:id` plus `ml:boundVars`), as on the left side of a
 /// worksheet `define`. Every region of the fixture imports with no issue.
 #[test]
@@ -250,7 +250,7 @@ fn a_program_local_function_is_imported() {
         .expect("the worksheet reader accepts the imported local functions");
 }
 
-///  (GitHub ): a destructuring definition whose cells are matrices,
+/// A destructuring definition whose cells are matrices,
 /// a call with a destructuring inline argument, and a nested destructuring in a program all
 /// import, and every region passes `parse_statement` (the importer validates).
 #[test]
@@ -288,7 +288,7 @@ fn a_nested_destructuring_target_is_imported() {
         .expect("the worksheet reader accepts the imported nested destructuring");
 }
 
-///  to 5 (GitHub ): an `ml:apply` whose head is itself the `indexer`
+/// An `ml:apply` whose head is itself the `indexer`
 /// apply is a call of an element of an array — `F[i](x)`, `F[i, j](x)` — and it is imported with
 /// no issue.
 #[test]
@@ -313,9 +313,9 @@ fn a_call_of_an_element_of_an_array_is_imported() {
         .expect("the worksheet reader accepts the imported element call");
 }
 
-///  (GitHub ): a `localDefine` in an operand position — alone, or under
-/// an `ml:parens` that then adds no second pair — is the parenthesised local definition of
-/// the specification, and it is imported with no issue.
+/// A `localDefine` in an operand position — alone, or under
+/// an `ml:parens` that then adds no second pair — is a parenthesised local definition, and it is
+/// imported with no issue.
 #[test]
 fn a_parenthesised_local_definition_is_imported() {
     let imported = import("parendef");
@@ -543,15 +543,15 @@ fn formatted_placeholders_hold_inline_math() {
     );
 }
 
-///  and the specification : an axis limit that is an expression is imported as the
-/// expression itself, canonical, so it keeps following its definition; the value the reference application saved
+/// An axis limit that is an expression is imported as the
+/// expression itself, canonical, so it keeps following its definition; the value the file stores
 /// for it is not used and the plot carries no note. A typed number stays a number.
 #[test]
 fn plot_limits_given_by_expressions_keep_the_expression() {
     let imported = import("plotlimits");
     check_golden("plotlimits", &imported);
     assert!(
-        // `L` is defined nowhere and carries no label: the reference application draws it as a name, so it stays one.
+        // `L` is defined nowhere and carries no label: it is an ordinary name, so it stays one.
         imported.text.contains(r#"x: {min: "-L/2", max: "L/2"}"#),
         "{}",
         imported.text
@@ -593,7 +593,7 @@ fn plot_limits_given_by_expressions_keep_the_expression() {
     );
 }
 
-///  / : `array-origin` other than 0 becomes the worksheet's `ORIGIN` setting, with
+/// `array-origin` other than 0 becomes the worksheet's `ORIGIN` setting, with
 /// no note.
 #[test]
 fn a_nonzero_array_origin_becomes_the_origin_setting() {
@@ -607,7 +607,7 @@ fn a_nonzero_array_origin_becomes_the_origin_setting() {
         .any(|n| n.code == "origin-nonzero-ignored"));
 }
 
-///  / : the two tolerances of `calculation.xml` become the worksheet settings
+/// The two tolerances of `calculation.xml` become the worksheet settings
 /// `TOL` and `CTOL`, and a value equal to the built-in default is not stored.
 #[test]
 fn the_tolerances_of_the_calculation_settings_are_imported() {
@@ -630,7 +630,7 @@ fn the_tolerances_of_the_calculation_settings_are_imported() {
     assert!(!plain.text.contains("  CTOL:"), "{}", plain.text);
 }
 
-///  step 5 (GitHub ): a reference application `pageBreak` becomes a `page-breaks:` entry for the
+/// An .mcdx `pageBreak` becomes a `page-breaks:` entry for the
 /// page it ends, at most one per page and in the frame of the regions of that page. The regions
 /// after a break continue on the next page; a page that starts because the content reached the
 /// bottom margin is not a manual break and gets no entry; a break below the bottom margin is
@@ -656,7 +656,7 @@ fn an_mcdx_page_break_becomes_a_page_break_entry() {
         .expect("the reader accepts the imported page breaks");
     let document = loaded.project.document(&loaded.root).unwrap();
     // Page 1 ends at its break, page 3 by an explicit break after an overflow page, page 4 at the
-    // printable bottom because the reference application's break lies in the bottom margin.
+    // printable bottom because the stored break lies in the bottom margin.
     assert_eq!(
         document.page_breaks,
         vec![
@@ -691,7 +691,7 @@ fn an_mcdx_page_break_becomes_a_page_break_entry() {
     assert_eq!(written, imported.text);
 }
 
-///  step 5: a `pageBreak` nested in a container is a region of that container, not of the page
+/// A `pageBreak` nested in a container is a region of that container, not of the page
 /// flow: it ends no page and stores no entry, but the report counts it and notes it.
 #[test]
 fn a_page_break_nested_in_a_container_ends_no_page() {
@@ -724,7 +724,7 @@ fn a_page_break_nested_in_a_container_ends_no_page() {
     assert!(!imported.text.contains("page-breaks:"), "{}", imported.text);
 }
 
-///  (GitHub ): the regions of `header.xml` and `footer.xml` become the page lines.
+/// The regions of `header.xml` and `footer.xml` become the page lines.
 /// A region lands in the slot its centre falls in, in thirds of the printable width; a text region
 /// gives its plain text, with one space between paragraphs; `pageNumber`, `fileName` and
 /// `dateSaved` give the tokens `{page}`, `{file}` and `{date}`; an unknown field keeps the text it
@@ -749,7 +749,7 @@ fn mcdx_header_and_footer_regions_become_the_page_lines() {
         "Issued by J. Smith Uncontrolled when printed"
     );
     assert_eq!(page.footer.center, "{page}");
-    // The unknown field keeps the text the reference application saved, in x order before the date field.
+    // The unknown field keeps the text the file stores, in x order before the date field.
     assert_eq!(page.footer.right, "C {date}");
     // The tokens are stored unexpanded, so reading the imported text and writing it again gives
     // the same file.
@@ -801,7 +801,7 @@ fn mcdx_header_and_footer_regions_become_the_page_lines() {
     );
 }
 
-/// an empty `<header><regions /></header>` is what the reference application writes for no header, so the
+/// An empty `<header><regions /></header>` means no header, so the
 /// imported page setup carries neither `header:` nor `footer:`.
 #[test]
 fn an_empty_mcdx_header_and_footer_write_no_page_line() {
@@ -821,7 +821,7 @@ fn an_empty_mcdx_header_and_footer_write_no_page_line() {
     );
 }
 
-///  / : a sum or product whose bound variable is an expression is imported as a
+/// A sum or product whose bound variable is an expression is imported as a
 /// free slot as written; the classic bounded sum still imports as before.
 #[test]
 fn a_decorated_sum_index_is_imported_as_a_free_slot() {
@@ -837,7 +837,7 @@ fn a_decorated_sum_index_is_imported_as_a_free_slot() {
     assert!(imported.text.contains("∑[i ∈ 1..4] i ="));
 }
 
-///  / : the reference application's vector sum, a summation whose bound variable is a
+/// The vector sum, a summation whose bound variable is a
 /// placeholder, is imported as the built-in function `vsum(v)` - the sum of the elements of the
 /// array - whatever expression the array is. A real bound beside a placeholder variable is not a
 /// vector sum and a product has no vector form, so both stay reported.
@@ -898,7 +898,7 @@ fn pictures_become_image_regions() {
         .expect("the reader accepts the imported images");
 }
 
-/// the specification : XY plots become plot regions (shared x, log axes, presentation from the
+/// XY plots become plot regions (shared x, log axes, presentation from the
 /// trace style); every style field the model holds (line style, width, colour, marker shape and
 /// colour) is imported, and 3D plots, unpairable expressions and empty expressions are reported.
 ///
@@ -922,7 +922,7 @@ fn plots_become_plot_regions() {
     };
     let traces = &plot.plot.traces;
     assert_eq!(traces.len(), 6, "one trace per y expression");
-    // `line-weight` is the width in points and the reference application's ARGB colour becomes its opaque RGB.
+    // `line-weight` is the width in points and the stored ARGB colour becomes its opaque RGB.
     assert_eq!(traces[0].presentation, TracePresentation::Line);
     assert_eq!(traces[0].line.style, TraceLinePattern::Solid);
     assert_eq!(traces[0].line.width, 2.0);
@@ -965,12 +965,12 @@ fn plots_become_plot_regions() {
     assert!(note.message.contains("marker size"), "{}", note.message);
 }
 
-/// the specification (GitHub ): the `axisLine position` of an axis is imported.
+/// The `axisLine position` of an axis is imported.
 /// `origin` is the axis position `origin`, in any case; every other value and an axis without an
 /// `axisLine` keep the model's default `boundary`. The plot's own `origin-positioning` attribute
-/// is the reference application's summary of the same thing and is not consulted.
+/// is a summary of the same thing and is not consulted.
 ///
-/// The fixture is synthetic (the reviewer's example of the shape, GitHub ): no reference application file
+/// The fixture is synthetic (the reviewer's example of the shape, : no reference application file
 /// with origin positioning is committed and the corpus is not available to the tests.
 #[test]
 fn a_plot_keeps_the_saved_axis_position() {
@@ -1006,8 +1006,9 @@ fn a_plot_keeps_the_saved_axis_position() {
     assert_eq!(plots[1].plot.axes.y.position, PlotAxisPosition::Boundary);
 }
 
-/// the specification : the text of `traceStyle` is the trace type; the mapping is
-/// case-insensitive, `bar` and `bars`/`step` and `steps` are the same type, and a text the model
+/// The text of `traceStyle` is the trace type; the mapping is
+/// case-insensitive, `bar` and `bars`/`step` and `steps` are the same type, `error` is the error
+/// bar type, and a text the model
 /// does not draw keeps a line trace and is named per trace. The fixture is synthetic: it carries
 /// the type names of the example worksheet (`stems`, with a symbol and with a solid line)
 /// and the near misses a real file could carry.
@@ -1027,7 +1028,7 @@ fn plot_trace_types_come_from_the_trace_style_text() {
         panic!("the imported region should be a plot");
     };
     let traces = &plot.plot.traces;
-    assert_eq!(traces.len(), 7);
+    assert_eq!(traces.len(), 8);
     // the spectrum trace: `stems` with `line-style="None"` and a symbol is a marker-only
     // stem trace, so it draws only the markers at the tops of the stems.
     assert_eq!(traces[0].kind, TraceKind::Stems);
@@ -1045,9 +1046,12 @@ fn plot_trace_types_come_from_the_trace_style_text() {
     assert_eq!(traces[3].kind, TraceKind::Bars);
     assert_eq!(traces[4].kind, TraceKind::Steps);
     assert_eq!(traces[5].kind, TraceKind::Steps);
-    // A text the model does not draw keeps a line trace and says so.
-    assert_eq!(traces[6].kind, TraceKind::Lines);
+    // The Error trace keeps its two-column y matrix as the ends of its bars.
+    assert_eq!(traces[6].kind, TraceKind::ErrorBars);
     assert_eq!(traces[6].line.color.as_deref(), Some("#9A7400"));
+    // A text the model does not draw keeps a line trace and says so.
+    assert_eq!(traces[7].kind, TraceKind::Lines);
+    assert_eq!(traces[7].line.color.as_deref(), Some("#5A5A5A"));
     let note = imported
         .report
         .notes
@@ -1055,8 +1059,8 @@ fn plot_trace_types_come_from_the_trace_style_text() {
         .find(|note| note.code == "plot-trace-type-dropped")
         .expect("the unknown trace type note");
     assert_eq!(note.region.as_deref(), Some("0"));
-    assert!(note.message.contains('7'), "{}", note.message);
-    assert!(note.message.contains("error"), "{}", note.message);
+    assert!(note.message.contains('8'), "{}", note.message);
+    assert!(note.message.contains("box"), "{}", note.message);
     assert_eq!(
         imported
             .report
@@ -1102,8 +1106,8 @@ fn areas_become_collapsible_areas_with_their_members() {
     );
 }
 
-/// solve-block spec section 9: a `solveblock` becomes flat regions of a version 15 of the reference application style
-/// block (`Given`, the constraints, the call), nested regions read in top order. The fixture is
+/// A `solveblock` becomes the flat regions of a solve block (`Given`, the constraints, the call),
+/// nested regions read in top order. The fixture is
 /// synthetic (modelled on the extractor's view of the container, no reference application file with a solve
 /// block is committed).
 #[test]
@@ -1111,7 +1115,7 @@ fn a_solve_block_becomes_flat_given_regions() {
     let imported = import("solveblocks");
     check_golden("solveblocks", &imported);
     check_report_golden("solveblocks", &imported);
-    // the reference application region counts once, whatever number of regions it becomes
+    // The source region counts once, whatever number of regions it becomes
     assert_eq!(imported.report.regions_total, 4);
     assert_eq!(imported.report.regions_imported, 4);
     assert!(!imported.text.contains("solve:"), "{}", imported.text);
@@ -1166,7 +1170,7 @@ fn an_odd_solve_block_is_imported_as_its_lines_and_noted() {
 
 /// the display settings of `presentation.xml` become `settings:` keys, each
 /// only where it differs from its default. A label style is imported only where it differs from
-/// the reference application's own default style of the label, so an untouched the reference application worksheet keeps our look; the
+/// the default style of the label that an .mcdx stores, so an imported worksheet with untouched styles keeps our look; the
 /// options of the Engineering format and the defaults (complex threshold 10, no expanded arrays)
 /// add nothing.
 #[test]
@@ -1207,7 +1211,7 @@ fn display_settings_become_worksheet_settings() {
     }
 }
 
-/// a worksheet at the reference application's defaults (the `basic` fixture has no display settings, and a
+/// A worksheet with default display settings (the `basic` fixture has no display settings, and a
 /// default `presentation.xml` behaves the same) carries no display key at all.
 #[test]
 fn default_display_settings_add_no_keys() {
@@ -1216,15 +1220,15 @@ fn default_display_settings_add_no_keys() {
     assert!(!imported.text.contains("label-style."), "{}", imported.text);
 }
 
-/// the reference application's row operator is `M⟪i⟫`, its convolution
-/// operator is the built-in `convolve(a, b)` with its defaults and its partial
+/// The row operator is `M⟪i⟫`, the convolution
+/// operator is the built-in `convolve(a, b)` with its defaults, the partial
 /// derivative is `∂[x] e`, and element-of is `x ∈ v` (`In`).
 #[test]
 fn rows_and_convolutions_are_imported() {
     let imported = import("rowconv");
     check_golden("rowconv", &imported);
     assert!(imported.text.contains("r := M⟪1⟫"), "{}", imported.text);
-    // `A` is defined nowhere and carries no label: the reference application draws it as a name, so it stays one.
+    // `A` is defined nowhere and carries no label: it is an ordinary name, so it stays one.
     assert!(imported.text.contains("(A + B)⟪0⟫ᵀ ="), "{}", imported.text);
     assert!(
         imported.text.contains("c := convolve(u, h(t))"),
@@ -1286,8 +1290,8 @@ fn a_range_in_the_index_of_an_operator_is_imported() {
         .expect("the worksheet reader accepts the imported range selection");
 }
 
-/// the reference application's percent is `ml:percent` applied to one operand and becomes the
-/// postfix `x%` of the specification to 3 — with the unit
+/// The percent is `ml:percent` applied to one operand and becomes the
+/// postfix `x%` — with the unit
 /// override placeholder of `<ml:unitOverride>` that shows `3.4% =` and no unit.
 #[test]
 fn percent_is_imported() {
@@ -1316,7 +1320,7 @@ fn percent_is_imported() {
         .expect("the worksheet reader accepts the imported percent");
 }
 
-/// a display-only ellipsis cell is the reference application's
+/// A display-only ellipsis cell is a
 /// range-shaped placeholder — an `ml:range` whose bounds carry no value — and is imported as a
 /// cell of the matrix, so the region parses and prints instead of failing with `found ..`.
 /// A range cell with real bounds is not a matrix cell and stays unparsable.
@@ -1345,7 +1349,7 @@ fn ellipsis_cells_are_imported() {
     assert_eq!(imported.report.issues[0].region.as_deref(), Some("2"));
 }
 
-/// the reference application stores an `if` chain as one `ml:if` with a `then`, any number of `ml:elseif` and an optional
+/// An .mcdx stores an `if` chain as one `ml:if` with a `then`, any number of `ml:elseif` and an optional
 /// `else`. Every branch is imported, in order: dropping the `elseif` ones silently emptied the matrices the
 /// a `a test worksheet` builds, so `lsolve` found them singular.
 #[test]

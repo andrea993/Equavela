@@ -147,7 +147,7 @@ const steps = {
     const leftovers = readdirSync(options.converted).filter((name) => name.endsWith('.tmp'));
     return { ok: !old && file === !removed && declared === !removed && trashed === removed && leftovers.length === 0 };
   },
-  // the specification: a provider project that exports c_p and keeps k private.
+  // A provider project that exports c_p and keeps k private.
   '/reference-provider': () => {
     const sheet = '11111111-1111-4111-8111-1111111111aa';
     mkdirSync(join(options.provider, 'worksheets'), { recursive: true });

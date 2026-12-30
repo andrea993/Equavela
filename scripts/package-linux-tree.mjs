@@ -10,7 +10,7 @@
 // - deb: unpacked with `dpkg-deb -R`, the runtime subtree replaced, `Installed-Size` and `md5sums`
 //   recomputed, built again with `dpkg-deb --root-owner-group -b`. Everything else (the binary,
 //   the desktop entry, the MIME file, the icons, the control fields) is the one of the Tauri
-//   bundle, as the specification requires.
+//   bundle.
 // - AppImage: Tauri leaves the AppDir next to the image (`<bundle>/appimage/<product>.AppDir`); the
 //   runtime subtree is replaced there and the image is squashed again with the plugin Tauri used
 //   (`linuxdeploy-plugin-appimage` in Tauri's cache directory, which takes the output path from

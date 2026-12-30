@@ -105,7 +105,7 @@ function eq_Bspline(m, n)
     n = _smooth_integer(n, "Bspline", "n")
     haskey(_spline_analysis, (m, n)) || eqerror("Bspline: unsupported filter orders")
     analysis = reverse(_spline_analysis[(m, n)])
-    # The table pads even-order filters with one trailing zero; the reference application returns the
+    # The table pads even-order filters with one trailing zero; the result is the
     # filter without it, so the matrix has exactly as many rows as the analysis filter.
     m == 2 && (analysis = analysis[2:end])
     # Reconstruction scaling filter is the m-th binomial spline mask, left-aligned

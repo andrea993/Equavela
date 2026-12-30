@@ -1,4 +1,4 @@
-// the specification : a double click in the explorer opens once and switches tabs.
+// A double click in the explorer opens once and switches tabs.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "../App";

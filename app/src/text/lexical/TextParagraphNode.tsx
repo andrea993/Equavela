@@ -1,5 +1,5 @@
 // A paragraph of the text editor that carries the two paragraph attributes of
-// the specification section 7 (a style and an alignment). It draws itself with the same CSS
+// a text region (a style and an alignment). It draws itself with the same CSS
 // helper the read-only render uses (`text/value.ts` `paragraphCss`), which is what makes the editor
 // and the printed page the same picture.
 

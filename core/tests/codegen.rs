@@ -1,7 +1,7 @@
 //! Snapshot tests of the Julia generator (`equavela_core::codegen`) and, when `julia` is on
 //! PATH, end-to-end tests that run the generated code against `kernel/EqRuntime`.
 //!
-//! The expected strings are the contract of the generated code: every reference application semantic is
+//! The expected strings are the contract of the generated code: every worksheet semantic is
 //! a `eq_*` helper call, control flow follows `kernel/EqRuntime/src/programs.jl`.
 
 use equavela_core::ast::{Name, Segment};
@@ -29,8 +29,8 @@ fn expr(src: &str) -> String {
 
 #[test]
 fn builtin_catalogue_matches_the_codegen_authority() {
-    // `the specification` is generated from the specification by
-    // `node scripts/gen-builtin-catalogue.mjs`; the name column must be exactly BUILTINS.
+    // `core/fixtures/builtin-catalogue.tsv` is generated; the name column must be exactly
+    // BUILTINS.
     let fixture = include_str!("../fixtures/builtin-catalogue.tsv")
         .lines()
         .filter(|line| !line.is_empty())
@@ -235,7 +235,7 @@ fn indexing_columns_rows_and_matrices() {
 
 #[test]
 fn a_call_of_an_element_passes_the_element_and_its_text() {
-    //  to 3 (GitHub ): the callee is the index and the call is `eq_call`,
+    // The callee is the index and the call is `eq_call`,
     // which reports an element that is not a function by the name written in the worksheet.
     let vars = ["F", "i", "j", "x"];
     assert_eq!(
@@ -832,7 +832,7 @@ fn destructuring_into_elements_of_one_name_creates_one_version() {
 
 #[test]
 fn a_destructuring_cell_that_is_a_matrix_unpacks_one_level() {
-    //  (GitHub ): each level is one `eq_unpack`, the inner one on the value the
+    // Each level is one `eq_unpack`, the inner one on the value the
     // outer level handed to the cell, in reading order.
     let regions = regions(&["M := [[1, 2], [3; 4]]", "[a, [b, c]; d, [e, [f]]] := M"]);
     assert_eq!(
@@ -1968,7 +1968,7 @@ mod end_to_end {
 
     #[test]
     fn a_range_selects_rows_columns_and_elements() {
-        // GitHub : the result follows the order of the range.
+        // The result follows the order of the range.
         let Some((results, _)) = run(&[
             "M := [1, 2, 3; 4, 5, 6; 7, 8, 9]",
             "v := [10; 20; 30; 40]",
@@ -2041,7 +2041,7 @@ mod end_to_end {
 
     #[test]
     fn a_program_local_function_runs_recurses_and_copies_its_arguments() {
-        // a local function of a program (GitHub ).
+        // a local function of a program.
         let Some((results, _)) = run(&[
             // It reads the program's locals …
             "Z(A, Q, T) := program\n  g(x) ← x^2 + Q\n  g(A) + T\n",
@@ -2084,7 +2084,7 @@ mod end_to_end {
         assert_close(value(7), &[&[99.0], &[2.0]], 0.0);
     }
 
-    ///  (GitHub ): a nested cell destructures the array the right side
+    /// A nested cell destructures the array the right side
     /// holds there, in a worksheet definition and in a program, and a matrix target of an inline
     /// argument definition leaves the argument's value alone.
     #[test]
@@ -2126,7 +2126,7 @@ mod end_to_end {
         assert_eq!(value(8), "-1.0");
     }
 
-    ///  (GitHub ): a call of a function an array holds evaluates,
+    /// A call of a function an array holds evaluates,
     /// the element is evaluated once, and an element that is not a function is an error naming it
     /// (caught by `try`, so it is an `EqError` and not a Julia `MethodError`).
     #[test]
@@ -2730,7 +2730,7 @@ fn jacob_binds_the_vector_expression() {
 
 #[test]
 fn a_var_label_on_a_function_passed_as_a_value_finds_the_function() {
-    // An imported `dg` (also the decigram) labelled VARIABLE by the reference application is `dg@var`.
+    // An imported `dg` (also the decigram) labelled VARIABLE in the source worksheet is `dg@var`.
     let out = regions(&["dg(t, y) := -y", "Z := rkfixed([1], 0, 1, 10, dg@var)"]);
     assert!(!out[1].code.contains("is undefined"), "{}", out[1].code);
     assert!(out[1].code.contains(&out[0].defined[0]), "{}", out[1].code);

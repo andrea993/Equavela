@@ -1,5 +1,4 @@
-# Random-number built-ins. The sequence is not
-# the reference application's, so the tests check the shape, the distribution, the advance/reset behaviour and the
+# Random-number built-ins. No particular sequence is promised, so the tests check the shape, the distribution, the advance/reset behaviour and the
 # argument errors, never fixed values.
 
 @testset "rnorm: shape and result" begin

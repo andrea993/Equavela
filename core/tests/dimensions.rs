@@ -253,7 +253,7 @@ fn physical_constants_have_their_dimensions() {
     assert_eq!(analysis.warnings().len(), 1);
 }
 
-/// the specification : a plain name is a unit only inside a unit context. The override
+/// A plain name is a unit only inside a unit context. The override
 /// is one, so its dimension is proved and the mismatch reported; a plain name in a value position is
 /// an ordinary name, so `1 m` there says nothing about dimensions.
 #[test]

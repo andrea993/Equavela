@@ -1,5 +1,4 @@
-// Print / PDF regression in the real desktop app (Tauri + WebView2 + Julia kernel), the specification,
-//  and . For each case (A4 portrait, Letter landscape) a fixture worksheet with math,
+// Print / PDF regression in the real desktop app (Tauri + WebView2 + Julia kernel). For each case (A4 portrait, Letter landscape) a fixture worksheet with math,
 // text, a full-width text block and a plot is opened and:
 //   1. the print view is entered (window.__equavela.enterPrint) with `print` media emulated; checks: chrome and
 //      `no-print` elements are hidden, one block per page of exactly the page-setup size, every region is at

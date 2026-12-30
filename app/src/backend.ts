@@ -107,7 +107,7 @@ export interface Backend {
   projectWriteText(root: string, path: string, text: string, version: string): Promise<ProjectTextSaved>;
   projectImage(root: string, path: string): Promise<string>;
   projectOpenExternal(root: string, path: string): Promise<void>;
-  /** the specification: exports and references of a project. */
+  /** Exports and references of a project. */
   projectReferences(root: string): Promise<ProjectReferences>;
   /** shows an open document's file in the system file manager. */
   revealFile(path: string): Promise<void>;
@@ -179,7 +179,7 @@ export interface Backend {
   setSettings(settings: AppSettings): Promise<AppSettings>;
   /** Open: the native file dialog (multi-select); the paths chosen, empty when cancelled. `worksheet` sets the start folder. */
   chooseOpenPaths(worksheet?: string, importMode?: boolean): Promise<string[]>;
-  /** Imports a reference application `.mcdx` or `.xmcd` as a new untitled worksheet; the file is only read. */
+  /** Imports an `.mcdx`, `.xmcd` or `.mcd` as a new untitled worksheet; the file is only read. */
   importMcdx(path: string): Promise<ImportedWorksheet>;
   /** Insert include: asks for a worksheet (native Open dialog); the path to store, `null` when cancelled. */
   chooseIncludePath(worksheet?: string): Promise<string | null>;

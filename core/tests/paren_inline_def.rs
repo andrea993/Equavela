@@ -115,7 +115,7 @@ fn the_text_round_trips_byte_for_byte() {
     assert_eq!(canon("x^((z ← 3))"), "x^(z ← 3)");
 }
 
-///  and N11: the parentheses are never optional, so a bare definition is not an operand.
+/// The parentheses are never optional, so a bare definition is not an operand.
 #[test]
 fn a_definition_is_an_operand_only_in_parentheses() {
     for text in [

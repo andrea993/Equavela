@@ -1,4 +1,4 @@
-// What one committed edit costs at worksheet scale (GitHub ). Not part of the normal suite:
+// What one committed edit costs at worksheet scale. Not part of the normal suite:
 // run it with `PERF=1 pnpm --dir app test -- perf/edit-render.bench`.
 // It loads the 20 000 region
 // fixture, opens it through the real reducer, applies one edit delta with `applyEditDelta` and times

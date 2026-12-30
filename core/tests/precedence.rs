@@ -139,7 +139,7 @@ fn level_13_postfix_left() {
     check("M⟪0, 2..4⟫ᵀ", "(ᵀ (row M (range 0 2 4)))");
     check("f′′(x)", "(call (′ f 2) x)");
     check("(2·n - 2·m)!", "(! (paren (- (· 2 n) (· 2 m))))");
-    // the reference application's percent is postfix and binds like the other postfix operators.
+    // Percent is postfix and binds like the other postfix operators.
     check("2·3%", "(· 2 (% 3))");
     check("(2·3)%", "(% (paren (· 2 3)))");
     check("x%%", "(% (% x))");

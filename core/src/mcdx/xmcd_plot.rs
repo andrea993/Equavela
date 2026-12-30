@@ -1,5 +1,4 @@
-//! The plot of an `.xmcd`: a binary item, the serialized object of the reference application's
-//! own plot region.
+//! The plot of an `.xmcd`: a binary item of the file, the serialized plot region.
 //!
 //! The item holds a tree of the plot's expressions (`tree`), the plot format (`graphData`), one
 //! record per axis (`axisFormat`) and one per trace style (`trace2D`). The expressions are written
@@ -7,6 +6,7 @@
 //! expression and a math region read alike.
 
 use super::{attr_f64, math, plot_math_text, round2, ImportReport, Placement, Source};
+use crate::ast::{Arg, Expr, ExprKind, Name};
 use crate::layout::PageSetup;
 use crate::plot::{
     AxisKind, AxisLimit, AxisScale, PlotAxes, PlotAxis, PlotAxisPosition, PlotKind,
@@ -14,7 +14,8 @@ use crate::plot::{
     TraceMarkerShape, TraceMarkerStyle, TracePresentation, TraceYAxis,
 };
 use crate::project::DocumentRegion;
-use std::collections::HashMap;
+use crate::syntax::{parse_expression, print_expression};
+use std::collections::{HashMap, HashSet};
 
 /// Relation bits of a tree node: the node is the right child of its parent (else the
 /// left), and the value was computed by the application rather than typed.
@@ -658,16 +659,13 @@ fn plot_trace(
         3 | 7 => TraceKind::Bars,
         4 => TraceKind::Steps,
         6 => TraceKind::Stems,
-        0 | 1 => TraceKind::Lines,
+        // an error trace that reaches here is not paired, and the caller has said why.
+        0..=2 => TraceKind::Lines,
         other => {
             dropped.push(format!(
                 "trace {} has the trace type {}, imported as a line",
                 i + 1,
-                match other {
-                    2 => "error",
-                    5 => "draw",
-                    _ => "unknown",
-                }
+                if other == 5 { "draw" } else { "unknown" }
             ));
             TraceKind::Lines
         }
@@ -717,6 +715,32 @@ fn plot_trace(
     }
 }
 
+/// The y expression of the error trace two traces of the error type make, `augment(a, b)`:
+/// one row per point, the y values of the two traces as the two ends of its bar. `Err` says why
+/// the two traces make none.
+fn error_bar_ends(a: &str, b: &str, ranges: &HashSet<Name>) -> Result<String, String> {
+    let parse = |text: &str| {
+        parse_expression(text).map_err(|e| format!("the y expression `{text}` does not parse: {e}"))
+    };
+    let (a, b) = (parse(a)?, parse(b)?);
+    // A range variable makes the engine evaluate the whole expression once per value, so the
+    // `augment` would give one 1 × 2 matrix per value, not the matrix of the bar ends.
+    if [&a, &b].into_iter().any(|e| {
+        super::xmcd::expr_names(e)
+            .iter()
+            .any(|n| ranges.contains(n))
+    }) {
+        return Err("their y expressions use a range variable".into());
+    }
+    let call = Expr::synth(ExprKind::Call {
+        callee: Box::new(Expr::synth(ExprKind::Ident {
+            name: Name::plain("augment"),
+        })),
+        args: vec![Arg::Expr { expr: a }, Arg::Expr { expr: b }],
+    });
+    Ok(print_expression(&call))
+}
+
 /// a `plot` region whose item is the binary plot.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn plot_region(
@@ -726,6 +750,7 @@ pub(super) fn plot_region(
     page: &PageSetup,
     item: Option<Vec<u8>>,
     units: &std::rc::Rc<HashMap<String, &'static str>>,
+    ranges: &HashSet<Name>,
     report: &mut ImportReport,
 ) -> Option<DocumentRegion> {
     let fail = |report: &mut ImportReport, message: String| {
@@ -791,8 +816,8 @@ pub(super) fn plot_region(
         .map(|y| (y, TraceYAxis::Left))
         .chain(y2.into_iter().map(|y| (y, TraceYAxis::Right)))
         .collect();
-    // trace i is drawn against x expression i; the reference application draws the y
-    // expressions beyond the last x against that last one.
+    // trace i is drawn against x expression i; the y expressions beyond the last x are drawn
+    // against that last one.
     if xs.len() > ys.len() {
         report.note(
             "plot-style-dropped",
@@ -806,15 +831,84 @@ pub(super) fn plot_region(
     }
     let format = parse_format(&item, wide, report, &source.id);
     let mut dropped = Vec::new();
-    let traces: Vec<PlotTrace> = ys
-        .iter()
-        .enumerate()
-        .map(|(i, (y, axis))| {
-            let style = format.traces.get(i).cloned().unwrap_or_default();
-            let x = &xs[i.min(xs.len() - 1)];
-            plot_trace(i, x, y, *axis, &style, !format.hide_legend, &mut dropped)
-        })
-        .collect();
+    let style = |i: usize| format.traces.get(i).cloned().unwrap_or_default();
+    let x_of = |i: usize| &xs[i.min(xs.len() - 1)];
+    let shown = !format.hide_legend;
+    let mut traces: Vec<PlotTrace> = Vec::new();
+    let mut i = 0;
+    while i < ys.len() {
+        let (y, axis) = &ys[i];
+        let first = style(i);
+        // two consecutive traces of the error type are one error trace: the bars between
+        // their y values.
+        if first.kind == 2 && i + 1 < ys.len() && style(i + 1).kind == 2 {
+            let (y_next, axis_next) = &ys[i + 1];
+            let ends = if x_of(i) != x_of(i + 1) {
+                Err("their x expressions differ".to_owned())
+            } else if axis != axis_next {
+                Err("they are on different y axes".to_owned())
+            } else {
+                error_bar_ends(y, y_next, ranges)
+            };
+            match ends {
+                Ok(ends) => {
+                    // The bars are drawn without the symbol, line style or line weight of the
+                    // trace.
+                    let bars = TraceFormat {
+                        line: 1,
+                        symbol: 0,
+                        line_weight: None,
+                        ..first
+                    };
+                    let mut trace =
+                        plot_trace(i, x_of(i), &ends, *axis, &bars, shown, &mut dropped);
+                    trace.kind = TraceKind::ErrorBars;
+                    traces.push(trace);
+                }
+                Err(reason) => {
+                    dropped.push(format!(
+                        "traces {} and {} have the trace type error, but {reason}; they are imported as lines",
+                        i + 1,
+                        i + 2
+                    ));
+                    for k in [i, i + 1] {
+                        let (y, axis) = &ys[k];
+                        traces.push(plot_trace(
+                            k,
+                            x_of(k),
+                            y,
+                            *axis,
+                            &style(k),
+                            shown,
+                            &mut dropped,
+                        ));
+                    }
+                }
+            }
+            i += 2;
+            continue;
+        }
+        if first.kind == 2 {
+            dropped.push(format!(
+                "trace {} has the trace type error with no error trace after it to pair with, imported as a line",
+                i + 1
+            ));
+        }
+        traces.push(plot_trace(
+            i,
+            x_of(i),
+            y,
+            *axis,
+            &first,
+            shown,
+            &mut dropped,
+        ));
+        i += 1;
+    }
+    // a pair is one trace, so the ids follow the traces imported.
+    for (n, trace) in traces.iter_mut().enumerate() {
+        trace.id = format!("trace-{}", n + 1);
+    }
     let axis_formats = format.axes.clone().unwrap_or_default();
     let position = match format.axis_style {
         2 => PlotAxisPosition::Origin,

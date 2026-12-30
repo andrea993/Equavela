@@ -1,6 +1,6 @@
 // Collapsible areas on the page. Pure functions over the
 // regions of a view: who is a member, what is hidden, and the mapping between stored positions
-//  and drawn positions.
+// and drawn positions.
 //
 // A band is a range of the flow of the sheet, not a rectangle of one page: it starts at its
 // stored `page` and `y`, runs to the bottom margin, continues at the top margin of the next page and

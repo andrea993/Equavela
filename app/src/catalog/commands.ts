@@ -135,11 +135,12 @@ const WINDOW_COMMANDS: ReadonlyArray<[string, string, string]> = [
   // Plot tab: they act on the one selected plot.
   ["plotAddTrace", "Plot: add trace", "series curve"],
   ["plotRemoveTrace", "Plot: remove selected trace", "series curve delete"],
-  // The trace type of the specification : no chord on the US or the Italian layout.
+  // The trace types: no chord on the US or the Italian layout.
   ["plotLineTrace", "Plot: line trace", "trace type lines curve join"],
   ["plotStemTrace", "Plot: stem trace", "trace type stems spectrum impulse"],
   ["plotBarTrace", "Plot: bar trace", "trace type bars histogram column"],
   ["plotStepTrace", "Plot: step trace", "trace type steps staircase"],
+  ["plotErrorTrace", "Plot: error trace", "trace type error bars whiskers uncertainty"],
   ["plotLines", "Plot: lines", "trace style type line"],
   ["plotMarkers", "Plot: markers", "trace style type symbol points"],
   ["plotLinesMarkers", "Plot: lines and markers", "trace style type symbol points"],
@@ -151,8 +152,8 @@ const WINDOW_COMMANDS: ReadonlyArray<[string, string, string]> = [
   ["plotToggleGrid", "Plot: grid", "axis gridlines show hide"],
   // Area tab: acts on the one selected area.
   ["toggleArea", "Collapse or expand area", "area fold unfold hide show"],
-  // Text tab: paragraph style and alignment. the reference application has no chord for any of them
-  // on the US or the Italian layout, so they are palette entries only. They act on the open
+  // Text tab: paragraph style and alignment. None of them has a chord on the US or the Italian
+  // layout, so they are palette entries only. They act on the open
   // text region, as the keymap's text formats do.
   ["textAlignLeft", "Text: align left", "paragraph alignment left flush text"],
   ["textAlignCenter", "Text: align centre", "paragraph alignment centre center middle text"],
@@ -164,7 +165,7 @@ const WINDOW_COMMANDS: ReadonlyArray<[string, string, string]> = [
   ["textStyleHeading1", "Text style: Heading 1", "paragraph style heading chapter section title level 1"],
   ["textStyleHeading2", "Text style: Heading 2", "paragraph style heading section level 2"],
   ["textStyleHeading3", "Text style: Heading 3", "paragraph style heading level 3"],
-  // Image tab: acts on the one selected image. the reference application has no chord for either on US or Italian.
+  // Image tab: acts on the one selected image. Neither has a chord on US or Italian.
   ["imageOriginalSize", "Image: original size", "picture natural size reset fit 1:1"],
   ["imageReplace", "Image: replace…", "picture swap change file picture"],
   ["juliaOriginalSize", "Julia: reset to content size", "julia resize natural automatic fit"],

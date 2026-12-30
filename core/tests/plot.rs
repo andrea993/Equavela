@@ -155,6 +155,7 @@ fn a_trace_type_defaults_to_lines_and_round_trips_in_version_one() {
         ("stems", TraceKind::Stems),
         ("bars", TraceKind::Bars),
         ("steps", TraceKind::Steps),
+        ("error_bars", TraceKind::ErrorBars),
     ] {
         let yaml = format!(
             "format: equavela-worksheet/3\nregions:\n  - id: p\n    at: [0, 0]\n    plot:\n      type: xy\n      traces: [{{id: t1, x: x, y: f(x), type: {value}}}]\n"
@@ -237,7 +238,7 @@ fn an_axis_position_round_trips_and_is_written_only_when_it_is_origin() {
     let yaml = "format: equavela-worksheet/3\nregions:\n  - id: p\n    at: [0, 0]\n    plot:\n      type: xy\n      axes:\n        x: {position: origin}\n        y: {position: origin, scale: log10, show_grid: false, title: Speed}\n      traces: [{id: t1, x: x, y: f(x)}]\n";
     let loaded = parse_document(root(), yaml).unwrap();
     let serialized = write_document(&loaded.document).unwrap();
-    // The flow mapping keeps the key order of : scale, position, unit, min, max, show_grid, title.
+    // The flow mapping keeps the key order: scale, position, unit, min, max, show_grid, title.
     assert!(serialized.contains("x: {position: origin}"), "{serialized}");
     assert!(
         serialized.contains("y: {scale: log10, position: origin, show_grid: false, title: Speed}"),
@@ -296,7 +297,7 @@ fn trace_expressions_become_hidden_evaluations_and_ranges_are_allowed() {
 
 #[test]
 fn an_undefined_x_variable_sets_up_a_hidden_sampled_x_and_rewrites_y() {
-    // The x slot names an undefined `x`; an empty slot would be the error of .
+    // The x slot names an undefined `x`; an empty slot would be an error.
     let yaml = "format: equavela-worksheet/3\nregions:\n  - id: p\n    at: [0, 0]\n    plot:\n      type: xy\n      traces: [{id: t1, x: \"x\", y: \"sin(x)\"}]\n";
     let loaded = parse_document(root(), yaml).unwrap();
     let DocumentRegion::Plot(plot) = loaded.document.regions[0].as_ref() else {
@@ -1068,6 +1069,38 @@ fn a_display_unit_divides_the_values_and_limits_of_its_axis() {
     );
     assert!(data.unit_errors.is_empty(), "{:?}", data.unit_errors);
     assert_eq!(data.traces[0].x, [0.0, 180.0]);
+}
+
+#[test]
+fn a_display_unit_converts_both_ends_of_an_error_bar() {
+    let plot = plot_with_axes(
+        r#"        y: {unit: mm}"#,
+        r#"{id: t1, x: "x1", y: "y1", type: error_bars}"#,
+    );
+    // Two bars, column-major: first ends 1 mm and 2 mm, other ends 3 mm and 5 mm.
+    let KernelValue::Matrix { storage, .. } =
+        quantity_vector(&[0.001, 0.002, 0.003, 0.005], DimensionBase::Length)
+    else {
+        unreachable!()
+    };
+    let ends = KernelValue::Matrix {
+        rows: 2,
+        cols: 2,
+        storage,
+    };
+    let data = plot.assemble(
+        "p",
+        &[
+            ExpressionResult::Value(unit_value(0.001, DimensionBase::Length)),
+            ExpressionResult::Value(vector(&[1.0, 2.0])),
+            ExpressionResult::Value(ends),
+        ],
+        &explicit_scope(),
+    );
+    assert_eq!(data.state, PlotDataState::Ready, "{:?}", data.error);
+    assert_eq!(data.traces.len(), 1);
+    assert_eq!(data.traces[0].y, [1.0, 2.0]);
+    assert_eq!(data.traces[0].y_end.as_deref(), Some(&[3.0, 5.0][..]));
 }
 
 #[test]
@@ -2106,6 +2139,7 @@ fn long_traces_are_reduced_to_min_max_buckets_in_order() {
     let n = 1_000;
     let mut trace = TraceData {
         z: None,
+        y_end: None,
         id: "t".into(),
         x: (0..n).map(|i| i as f64).collect(),
         y: (0..n).map(|i| ((i as f64) / 10.0).sin()).collect(),

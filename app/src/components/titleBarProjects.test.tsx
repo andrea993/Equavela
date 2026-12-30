@@ -1,4 +1,4 @@
-// the specification : the project commands in a group of their own in the title bar.
+// The project commands in a group of their own in the title bar.
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import App from "../App";

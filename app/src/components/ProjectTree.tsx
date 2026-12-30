@@ -41,7 +41,7 @@ export type ProjectTreeActions = {
   openFile: (path: string, kind: "text" | "image") => void;
   /** hands a file to the system's default application. */
   openExternal: (path: string) => void;
-  /** the specification : the References section. */
+  /** The References section. */
   addReference?: () => void;
   referenceCommand?: (command: ReferenceCommand, alias?: string, value?: string) => Promise<void>;
   openReferencedProject?: (root: string) => void;

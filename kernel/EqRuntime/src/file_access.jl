@@ -317,7 +317,7 @@ function eq_WRITEFILE(file, M)
     return _write_delimited(file, M, "WRITEFILE", '\t')
 end
 
-# the reference application writes real matrices as bare rows (PRNCOLWIDTH 8, PRNPRECISION 4). Complex, string
+# Real matrices are written as bare rows (PRNCOLWIDTH 8, PRNPRECISION 4). Complex, string
 # and nested matrices are blocks ".MATRIX <id> <complex> <rows> <cols>" behind two "//"
 # comment lines, entries wrapped at 80 columns: real "%8.4g", complex "re, im", string
 # quoted, and a nested element is a reference "{id,complex,rows,cols}" to the block with
@@ -462,7 +462,7 @@ function _prn_render(M, name; append=false)
     append && eqerror("$name: only unitless real numeric PRN data can be appended")
     io = IOBuffer()
     stamp = Libc.strftime("%m/%d/%y %H:%M:%S", time())
-    print(io, "// Datafile written by the reference application\r\n// ", stamp, "\r\n\r\n")
+    print(io, "// Datafile written by Equavela\r\n// ", stamp, "\r\n\r\n")
     queue = Any[]
     _prn_block(io, 0, M, queue, name)
     index = 1
@@ -509,7 +509,7 @@ end
 function eq_READWAV(file)
     data, _, bits, chunks = _wav_read(file,"READWAV")
     fmt = WAV.getformat(chunks)
-    # WAV.jl exposes valid-bit integers, while the reference application uses the full PCM
+    # WAV.jl exposes valid-bit integers, while the worksheet functions use the full PCM
     # container scale. The unused least significant bits are zero.
     shift = 8cld(Int(fmt.nbits), 8) - Int(bits)
     return Float64.(data) .* 2.0^shift

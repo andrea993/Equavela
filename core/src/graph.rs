@@ -675,7 +675,7 @@ fn install_definitions(
                 return;
             }
             // A name defined or imported by Julia is reached by `julia.`
-            //  under the `julia` label; it hides no worksheet name.
+            // under the `julia` label; it hides no worksheet name.
             for text in block.exports() {
                 let name = crate::julia_code::math_name(&text);
                 names.push(DefinedName {

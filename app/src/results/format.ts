@@ -41,7 +41,7 @@ export type ResultFormat = {
   showIndices: boolean;
   /** Index of the first array element. */
   origin: number;
-  /** The box a large matrix result is clipped in, in points; null is the default box of . */
+  /** The box a large matrix result is clipped in, in points; null is the default box. */
   tableSize: [number, number] | null;
 };
 
@@ -183,7 +183,7 @@ export const SHOW_INDICES_KEY = "format.show-indices";
 
 /**
  * The worksheet setting that holds the size threshold of a matrix result: `"rows,cols"`, the
- * rows and columns a matrix may have before it is clipped in the box of . It
+ * rows and columns a matrix may have before it is clipped in its box. It
  * belongs to the worksheet and not to a region, and the size box of the Matrix tab edits it.
  */
 export const MATRIX_SIZE_KEY = "format.matrix-size";
@@ -202,7 +202,7 @@ export function parseMatrixSizeField(text: string): number | null {
 
 /**
  * The edits that write the size threshold of the box: the pair as the reader stores it,
- * `"rows,cols"`, or its removal when it is the built-in `12, 12`, the canonical form of .
+ * `"rows,cols"`, or its removal when it is the built-in `12, 12`, the canonical form.
  */
 export function matrixSizeSettings(rows: number, cols: number): Record<string, string | null> {
   const isDefault = rows === DEFAULT_FORMAT.matrixRows && cols === DEFAULT_FORMAT.matrixCols;
@@ -215,7 +215,7 @@ export function isLargeMatrix(value: KernelValue | null | undefined, format: Res
 }
 
 /**
- * Whether a matrix result is drawn in the resizable box of : one the size threshold calls
+ * Whether a matrix result is drawn in the resizable box: one the size threshold calls
  * large, one that arrives in window form, or one whose region already stores a box. A small
  * matrix with no stored box keeps its natural size.
  */
@@ -237,7 +237,7 @@ function trim(text: string, keep: boolean): string {
 /**
  * The digits of a whole number in another radix, upper case for hexadecimal. `null` for
  * decimal, and for a fraction or a value beyond 2^53, which keep the digits of their number
- * format: how the reference application shows those in another radix is unknown, so no digit is invented or lost.
+ * format: no digit is invented or lost.
  */
 function radixDigits(x: number, radix: Radix): string | null {
   const base = RADIX_BASE[radix];
@@ -365,8 +365,8 @@ const BASE_SYMBOL: Record<string, string> = {
   luminosity: "cd",
 };
 
-// Derived SI units by dimension vector [L, M, T, I, Theta, N, J]. against
-// the reference application: whether a result such as N·m is shown as J is part of .
+// Derived SI units by dimension vector [L, M, T, I, Theta, N, J]. Whether a result such as
+// N·m is shown as J is still open.
 const DERIVED: [string, number[]][] = [
   ["N", [1, 1, -2, 0, 0, 0, 0]],
   ["Pa", [-1, 1, -2, 0, 0, 0, 0]],

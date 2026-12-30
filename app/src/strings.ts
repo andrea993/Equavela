@@ -121,7 +121,7 @@ export const S = {
       (remove ? "" : " Julia downloads the package from the network."),
   },
 
-  /** the specification : the Julia REPL panel. */
+  /** The Julia REPL panel. */
   repl: {
     title: "Julia REPL",
     toggle: "REPL",
@@ -153,7 +153,7 @@ export const S = {
     restartDone: "REPL restarted",
     restartFailed: (message: string) => `The REPL could not restart: ${message}`,
   },
-  /** the specification : the Code and Image file ribbon tabs and the editor's bar. */
+  /** The Code and Image file ribbon tabs and the editor's bar. */
   code: {
     tab: "Code",
     imageTab: "Image file",
@@ -194,7 +194,7 @@ export const S = {
     load: "Load in worksheets",
     loadTitle: "Every worksheet of the project loads this module; reach its names as julia.Module.name",
   },
-  /** the specification. */
+  /** Project references. */
   references: {
     title: "References",
     add: "Add project reference…",
@@ -379,7 +379,7 @@ export const S = {
     y2Max: "Right Y maximum",
     toggleY2Scale: "Toggle right Y logarithmic scale",
     traceStyle: "Trace style",
-    /** The group of the trace types of the specification . */
+    /** The group of the trace types. */
     traceType: "Trace type",
     traceList: "Traces",
     traceItem: (number: number, y: string) => `Trace ${number}${y.trim() === "" ? "" : `: ${y}`}`,
@@ -525,13 +525,13 @@ export const S = {
       edit: "Edit",
       calculate: "Calculate",
       results: "Results",
-      /** the reference application's Math Formatting tab, in the Calculate tab. */
+      /** The math formatting group of the Calculate tab. */
       mathFormatting: "Math Formatting",
       labelStyles: "Label Styles",
       settings: "Settings",
       problems: "Problems",
       view: "View",
-      /** the reference application's group name for page breaks and space. */
+      /** The group of page breaks and space. */
       spacing: "Spacing",
       zoom: "Zoom",
       io: "IO",
@@ -644,12 +644,13 @@ export const S = {
       checkSpelling: "Check Spelling",
       addTrace: "Add Trace",
       removeTrace: "Remove Trace",
-      // The trace type of the specification : singular, so no two buttons of the Plot tab share an
+      // The trace type of: singular, so no two buttons of the Plot tab share an
       // accessible name.
       lineTrace: "Line",
       stemTrace: "Stem",
       barTrace: "Bar",
       stepTrace: "Step",
+      errorTrace: "Error",
       lines: "Lines",
       markers: "Markers",
       linesMarkers: "Lines and Markers",
@@ -675,9 +676,9 @@ export const S = {
       matrixFunctions: "Matrix",
     },
     needsPlot: "Select one plot first.",
-    /** the specification : a page ends once. */
+    /** A page ends once. */
     pageBreakExists: (page: number) => `Page ${page} already ends with a page break.`,
-    /** the specification : nothing to remove below the caret line. */
+    /** Nothing to remove below the caret line. */
     needsArea: "Select one area first.",
     needsImage: "Select one image first.",
     needsJulia: "Select one Julia region first.",

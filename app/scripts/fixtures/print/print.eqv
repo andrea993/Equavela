@@ -20,7 +20,7 @@ regions:
   - id: t2
     page: 1
     at: [54, 165]
-    text: A paragraph of ordinary width. The load q acts over the whole span L, and results follow the reference application conventions.
+    text: A paragraph of ordinary width. The load q acts over the whole span L, and results follow the conventions of Equavela.
   - id: m1
     page: 1
     at: [54, 228]

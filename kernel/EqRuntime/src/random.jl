@@ -40,8 +40,8 @@ end
 """
 `rnorm(m, μ, σ)`: an `m x 1` vector of independent random numbers from the normal distribution
 with mean `μ` and standard deviation `σ`. `m` is a unitless integer > 0,
-`μ` a real mean, `σ` a real standard deviation > 0, all unitless. The values are not the ones
-the reference application produces; only the distribution is promised.
+`μ` a real mean, `σ` a real standard deviation > 0, all unitless. No particular sequence of
+values is promised, only the distribution.
 """
 function eq_rnorm(count, mean_value, deviation)
     _is_integer_value(count) && real(count) > 0 ||

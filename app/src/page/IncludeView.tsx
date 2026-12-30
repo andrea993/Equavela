@@ -1,5 +1,5 @@
 // An include region: a frame with the word Include and the path of the
-// worksheet it brings in. The path is text the user can edit in place (GitHub ): a double-click on it,
+// worksheet it brings in. The path is text the user can edit in place: a double-click on it,
 // or the pencil button (the keyboard way), opens a field; Enter or leaving the field commits, Escape cancels. The
 // Browse… button chooses the file in the native dialog. The two buttons are screen-only (`no-print`): the print
 // draws the frame, the label and the path only, whatever the editing state.

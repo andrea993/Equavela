@@ -1,4 +1,4 @@
-//! the specification: input tables as math statements.
+//! Input tables as math statements.
 use equavela_core::ast::StatementKind;
 use equavela_core::syntax::print_statement;
 use equavela_core::table::column_definitions;

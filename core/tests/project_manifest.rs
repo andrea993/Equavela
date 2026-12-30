@@ -171,7 +171,6 @@ fn with_exports_and_references() -> ProjectManifest {
 
 #[test]
 fn exports_and_references_round_trip_and_are_omitted_when_empty() {
-    // the specification .
     let value = with_exports_and_references();
     let yaml = value.to_yaml().unwrap();
     assert!(yaml.contains("kind: function"), "{yaml}");

@@ -131,14 +131,14 @@ function _install_builtins!()
         BUILTINS[name] = (args...) -> getproperty(sp, Symbol(name))(args...)
     end
     BUILTINS["erfc"] = (x,) -> pytruth(x.is_number) ? sp.erfc(x) : sp.Integer(1) - sp.erf(x)
-    # SymPy uses (y, x), while the reference application names the Cartesian coordinates (x, y).
+    # SymPy uses (y, x), while the worksheet names the Cartesian coordinates (x, y).
     BUILTINS["atan2"] = (x, y) -> sp.atan2(y, x)
     BUILTINS["ln"] = (x,) -> sp.log(x)
     BUILTINS["abs"] = (x,) -> sp.Abs(x)
     BUILTINS["ceil"] = (x,) -> sp.ceiling(x)
     BUILTINS["conj"] = (x,) -> sp.conjugate(x)
     BUILTINS["Gamma"] = (x,) -> sp.gamma(x)
-    # the reference application's special-function spellings and argument order. Keep these
+    # The worksheet's special-function spellings and argument order. Keep these
     # here, rather than relying on SymPy's differently named functions.
     BUILTINS["Γ"] = (args...) -> length(args) == 1 ? sp.gamma(args[1]) :
         length(args) == 2 ? sp.uppergamma(args[1], args[2]) : invalid("Γ takes one or two arguments")
@@ -980,7 +980,7 @@ function other_expr(ctx::Context, e, name::String)
         return call_node(known, [to_expr(ctx, a) for a in args])
     end
     if pyhasattr(e, "is_Function") && pytruth(e.is_Function) && pyhasattr(e, "func")
-        # An applied function (undefined `f(x)` or a SymPy function without a reference application name).
+        # An applied function (undefined `f(x)` or a SymPy function without a worksheet name).
         return generic_call(ctx, pyconvert(String, e.func.__name__), args)
     end
     return generic_call(ctx, name, args)
@@ -1235,7 +1235,7 @@ const BACKLOG = Dict{String,String}(
     "standard" => "its meaning is not documented in the compatibility spec",
     "using" => "its meaning is not documented in the compatibility spec")
 
-# keyword => (default source variable, default result variable), the specification
+# keyword => (default source variable, default result variable)
 const TRANSFORM_KEYWORDS = Dict{String,Tuple{String,String}}(
     "laplace" => ("t", "s"), "invlaplace" => ("s", "t"),
     "fourier" => ("t", "ω"), "invfourier" => ("ω", "t"),
@@ -2171,7 +2171,7 @@ end
 
 function rectangular_keyword(ctx::Context, value, args)
     isempty(args) || invalid("rectangular takes no arguments")
-    # As the reference application, the variables are taken as real: e^(i·x) is cos(x) + i·sin(x), not written with
+    # The variables are taken as real: e^(i·x) is cos(x) + i·sin(x), not written with
     # re(x) and im(x).
     to_real = Pair{Py,Py}[]
     back = Pair{Py,Py}[]
@@ -2187,8 +2187,8 @@ end
 
 function series_keyword(ctx::Context, value, args)
     if isempty(args)
-        # No argument: about 0 in the only free variable, as solve without a variable (the reference application does
-        # the same: `1/(1 - x) →[series]` in a test worksheet).
+        # No argument: about 0 in the only free variable, as solve without a variable
+        # (`1/(1 - x) →[series]`).
         free = free_symbols(value)
         length(free) == 1 || invalid("series needs the expansion variable")
         ctx.ascending = free[1]

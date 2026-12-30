@@ -109,7 +109,7 @@ describe("the box of a result table", () => {
     // A box belongs to one region's result: a value in `settings:` is not a default box.
     const withSetting = sheetIndexOf([plain], page, { ...SETTINGS, "result-table-size": "300,120" });
     expect(withSetting.formats.get("u")?.tableSize).toBeNull();
-    // A value the reader cannot read as two numbers falls back to the default box of .
+    // A value the reader cannot read as two numbers falls back to the default box.
     const broken = sheetIndexOf([math("w", 120, "w", { "result-table-size": "wide,180" })], page, SETTINGS);
     expect(broken.formats.get("w")?.tableSize).toBeNull();
   });

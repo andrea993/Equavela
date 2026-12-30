@@ -1,4 +1,4 @@
-// Latin -> Greek map of Ctrl+G. the reference application uses the Symbol-font convention; the user
+// Latin -> Greek map of Ctrl+G, in the Symbol-font convention; the user
 // confirmed the non-obvious letters: q -> θ, j -> φ (U+03C6),
 // f -> ϕ (U+03D5), w -> ω, c -> χ, y -> ψ.
 

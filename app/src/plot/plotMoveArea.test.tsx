@@ -1,4 +1,4 @@
-// GitHub: a plot also moves by dragging the area of the region
+// A plot also moves by dragging the area of the region
 // around its plot area — the margins where the tick labels sit and the space around the expression
 // slots — while a press inside the plot area (trace selection, drag-to-zoom, pan) and a press on a
 // placeholder keep their meaning. The outer area is invisible chrome: the page and the PDF draw the

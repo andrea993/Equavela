@@ -1,4 +1,4 @@
-# the reference application probability distribution functions.
+# Worksheet probability distribution functions.
 # The parameterizations and support rules follow the vendor the reference application help.
 
 function _dist_real(value, function_name, argument_name)
@@ -103,7 +103,7 @@ eq_pchisq(x, d) = _dist_cdf(Distributions.Chisq(_dist_positive(d, "pchisq", "d")
 eq_qchisq(p, d) = _dist_quantile(Distributions.Chisq(_dist_positive(d, "qchisq", "d")), p, "qchisq")
 eq_rchisq(m, d) = _dist_random(Distributions.Chisq(_dist_positive(d, "rchisq", "d")), m, "rchisq")
 
-# Exponential takes the reference application's rate r; Distributions.jl takes scale θ=1/r.
+# Exponential takes the rate r; Distributions.jl takes scale θ=1/r.
 function _exponential(r, name)
     Distributions.Exponential(inv(_dist_positive(r, name, "r")))
 end
@@ -121,7 +121,7 @@ eq_pF(x, d1, d2) = _dist_cdf(_fdist(d1, d2, "pF"), x, "pF")
 eq_qF(p, d1, d2) = _dist_quantile(_fdist(d1, d2, "qF"), p, "qF")
 eq_rF(m, d1, d2) = _dist_random(_fdist(d1, d2, "rF"), m, "rF")
 
-# the reference application gamma is unit-scale with shape s.
+# The worksheet gamma is unit-scale with shape s.
 function _gamma_shape(s, name)
     Distributions.Gamma(_dist_positive(s, name, "s"), 1.0)
 end
@@ -130,7 +130,7 @@ eq_pgamma(x, s) = _dist_cdf(_gamma_shape(s, "pgamma"), x, "pgamma")
 eq_qgamma(p, s) = _dist_quantile(_gamma_shape(s, "qgamma"), p, "qgamma")
 eq_rgamma(m, s) = _dist_random(_gamma_shape(s, "rgamma"), m, "rgamma")
 
-# the reference application's geometric formula is q(1-q)^k. This is Julia's failures-count convention;
+# The geometric formula is q(1-q)^k. This is Julia's failures-count convention;
 # the vendor page's prose says k > 0, but its displayed formula and support wording leave
 # the zero offset unclear, so this implementation follows the standard formula.
 function _geometric(q, name)
@@ -238,7 +238,7 @@ eq_punif(x, a, b) = _dist_cdf(_uniform(a, b, "punif"), x, "punif")
 eq_qunif(p, a, b) = _dist_quantile(_uniform(a, b, "qunif"), p, "qunif")
 eq_runif(m, a, b) = _dist_random(_uniform(a, b, "runif"), m, "runif")
 
-# the reference application Weibull has unit scale and shape s.
+# The worksheet Weibull has unit scale and shape s.
 function _weibull(s, name)
     Distributions.Weibull(_dist_positive(s, name, "s"), 1.0)
 end

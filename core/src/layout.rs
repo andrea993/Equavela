@@ -737,7 +737,7 @@ mod tests {
     #[test]
     fn a_range_that_fits_is_one_span_of_one_page() {
         let setup = a4();
-        // The band of : it starts at 100 and ends at 220, well inside the printable area.
+        // The band starts at 100 and ends at 220, well inside the printable area.
         let spans = flow_spans(&setup, 1, 100.0, 120.0);
         assert_eq!(
             spans,

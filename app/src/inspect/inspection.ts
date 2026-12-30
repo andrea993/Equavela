@@ -255,7 +255,7 @@ export function useInspection(backend: Backend, doc: DocState | undefined): Insp
 
 /**
  * The names each include region of the root worksheet brings in
- * : its exported definitions and, transitively, those of the worksheets it includes, by the id of
+ * Its exported definitions and, transitively, those of the worksheets it includes, by the id of
  * the include region in the root worksheet.
  */
 export function includedNamesByRegion(inspection: Inspection): Map<string, string[]> {

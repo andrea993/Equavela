@@ -776,7 +776,7 @@ textarea {
 .project-tree .tree-icon.other { fill: #f4f4f4; stroke: #8a8f99; }
 
 .project-tree .tree-name { flex: none; white-space: nowrap; }
-/* the specification : the References section below the file tree. */
+/* The References section below the file tree. */
 .project-tree .tree-references { flex: none; max-height: 40%; display: flex; flex-direction: column; border-top: 1px solid var(--chrome-border); }
 .project-tree .tree-references .tree-body { padding-bottom: 6px; }
 .project-tree .tree-references .tree-row.missing .tree-name { color: #8a1c2f; }
@@ -1146,7 +1146,7 @@ textarea {
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  /* the specification : the gap above a dialog shrinks in a short window. */
+  /* The gap above a dialog shrinks in a short window. */
   padding-top: var(--dialog-top);
   background: rgba(15, 23, 42, 0.35);
   z-index: 50;
@@ -1608,7 +1608,7 @@ textarea {
 }
 
 /* Cells are as wide as their label (never clipped); a label wider than the panel wraps. */
-/* Compact cells (GitHub ): a thin padding and no visible border at rest, so a palette
+/* Compact cells: a thin padding and no visible border at rest, so a palette
    shows as many entries as possible; the border appears on hover and focus. */
 .palette-grid {
   display: flex;
@@ -2617,6 +2617,49 @@ textarea {
   font-size: 12px;
 }
 
+/* The drop-downs of the ribbon are drawn by the app, not by the platform theme: WebKitGTK's themed
+   combo box keeps its own padding inside a compact 18 px control and clips the text, while WebView2
+   fits it. Drawn here, a drop-down reads the same at every height on both platforms. */
+.ribbon select {
+  -webkit-appearance: none;
+  appearance: none;
+  box-sizing: border-box;
+  min-height: 18px;
+  padding: 0 16px 0 4px;
+  border: 1px solid var(--chrome-border);
+  border-radius: 2px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='8' height='5' viewBox='0 0 8 5'%3E%3Cpath d='M.5.5 4 4 7.5.5' fill='none' stroke='%236b7482' stroke-width='1.2'/%3E%3C/svg%3E") no-repeat right 4px center / 8px 5px;
+  color: #000;
+  font-size: 12px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+}
+
+/* The line style and the marker shape share one width, so the width fields and the colour buttons
+   after them line up, and the longest name ("Triangle down") fits. */
+.ribbon-trace-style select {
+  width: 108px;
+  max-width: none;
+}
+
+.ribbon-trace-style .ribbon-field-label {
+  min-width: 44px;
+}
+
+.ribbon select:hover:not(:disabled) {
+  border-color: var(--chrome-muted);
+}
+
+.ribbon select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.ribbon select:disabled {
+  color: var(--chrome-muted);
+  background-color: var(--chrome-bg);
+}
+
 .ribbon-fields input[type="number"] {
   width: 48px;
   font-size: 12px;
@@ -2899,7 +2942,7 @@ textarea {
 .code-completion li { height: 20px; padding: 0 8px; line-height: 20px; white-space: nowrap; cursor: pointer; }
 .code-completion li[aria-selected="true"] { background: var(--accent-soft); }
 
-/* the specification : the Julia REPL panel above the status bar. */
+/* The Julia REPL panel above the status bar. */
 .repl-panel { position: relative; display: flex; flex: none; flex-direction: column; min-height: 0; border-top: 1px solid var(--chrome-border); background: #fbfcfe; font-size: 12px; }
 .repl-separator { position: absolute; left: 0; right: 0; top: -3px; height: 6px; cursor: ns-resize; z-index: 2; }
 .repl-head { display: flex; align-items: center; gap: 8px; padding: 3px 8px; border-bottom: 1px solid var(--chrome-border); background: var(--chrome-panel); }

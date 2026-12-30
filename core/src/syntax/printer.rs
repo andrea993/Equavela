@@ -123,7 +123,6 @@ impl Printer {
                 self.sym_tail(keywords);
             }
             StatementKind::ExprRegion { expr } => self.expr(expr, Ctx::default()),
-            // the specification .
             StatementKind::Table { units, grid } => {
                 self.out
                     .push_str(if *units { "table units:" } else { "table:" });
@@ -469,7 +468,7 @@ impl Printer {
                 self.expr(expr, ctx);
                 self.out.push('!');
             }
-            // the reference application's percent: written directly after its operand.
+            // The postfix percent: written directly after its operand.
             K::Percent { expr } => {
                 self.expr(expr, ctx);
                 self.out.push('%');

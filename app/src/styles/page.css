@@ -81,7 +81,7 @@
 }
 
 /* A manual page break: a thick dashed line, drawn at the bottom of the page
-   the break ends exactly as the reference application marks it, and on the paper boundary of the same page in the
+   the break ends, and on the paper boundary of the same page in the
    draft view. Screen only: the printed page ends there anyway, so the mark is no document content. */
 .page-break-mark {
   position: absolute;
@@ -652,7 +652,7 @@ html.region-capture .crosshair {
 
 /* The math editor's editing lines. */
 /*
- * Screen-only stacking of an editing region (GitHub ). The suggestion menu of the math
+ * Screen-only stacking of an editing region. The suggestion menu of the math
  * editor is anchored at the bottom edge of the expression, exactly where the region note (the error
  * text, `top: 100%`) sits: the menu paints above the note so every suggestion stays readable and
  * clickable while typing. The region being edited is lifted above its neighbours so a region below

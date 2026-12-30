@@ -1,7 +1,6 @@
-# the reference application built-in functions (batch 6): sign and angle functions, hyperbolic
+# Worksheet built-in functions (batch 6): sign and angle functions, hyperbolic
 # and extra trigonometric functions, IsNaN, strings, orthogonal polynomials and
-# small special functions. Specs: the specification sections 14, 15, 16,
-# 17, 19, 20, 21.
+# small special functions.
 
 # ------------------------------------------------------ sign and angle
 

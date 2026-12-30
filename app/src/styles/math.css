@@ -5,13 +5,12 @@
 
    The region's math font size is `--fs`: a math
    region sets it inline and everything derived from it — superscripts, big operators, string
-   literals — is a ratio of it, so the whole box grows with the size. The default is the reference application's
-   11 pt. */
+   literals — is a ratio of it, so the whole box grows with the size. The default is 11 pt. */
 
 .math {
-  /* the reference application's default math size, 11 pt. */
+  /* The default math size, 11 pt. */
   --fs: calc(44px / 3);
-  /* Unit names: bold italic and blue, as the reference application's default unit label style. A solid colour
+  /* Unit names: bold italic and blue, the default unit label style. A solid colour
      (no transparency) so that screen and print are identical. */
   --unit-color: #1d3a99;
   display: inline-block;
@@ -157,7 +156,7 @@ br.eq-break {
   display: inline-block;
   width: 1.5em;
 }
-/* A fence that holds broken lines is centred on the math axis, as the reference application draws it. */
+/* A fence that holds broken lines is centred on the math axis. */
 .fenced.multiline {
   vertical-align: middle;
 }
@@ -247,7 +246,7 @@ br.eq-break {
   vertical-align: 5px;
 }
 /* An exponent on a tall base (a fraction in parentheses, a matrix) sits at the base's top right,
-   its baseline just above the top of the base, as the reference application draws it. The flex box
+   its baseline just above the top of the base. The flex box
    keeps the base's baseline as the line's. The base is moved down rather than the exponent up, so
    the exponent is inside the box: a radical or a fence around the power makes room for it. */
 .pow.tall {
@@ -354,7 +353,7 @@ br.eq-break {
 .matrix-grid .cell {
   white-space: nowrap;
 }
-/* the specification : a table is a matrix without brackets, with a rule under its names and
+/* A table is a matrix without brackets, with a rule under its names and
    under its units; the units are drawn in the unit colour. */
 .matrix.table {
   padding: 2px 4px;

@@ -1,4 +1,4 @@
-// the specification : Insert > Include asks for the file first; cancelling inserts
+// Insert > Include asks for the file first; cancelling inserts
 // nothing, and a chosen file becomes the path of the new include region.
 
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";

@@ -138,7 +138,7 @@ describe("Add Page Break", () => {
   });
 });
 
-describe("removing a break with the reference application's keys", () => {
+describe("removing a break with the keyboard", () => {
   it("Delete directly above the break removes it and moves the content back up, in one undo step", async () => {
     await openDemo();
     await clickAboveTheMath();

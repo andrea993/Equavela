@@ -1,4 +1,4 @@
-// the specification : Backspace on an empty expression removes the region.
+// Backspace on an empty expression removes the region.
 
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";

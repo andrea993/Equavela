@@ -63,7 +63,7 @@ describe("text paragraph styles and alignment", () => {
   it("has a palette entry for each Text tab paragraph command, with no chord on either layout", () => {
     for (const cmd of commands) {
       expect(find(`cmd:${cmd}`)?.run).toEqual({ kind: "window", cmd });
-      // No reference application chord is known on the US or the Italian layout: the palette entry has no shortcut.
+      // No chord is assigned on the US or the Italian layout: the palette entry has no shortcut.
       expect(find(`cmd:${cmd}`)?.shortcut ?? null).toBeNull();
       expect(buildCommandItems().find((item) => item.id === `cmd:${cmd}`)?.shortcut ?? null).toBeNull();
     }
@@ -83,10 +83,11 @@ describe("plot trace types", () => {
       ["plotStemTrace", "Plot: stem trace"],
       ["plotBarTrace", "Plot: bar trace"],
       ["plotStepTrace", "Plot: step trace"],
+      ["plotErrorTrace", "Plot: error trace"],
     ] as const) {
       expect(find(`cmd:${cmd}`)?.label).toBe(label);
       expect(find(`cmd:${cmd}`)?.run).toEqual({ kind: "window", cmd });
-      // No reference application chord is known on the US or the Italian layout: the palette entry has no shortcut.
+      // No chord is assigned on the US or the Italian layout: the palette entry has no shortcut.
       expect(find(`cmd:${cmd}`)?.shortcut ?? null).toBeNull();
       expect(buildCommandItems().find((item) => item.id === `cmd:${cmd}`)?.shortcut ?? null).toBeNull();
     }
@@ -97,6 +98,7 @@ describe("plot trace types", () => {
   it("is searchable by what the command does", () => {
     expect(searchCommands(items, "stem trace")[0]?.id).toBe("cmd:plotStemTrace");
     expect(searchCommands(items, "bar trace")[0]?.id).toBe("cmd:plotBarTrace");
+    expect(searchCommands(items, "error bars")[0]?.id).toBe("cmd:plotErrorTrace");
   });
 });
 

@@ -511,7 +511,7 @@ function TaskCommands(props: RibbonProps & { tab: TaskTab }) {
         />
       </Group>
       <Group title={S.ribbon.groups.mathFormatting} stacked>
-        {/* a direct size, as the text tab has; the list is the reference application's, and a size the file holds
+        {/* a direct size, as the text tab has; the list is the size list, and a size the file holds
             that is not on it (6 to 72 pt, whole) is shown as it is. */}
         <label className="size-picker" title={props.canFormatMath ? S.mathFont.size : S.mathFont.noRegion}>
           <span className="tool-label">{S.mathFont.size}</span>

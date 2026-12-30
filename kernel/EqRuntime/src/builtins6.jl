@@ -1,6 +1,5 @@
-# the reference application built-in functions (batch 8): convolution, cross-correlation and
-# deconvolution. Specs: the specification section 4.1 and
-# compatibility .
+# Worksheet built-in functions (batch 8): convolution, cross-correlation and
+# deconvolution.
 
 # ------------------------------------------------------- argument handling
 
@@ -52,7 +51,7 @@ function _overlaps(overlap, signal_size, kernel_rows, kernel_cols, one_dim, name
         return _overlap(overlap, kernel_rows * kernel_cols, name), 1
     end
     if overlap isa Number
-        # One number is both overlaps and must fit the kernel on both axes (the reference application: the initial overlap
+        # One number is both overlaps and must fit the kernel on both axes (the initial overlap
         # must not exceed the kernel dimensions).
         return _overlap(overlap, kernel_rows, name), _overlap(overlap, kernel_cols, name)
     end
@@ -150,7 +149,7 @@ function _convolution(name, signal, kernel, boundary, overlap, convolution::Bool
     k = _convolution_array(kernel, name)
     bc = _boundary_condition(boundary, name)
     # Two column vectors are the 1-D case; every other pair is a pair of matrices, a row
-    # vector being a matrix of one row (the reference application: a 1 x n signal comes back as 1 x n).
+    # vector being a matrix of one row (a 1 x n signal comes back as 1 x n).
     if size(s, 2) == 1 && size(k, 2) == 1
         row_phase, _ = _overlaps(overlap, size(s), size(k, 1), size(k, 2), true, name)
         return reshape(_correlate(vec(s), vec(k), bc, row_phase, convolution), :, 1)
@@ -180,11 +179,11 @@ eq_crosscorr(signal, kernel, boundary=0.0, overlap=nothing) =
 
 """
 `deconvolve(vz, vx)`: the first `n - m + 1` elements of the circular deconvolution of `vz` (`n`
-elements) by `vx` (`m` elements, padded with zeros to `n`), the way the reference application computes it
+elements) by `vx` (`m` elements, padded with zeros to `n`), computed
 : an exact quotient comes back as
 polynomial division gives it, an inexact one as the circular solution (the minimum norm one
 when the circular system is singular). A first element of zero is allowed. A `vz` shorter
-than `vx` is an error; a zero divisor gives zeros (as in the reference application).
+than `vx` is an error; a zero divisor gives zeros.
 """
 function eq_deconvolve(dividend, divisor)
     z = _convolution_array(dividend, "deconvolve")
@@ -197,8 +196,8 @@ function eq_deconvolve(dividend, divisor)
     spectrum = FFTW.fft(padded)
     scale = maximum(abs, spectrum)
     # A zero in the spectrum (an even length and a divisor such as [1, 1]) makes the circular
-    # system singular: the minimum norm solution leaves that component out, which is what
-    # the reference application returns (a consistent dividend still comes back exactly).
+    # system singular: the minimum norm solution leaves that component out (a consistent
+    # dividend still comes back exactly).
     inverse = [abs(s) > 1e-12 * scale ? inv(s) : zero(s) for s in spectrum]
     circular = FFTW.ifft(FFTW.fft(values) .* inverse)
     quotient = circular[1:(n-m+1)]

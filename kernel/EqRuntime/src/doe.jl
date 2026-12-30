@@ -9,7 +9,7 @@ include("doe_tables.jl")
 
 # ------------------------------------------------------------------ design matrices
 
-"The name of factor `i` (1-based): A to Z, then A1 to Z1, A2, ... as the reference application writes them."
+"The name of factor `i` (1-based): A to Z, then A1 to Z1, A2, ..."
 _factor_name(i) = i <= 26 ? string(Char('A' + i - 1)) : string(Char('A' + (i - 1) % 26), (i - 1) ÷ 26)
 
 "A design matrix: the header row, then run number, block and the factor values of each run."
@@ -62,7 +62,7 @@ function eq_fullfact(factors, levels=2.0)
     _design([_factor_name(i) for i in 1:k], ones(Int, n^k), _yates(k, n, values))
 end
 
-"`fractfact(k, p)`: the 2^(k-p) fractional factorial with the reference application's generators."
+"`fractfact(k, p)`: the 2^(k-p) fractional factorial with a fixed table of generators."
 function eq_fractfact(factors, fraction=0.0)
     k = _positive_count(factors, "fractfact")
     p = _positive_count(fraction, "fractfact")
@@ -96,7 +96,7 @@ function eq_plackettburman(runs)
     _stored_design(["1 " * row for row in rows])
 end
 
-"`boxbehnken(k)`: the reference application's Box-Behnken design of 3 to 7 factors."
+"`boxbehnken(k)`: the Box-Behnken design of 3 to 7 factors."
 function eq_boxbehnken(factors)
     k = _positive_count(factors, "boxbehnken")
     k > 7 && eqerror("boxbehnken: The maximum number of factors is 7.")
@@ -104,7 +104,7 @@ function eq_boxbehnken(factors)
     _stored_design(_BOX_BEHNKEN[k])
 end
 
-"`taguchi(k, levels)`: the reference application's orthogonal array for k factors."
+"`taguchi(k, levels)`: the orthogonal array for k factors."
 function eq_taguchi(factors, levels)
     key = (_positive_count(factors, "taguchi"), _positive_count(levels, "taguchi"))
     haskey(_TAGUCHI, key) || eqerror("taguchi: This design is not available.")
@@ -323,7 +323,7 @@ end
 
 # ----------------------------------------------------------------- random generators
 
-"n draws of a standard distribution; one draw is a scalar, as in the reference application."
+"n draws of a standard distribution; one draw is a scalar."
 function _standard_draws(count, distribution, name, scale=1.0, shift=0.0)
     n = _positive_count(count, name)
     draws = lock(_RANDOM_LOCK) do
@@ -335,7 +335,7 @@ end
 
 "`Normal(n)`: n draws of the standard normal distribution."
 eq_Normal(count) = _standard_draws(count, Distributions.Normal(), "Normal")
-"`Uniform(n)`: n draws uniform on [-6, 6], the reference application's range."
+"`Uniform(n)`: n draws uniform on [-6, 6]."
 eq_Uniform(count) = _standard_draws(count, Distributions.Uniform(-6.0, 6.0), "Uniform")
 "`LogNormal(n)`: n draws of the lognormal distribution with parameters 0 and 1."
 eq_LogNormal(count) = _standard_draws(count, Distributions.LogNormal(0.0, 1.0), "LogNormal")

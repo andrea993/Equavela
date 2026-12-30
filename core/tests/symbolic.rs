@@ -491,7 +491,7 @@ fn symbolic_solve_and_find_agree_on_both_voltage_and_current_solutions() {
     ));
 }
 
-/// GitHub : symbolic evaluation through the kernel the desktop app starts (PTY + loopback).
+/// Symbolic evaluation through the kernel the desktop app starts (PTY + loopback).
 #[test]
 fn symbolic_evaluation_works_in_the_pty_kernel() {
     let Some(kernel) = symbolic_kernel_in(true) else {

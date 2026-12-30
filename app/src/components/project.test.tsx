@@ -266,7 +266,7 @@ it("shows the status of the kernel of the active worksheet's environment", () =>
 });
 
 it("packs a project into a .eqvz and extracts it as a new project", async () => {
-  //  (the mock has no dialogs: the archive goes next to the project, extraction takes the last one).
+  // The mock has no dialogs: the archive goes next to the project, extraction takes the last one.
   const backend = createMockBackend({ fast: true });
   render(<App backend={backend} />);
   await screen.findByRole("button", { name: S.quickAccess.new });

@@ -1,4 +1,4 @@
-// Regression guard for GitHub . The suggestion menu of the math editor is anchored at the
+// Regression guard. The suggestion menu of the math editor is anchored at the
 // bottom edge of the expression, exactly where the error text of the region (the region note) is
 // drawn: the menu must paint above it so every suggestion stays readable and selectable while
 // typing, and the region being edited (and with it the menu) above its neighbours.

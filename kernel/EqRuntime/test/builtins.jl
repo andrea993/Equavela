@@ -1,4 +1,4 @@
-# Built-in functions (batch 2). Sources: the specification, compatibility .
+# Built-in functions (batch 2).
 
 @testset "array dimensions" begin
     M = eq_matrix(2, 3, 1, 2, 3, 4, 5, 6)
@@ -212,7 +212,7 @@ end
     @test_throws EqError eq_sin(1.0u"m")
     @test eq_asin(2.0) ≈ asin(complex(2.0))                     # Julia's side of the cut
     @test eq_asin(-2.0) ≈ asin(complex(-2.0))
-    @test_throws EqError eq_exp(1000.0)                          # the reference application: overflow is an error
+    @test_throws EqError eq_exp(1000.0)                          # overflow is an error
     @test_throws EqError eq_pow(2.0, 1024.0)
     @test eq_acos(2.0) ≈ acos(complex(2.0))
     @test eq_atanh(2.0) ≈ atanh(complex(2.0))

@@ -72,7 +72,7 @@ end
     @test eq_sum(k -> (push!(visited, k); k), 3, 1) === 6.0
     @test visited == [3.0, 2.0, 1.0]
     @test eq_sum(k -> k, 0, -1) === -1.0                              # k = 0, -1
-    #  / : non-integer bounds step by 1 from the lower bound
+    # Non-integer bounds step by 1 from the lower bound
     visited = Float64[]
     eq_sum(k -> (push!(visited, k); k), 0.5, 3)
     @test visited == [0.5, 1.5, 2.5]
@@ -129,7 +129,7 @@ end
     @test_throws EqError eq_vecrange(3.0)
     @test size(eq_index(v, eq_range(2, 2))) == (1, 1)
 
-    # every value is an index of : one bad value is the error of
+    # every value is an index: one bad value is the error of
     # the operator, never a shorter selection
     @test_throws EqError eq_row(M, eq_range(0, 3))
     @test_throws EqError eq_col(M, eq_range(0, 3))

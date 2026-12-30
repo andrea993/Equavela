@@ -3,7 +3,7 @@ name = "equavela-core"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "Core of the reference application alternative: AST, dependency graph, codegen, kernel client."
+description = "Core of Equavela: document model, AST, dependency graph, code generation, kernel client."
 
 [dependencies]
 # A fast hasher for the maps of the analysis: they are keyed by our own ids and names, not by
@@ -14,7 +14,7 @@ foldhash = "0.2"
 flate2 = { version = "1.1", default-features = false, features = ["zlib-rs"] }
 portable-pty = "0.9"
 getrandom = "0.3"
-# `positions` gives `Node::range`, which the specification needs to read the `FlowDocument` a field stores
+# `positions` gives `Node::range`, which the importer needs to read the `FlowDocument` a field stores
 # inside the header or footer part: the text reading wants that element as an XML document of its
 # own, and the range is its source in the part.
 roxmltree = { version = "0.21.2", default-features = false, features = ["positions"] }

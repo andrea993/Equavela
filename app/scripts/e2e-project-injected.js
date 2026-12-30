@@ -238,7 +238,7 @@
     unavailableUsage.querySelector('.project-image-owner').click();
     await until('owner worksheet opened', () => !dialog('Image resource usage'));
 
-    //  through the real commands (the dialogs give these paths).
+    // The project commands go through the real commands (the dialogs give these paths).
     const invoke = (command, args) => window.__TAURI_INTERNALS__.invoke(command, args);
     const refusal = async (promise) => {
       try {
@@ -421,7 +421,7 @@
       await post('/resize', { width: 1280, height: 800 });
     }
 
-    // the specification : a referenced project's export evaluates
+    // A referenced project's export evaluates
     // under its alias; its private names stay out of reach.
     check('the driver writes a provider project that exports c_p', (await (await post('/reference-provider', {})).json()).ok);
     const addedReference = await invoke('project_add_reference', { root: options.converted, folder: options.provider, alias: null });

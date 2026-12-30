@@ -1,4 +1,4 @@
-// the specification : a dialog never runs below the window; it scrolls inside instead. jsdom does
+// A dialog never runs below the window; it scrolls inside instead. jsdom does
 // not apply stylesheets, so the rules are read from the shipped chrome.css (as paletteDensity.test.ts).
 import { existsSync, readFileSync } from "node:fs";
 import { expect, it } from "vitest";

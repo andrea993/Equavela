@@ -888,7 +888,7 @@ fn deleting_a_region_and_undoing_brings_its_result_format_back() {
 
 /// the math font of a region is part of the same display override as the
 /// result format, so it survives undo/redo and comes back with the region when a removal is
-/// undone. The command and the storage are the ones of : no new edit command.
+/// undone. The command and the storage are the existing ones: no new edit command.
 #[test]
 fn the_math_font_is_stored_with_the_region_display_override() {
     let mut session = session();
@@ -1320,7 +1320,7 @@ fn worksheet_result_defaults_survive_a_saved_file() {
 
 #[test]
 fn the_result_format_commands_carry_the_radix_trailing_zeros_and_the_thresholds() {
-    // the specification, the specification : both levels take the five keys of
+    // Both levels take the five keys of
     // the Results group, one undo step each, and the saved file keeps them.
     let mut session = session_of(SETTINGS_SHEET);
     let defaults = |pairs: &[(&str, &str)]| EditCommand::SetResultDefaults {
@@ -2243,7 +2243,7 @@ fn a_line_break_is_presentation_only_and_undoable() {
     );
 }
 
-/// GitHub : the path of an include region is editable, the new target is read into the
+/// The path of an include region is editable, the new target is read into the
 /// session when it exists, and the change is one undo step.
 #[test]
 fn set_include_path_rereads_the_target_and_undoes() {

@@ -1,4 +1,4 @@
-// the specification : quick-access Undo and Redo use the open text editor's own history.
+// Quick-access Undo and Redo use the open text editor's own history.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { $getRoot, $isTextNode, getNearestEditorFromDOMNode } from "lexical";
 import { afterEach, beforeAll, expect, it, vi } from "vitest";

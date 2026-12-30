@@ -1,6 +1,6 @@
 //! The vector sum: our form is the built-in function `vsum(v)`,
 //! an ordinary call, so it parses and prints byte for byte and every form of the `∑` lower slot
-//!  keeps its own meaning. The codegen is tested in `core/tests/codegen.rs`, the
+//! keeps its own meaning. The codegen is tested in `core/tests/codegen.rs`, the
 //! arithmetic in `kernel/EqRuntime/test/builtins.jl`, and the last test here runs a whole
 //! worksheet through the kernel when `julia` is on PATH.
 
@@ -92,8 +92,8 @@ fn the_vector_sum_is_an_ordinary_call() {
 
 #[test]
 fn no_form_of_the_sum_bracket_became_a_vector_sum() {
-    //  to 6 keep their meaning: the bracket of `∑`/`∏` never holds an array operand
-    // without an index, and none of these parse as the call of .
+    // These forms keep their meaning: the bracket of `∑`/`∏` never holds an array operand
+    // without an index, and none of these parse as a `vsum` call.
     for text in [
         "∑[i] v[i]",
         "∑[i ∈ 1..4] i",
@@ -121,7 +121,7 @@ fn no_form_of_the_sum_bracket_became_a_vector_sum() {
     ));
 }
 
-/// the specification : the sum of the elements, not of a diagonal and not of an
+/// The sum of the elements, not of a diagonal and not of an
 /// `ORIGIN`-dependent index range, with the one error of . Needs `julia`.
 #[test]
 fn a_vector_sum_evaluates_the_same_whatever_origin_is() {

@@ -1,4 +1,4 @@
-// the specification : a new block's code area takes clicks and typing as Julia.
+// A new block's code area takes clicks and typing as Julia.
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { readFileSync } from "node:fs";
 import { afterEach, expect, it, vi } from "vitest";

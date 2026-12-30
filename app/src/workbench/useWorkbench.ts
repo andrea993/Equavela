@@ -872,8 +872,8 @@ export function useWorkbench(backend: Backend) {
   }, [backend, refreshEnvironmentUsers]);
 
   /**
-   * : restart the kernel the REPL runs in (the open project's environment, else the generic
-   * one); the worksheets on that kernel take their new results and recalculate, as for .
+   * Restart the kernel the REPL runs in (the open project's environment, else the generic
+   * one); the worksheets on that kernel take their new results and recalculate.
    */
   const restartRepl = useCallback(async (project: string | null) => {
     try {
@@ -941,7 +941,7 @@ export function useWorkbench(backend: Backend) {
         (r) => (r.created ? [r.created] : []),
       );
       if (result) {
-        // The crosshair moves below the new region, as in the reference application.
+        // The crosshair moves below the new region.
         dispatch({
           type: "crosshair",
           id: doc.id,
@@ -1578,7 +1578,7 @@ export function useWorkbench(backend: Backend) {
       return false;
     }
     if (result && !regionId && !after) {
-      // The crosshair moves below the new region, as in the reference application.
+      // The crosshair moves below the new region.
       dispatch({
         type: "crosshair",
         id: editing.docId,
@@ -1659,7 +1659,7 @@ export function useWorkbench(backend: Backend) {
     }
     close();
     if (!regionId && !after) {
-      // The crosshair moves below the new region, as in the reference application.
+      // The crosshair moves below the new region.
       dispatch({
         type: "crosshair",
         id: editing.docId,
@@ -1691,8 +1691,8 @@ export function useWorkbench(backend: Backend) {
 
   /**
    * Live evaluation: an evaluation (`e =`, `x := e =`) that is complete is stored and calculated
-   * without leaving the editor, so its result shows while the caret is still in the region (as in
-   * the reference application). It reuses the commit path (`setMath` / `addMathRegion`), so each preview is
+   * without leaving the editor, so its result shows while the caret is still in the region. It
+   * reuses the commit path (`setMath` / `addMathRegion`), so each preview is
    * an undo step of its own; the final commit adds none when nothing changed since.
    */
   const lastPreview = useRef<string | null>(null);
@@ -1890,7 +1890,7 @@ export function useWorkbench(backend: Backend) {
   );
 
   /**
-   * Activates the region under the crosshair after an arrow key moved onto it, as the reference application does: a
+   * Activates the region under the crosshair after an arrow key moved onto it: a
    * math region is edited with the insertion line at the left edge of the whole expression, a text
    * region with the caret at its start; other regions (plot, include, julia) are selected.
    */
@@ -1954,7 +1954,7 @@ export function useWorkbench(backend: Backend) {
   }, []);
 
   /**
-   * Enter on empty worksheet space inserts one worksheet line at the crosshair (GitHub ):
+   * Enter on empty worksheet space inserts one worksheet line at the crosshair:
    * every region at or below it moves down one line in one undo step, and the crosshair follows onto
    * the new line — past the bottom margin it continues on the next page, which the view then shows.
    * One line, not an empty region: typing afterwards starts a math region there, as anywhere else on
@@ -2027,7 +2027,7 @@ export function useWorkbench(backend: Backend) {
   }, [backend, commitEdit, edit]);
 
   /**
-   * Removes a page break with the reference application's keys: Delete directly above it, Backspace directly below
+   * Removes a page break with the keyboard: Delete directly above it, Backspace directly below
    * it. The content at or after it moves back up by the space the break had made free — the inverse
    * of Add Page Break, in one undo step. False, and nothing changed, when the crosshair is not next
    * to a break.
@@ -2116,7 +2116,7 @@ export function useWorkbench(backend: Backend) {
   );
 
   /**
-   * : the new math region being typed is one word and a Space was typed: the draft goes and a
+   * The new math region being typed is one word and a Space was typed: the draft goes and a
    * text box with the word and the space takes its place, the caret at its end.
    */
   const convertDraftToText = useCallback((word: string) => {
@@ -2696,7 +2696,7 @@ export function useWorkbench(backend: Backend) {
 
 
   /**
-   * : the Add action of a missing-package error. The confirmation names the environment and
+   * The Add action of a missing-package error. The confirmation names the environment and
    * who shares it; on success the worksheet recalculates, a failure goes to the message bar.
    */
   const addMissingPackage = useCallback(async (id: string, name: string) => {
@@ -2838,7 +2838,7 @@ export function useWorkbench(backend: Backend) {
   );
 
   /**
-   * : a worksheet of the project chosen in the explorer. Already open, it comes to the
+   * A worksheet of the project chosen in the explorer. Already open, it comes to the
    * front, in front of a file tab too; being opened, the request joins the opening in flight.
    */
   const openProjectWorksheet = useCallback((path: string): Promise<boolean> => {
@@ -2883,7 +2883,7 @@ export function useWorkbench(backend: Backend) {
     for (const path of paths) await open(path);
   }, [backend, fail, open]);
 
-  /** File > Import: the same dialog, starting on the reference application filter; each file opens as an import (a `.eqv` opens normally). */
+  /** File > Import: the same dialog, starting on the import filter; each file opens as an import (a `.eqv` opens normally). */
   const importWithDialog = useCallback(async () => {
     let paths: string[];
     try {

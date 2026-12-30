@@ -529,7 +529,7 @@ describe("the size threshold of the Matrix tab", () => {
   it("writes the pair as the worksheet setting, and removes it at the built-in 12, 12", () => {
     expect(MATRIX_SIZE_KEY).toBe("format.matrix-size");
     expect(matrixSizeSettings(20, 8)).toEqual({ "format.matrix-size": "20,8" });
-    // The canonical form of : the built-in pair is not stored.
+    // The canonical form: the built-in pair is not stored.
     expect(matrixSizeSettings(12, 12)).toEqual({ "format.matrix-size": null });
     // One threshold moved, the other left at the default, is a value that has to be stored.
     expect(matrixSizeSettings(12, 13)).toEqual({ "format.matrix-size": "12,13" });

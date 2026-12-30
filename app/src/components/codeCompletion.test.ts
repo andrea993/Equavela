@@ -1,4 +1,4 @@
-// the specification : the words a `.jl` text tab completes by itself.
+// The words a `.jl` text tab completes by itself.
 import { describe, expect, it } from "vitest";
 import { localCompletions, mergeCompletions, opensCompletion, wordBefore } from "./codeCompletion";
 

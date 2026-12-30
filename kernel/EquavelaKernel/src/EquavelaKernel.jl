@@ -287,7 +287,7 @@ function serve(io_in::IO=stdin, io_out::IO=stdout; handler=default_handler)
                     "retryable" => false,
                 )
                 # The exception is named in the message and logged (stderr is the kernel log), so
-                # an internal error is never opaque (GitHub ).
+                # an internal error is never opaque.
                 detail = first(replace(strip(sprint(showerror, exception)), r"\s*\n\s*" => " "), 500)
                 @error "internal error in request $(repr(method))" exception=(exception, catch_backtrace())
                 _write(io_out, _error(id, -32603, "Internal error: $detail", data))

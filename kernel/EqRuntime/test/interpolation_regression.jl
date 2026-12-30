@@ -64,7 +64,7 @@ col(v) = reshape(Float64.(collect(v)), :, 1)
 end
 
 @testset "Interpolation: grids, prediction, polynomial and rational forms" begin
-    # the reference application's Bicubic2D on a 4 x 3 grid (natural spline along both axes).
+    # Bicubic2D on a 4 x 3 grid (natural spline along both axes).
     z = [0 1 4; 2 3 9; 5 4 6; 9 8 7.0]
     bx, by = col(0:3), col(0:2)
     @test EqRuntime.eq_Bicubic2D(bx, by, z, 1.5, 0.5) ≈ 2.93281 atol = 1e-5
@@ -166,7 +166,7 @@ end
     @test Float64.(diagnostics[2:9, 7]) ≈ [-0.25928, 0.89659, -1.2944, 0.99141, -1.16264, 0.06796, 1.4403, -1.19925] atol = 1e-4
     @test Float64.(diagnostics[2:9, 8]) ≈ [0.0669, 0.10833, 0.14875, 0.1277, 0.16351, 0.00058, 0.22109, 1.07044] atol = 1e-4
     @test Float64.(diagnostics[2:9, 9]) ≈ [-0.40406, 0.55879, -0.71172, 0.61789, -0.72461, 0.03737, 0.89766, -1.8689] atol = 1e-4
-    # Two variables: the reference application's order of the terms of degree 2 is AB, AA, BB.
+    # Two variables: the order of the terms of degree 2 is AB, AA, BB.
     two = EqRuntime.eq_polyfitc([0.0 1; 1 0; 2 2; 3 1; 4 3; 5 0; 6 2; 7 3], data, 2)
     @test two[2:7, 1] == ["Intercept", "A", "B", "AB", "AA", "BB"]
     @test Float64.(two[2:7, 2]) ≈ [1.62714, 1.44107, -0.242606, 0.344171, -0.110597, -0.602469] atol = 1e-4

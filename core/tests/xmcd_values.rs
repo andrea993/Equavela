@@ -1,4 +1,4 @@
-//! Value check of the `.xmcd` import (GitHub ): imports worksheets, recalculates them in
+//! Value check of the `.xmcd` import: imports worksheets, recalculates them in
 //! the Julia kernel and compares every real, complex or matrix result with the value the reference
 //! application saved in the evaluation region. Ignored by default; needs `julia` and
 //!

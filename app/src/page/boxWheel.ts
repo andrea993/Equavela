@@ -1,4 +1,4 @@
-// the specification : a result box does not stop the page's wheel scroll.
+// A result box does not stop the page's wheel scroll.
 
 /** The scrolling box of a result: the clipped classic matrix. */
 const BOXES = ".result-matrix-scroll";

@@ -1,4 +1,4 @@
-//  (GitHub ): a clipped classic matrix has bracket ends at its own ends, and at rest it
+// A clipped classic matrix has bracket ends at its own ends, and at rest it
 // keeps the part it was scrolled to, without scroll bars, with ellipses where elements continue.
 
 import { cleanup, render } from "@testing-library/react";

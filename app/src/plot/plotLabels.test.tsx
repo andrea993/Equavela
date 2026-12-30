@@ -16,6 +16,7 @@ vi.mock("./plotlyBundle", () => ({ default: { react: vi.fn(async () => undefined
 
 import { PlotContext, type PlotEnv } from "./PlotContext";
 import { PlotView } from "./PlotView";
+import { PlotTab } from "../components/PlotTab";
 
 const axis = (fields: Partial<PlotAxis> = {}): PlotAxis => ({
   scale: "linear",
@@ -176,6 +177,25 @@ describe("the bands of a plot title and of the axis titles", () => {
     const band = container.querySelector<HTMLElement>(".plot-labels.y")!;
     await waitFor(() => expect(band.querySelector(".plot-unit [data-name]")).not.toBeNull());
     expect(band.querySelector<HTMLElement>(".plot-unit [data-name]")!.dataset.label).toBe("unit");
+  });
+
+  it("draws the unit in the Plot tab as the plot draws it: typeset math whose names are units", async () => {
+    const calls: Calls = { saved: [], selectRegion: [] };
+    const plot = spec({ axes: { x: axis({ unit: "m" }), y: axis() } });
+    const { container } = render(
+      <PlotContext.Provider value={env(calls)}>
+        <PlotTab
+          context={{ kind: "plot", regionId: "p", plot, selectedTraceId: null }}
+          onCommand={() => undefined}
+          onPlotSpec={() => undefined}
+          onPlotSelectTrace={() => undefined}
+        />
+      </PlotContext.Provider>,
+    );
+    const slot = container.querySelector<HTMLElement>('[aria-label="X-axis unit"]')!;
+    await waitFor(() => expect(slot.querySelector("[data-name]")).not.toBeNull());
+    expect(slot.querySelector(".math")).not.toBeNull();
+    expect(slot.querySelector<HTMLElement>("[data-name]")!.dataset.label).toBe("unit");
   });
 
   it("draws a unit whose axis has no title as (unit) alone", async () => {

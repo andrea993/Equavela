@@ -1,4 +1,4 @@
-//! Manual page breaks (GitHub ): the edit commands, their inverses, the undo step they
+//! Manual page breaks: the edit commands, their inverses, the undo step they
 //! make with the moves of the content below the caret line, the file text and the view the UI
 //! draws. No kernel needed: nothing here
 //! is evaluated.

@@ -42,7 +42,7 @@ export function replaceCharacters(text: string, from: number, to: number, insert
 }
 
 /**
- * : one candidate completes at once; several complete their longest common prefix when that is
+ * One candidate completes at once; several complete their longest common prefix when that is
  * longer than what is typed, and otherwise become a pick list.
  */
 export function afterTab(text: string, completion: Completion): TabOutcome {

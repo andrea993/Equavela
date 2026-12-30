@@ -1,4 +1,4 @@
-// the specification : the text operations of the Code tab.
+// The text operations of the Code tab.
 import { describe, expect, it } from "vitest";
 import {
   commentPrefix,

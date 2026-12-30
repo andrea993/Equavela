@@ -1,4 +1,4 @@
-// Regression guard for GitHub : the chips of an insert panel are the sections of the
+// Regression guard: the chips of an insert panel are the sections of the
 // open palette, and they wrap onto several lines instead of scrolling sideways — the Units palette
 // has one section per dimension, so its row is the longest.
 //

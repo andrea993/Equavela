@@ -58,8 +58,8 @@ pnpm --dir app tauri dev
 ### Running Tests
 
 ```bash
-# Run Rust workspace tests
-cargo test --workspace
+# Run Rust workspace tests (they need the built frontend: pnpm --dir app build)
+cargo test --workspace -- --test-threads=2
 
 # Run frontend tests
 pnpm --dir app test
@@ -68,9 +68,21 @@ pnpm --dir app test
 julia --project=kernel/EqRuntime -e "using Pkg; Pkg.test()"
 ```
 
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full setup, the test commands, the code style and how to propose a change. Notable changes are listed in [CHANGELOG.md](CHANGELOG.md).
+
+## Security
+
+A worksheet can contain Julia code. A worksheet file you did not make opens **untrusted**: its Julia code does not run until you trust it, which Equavela asks the first time you press play on a Julia block. Trust is remembered for that file and can be withdrawn with **Stop trusting this worksheet**.
+
+Trust is not a sandbox: a trusted worksheet's Julia code runs with your permissions and can read and write your files, use the network and install packages. Mathematics without Julia, including the built-in file functions, calculates in untrusted worksheets too. Details, and how to report a vulnerability privately, are in [SECURITY.md](SECURITY.md).
+
 ## License
 
 Equavela is licensed under the [Mozilla Public License 2.0 (MPL-2.0)](LICENSE).
+
+## File import
+
+Equavela can import .mcdx, .xmcd and .mcd worksheets. Import is provided for interoperability only: source files are opened read-only, and some content may not be converted. The importers were developed by examining worksheet files. No third-party program was decompiled or disassembled, and no third-party source code was used.
 
 ## Trademarks
 

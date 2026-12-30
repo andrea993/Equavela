@@ -1,4 +1,4 @@
-// the specification : Browse… and the proposed folder of the project dialogs.
+// Browse… and the proposed folder of the project dialogs.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ProjectDialog } from "./ProjectDialog";

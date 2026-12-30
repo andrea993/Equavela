@@ -135,7 +135,7 @@ end
 """
     eq_integral(f, a, b)
 
-the reference application's definite integral `∫[x ∈ a..b] f(x)`: adaptive Gauss-Kronrod quadrature
+The definite integral `∫[x ∈ a..b] f(x)`: adaptive Gauss-Kronrod quadrature
 to a relative accuracy derived from `TOL`. Reversed limits negate the result, equal
 limits give zero. `∞` (`Inf`) is allowed as either limit. Units: the variable carries
 the unit of the limits, the result has the unit of `f` times that unit.

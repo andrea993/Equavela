@@ -6,9 +6,9 @@
 import type { CSSProperties } from "react";
 import { FONT_SIZES_PT, lineHeightPx, sizeCss } from "../text/value";
 
-/** The size steps of, in points: the text sizes, the reference application's list. */
+/** The size steps of math, in points: the text sizes. */
 export const MATH_SIZES_PT = FONT_SIZES_PT;
-/** The size of a math region that carries no size key: 11 pt, the reference application's default math size. */
+/** The size of a math region that carries no size key: 11 pt, the default math size. */
 export const DEFAULT_MATH_SIZE_PT = 11;
 
 /** The region display override keys of the math font. */
@@ -50,7 +50,7 @@ export function mathFontOf(override?: Record<string, string>): MathFont {
   if (!override) return DEFAULT_MATH_FONT;
   const size = Number(override[MATH_SIZE_KEY]);
   // Any whole size from 6 to 72 pt is drawn, so a file written with the older steps (15, 21, 30 pt)
-  // keeps its sizes; the editor offers the reference application's list.
+  // keeps its sizes; the editor offers the size list.
   const sizePt = Number.isInteger(size) && size >= 6 && size <= 72 ? size : DEFAULT_MATH_SIZE_PT;
   return {
     sizePt,

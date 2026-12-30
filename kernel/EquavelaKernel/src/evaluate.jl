@@ -101,8 +101,8 @@ function _missing_package(exception)
     return m === nothing ? nothing : String(m.captures[1])
 end
 
-# A call with the wrong number of arguments: the Julia MethodError becomes the sentence
-# the reference application shows. Any other MethodError (a wrong argument type) keeps its own text.
+# A call with the wrong number of arguments: the Julia MethodError becomes a worksheet error
+# sentence. Any other MethodError (a wrong argument type) keeps its own text.
 function _arity_message(exception::MethodError)
     function_name = string(nameof(exception.f))
     startswith(function_name, "eq_") && (function_name = function_name[4:end])
@@ -774,7 +774,7 @@ function complete_request(params, context)
     point = isempty(prefix) ? 0 : lastindex(prefix)
     REPL = Base.require(REPL_ID)
     names = sort!(String[String(p) for p in packages])
-    # the specification : the REPL panel completes in its own REPL module, so names defined there complete too.
+    # The REPL panel completes in its own REPL module, so names defined there complete too.
     mod = if _field(params, :repl, false) === true
         Base.invokelatest(_bind_names!, Base.invokelatest(_repl_module, environment === nothing ? "" : String(environment), names))
     else

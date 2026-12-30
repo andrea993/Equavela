@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<worksheet version="3.0.3" xmlns="http://schemas.mathsoft.com/worksheet30" xmlns:ws="http://schemas.mathsoft.com/worksheet30" xmlns:ml="http://schemas.mathsoft.com/math30">
+	<regions>
+		<region region-id="1" left="72" top="0" width="171.75" height="129.75" align-x="72" align-y="72" show-border="false" show-highlight="false" is-protected="true" z-order="0" background-color="inherit" tag="">
+			<plot disable-calc="false" item-idref="1"/>
+		</region>
+		<region region-id="2" left="72" top="150" width="171.75" height="157.5" align-x="72" align-y="72" show-border="false" show-highlight="false" is-protected="true" z-order="0" background-color="inherit" tag="">
+			<plot disable-calc="false" item-idref="2"/>
+		</region>
+		<region region-id="3" left="72" top="480" width="60" height="14"><math><ml:define><ml:id xml:space="preserve">t</ml:id><ml:range><ml:real>0</ml:real><ml:real>10</ml:real></ml:range></ml:define></math></region>
+		<region region-id="4" left="72" top="510" width="171.75" height="129.75" align-x="72" align-y="72" show-border="false" show-highlight="false" is-protected="true" z-order="0" background-color="inherit" tag="">
+			<plot disable-calc="false" item-idref="3"/>
+		</region>
+	</regions>
+	<binaryContent><item item-id="1" content-encoding="gzip">H4sIAAAAAAAC/41TS28SURT+7szADHToUKQVGJACrfjY2Bs37pqmGhNfCf6AdhzGdowUBDRdkv4A
+d67d+BOMe+Pev4TnnjNQEzcOOfeex/edx83BB6BIXpMUWbfp9JIPg+QsHV/kYL6HJIXhOBafw75H
+BjaKX715l8Rz9mDAfIvO/Ox8cjS+FPdzEpccgzXwBclpJo+pekld28gaKpsDls2GM58mScgxTVKa
+sOro+k9gYef0V7oPnbzcOVfuvCe3W9BWAHzyKJ1SBzSn/vIMuPKwwYHvxVUA8JmycEsaFDnyybXJ
+6pXPJQNd/EXxfFlXflPqYIszDMvUjD1Digugoj9Te4sybnDsW8Vk58GrTFoE20KqGlKMMWbAjpCq
+uCmknTUJqElPubqMU2vIXQ9lrAZ3/wBosv1jbaMlxPotGaZFrrYM0+LEu2LU2OgI2OlK9k5P7u6e
+VOkBtrIOQHn35fl6uC3Pt38dAvqSpntHavbJdVfK9LnMPZmvs5rvPu9LMNQnZ9Nocn7ydjwdRXOX
+sdtm7dh9HM0jeYxGtiLWLh12tisGGLBurGJ0mc6ecB5Z1aZZQpVh5VvSD6r5/95Vcnc+jeJEH9sc
+CjNgW5WhQkW4Fr29CmmmJWmWCm0it5WtQofStJVDKCxJyRFocUihvMGYDC5jSPEMxoALJpGhFwnD
+9A3CMN0nDNNLXIyUTcaQEhiMAUvDwcuPo2SaxtF7eRKPG39KMqR9TfkNg+zPb+Ofz//b+AMlGsl+
+LQQAAA==</item><item item-id="2" content-encoding="gzip">H4sIAAAAAAAC/41UzW4SURQ+d2ZggNIOtGKlA6WogBVFuLpxR5pqTKw1wQeo4zC2GCkIaLokfQB3
+rt34CMa9ce8LucDvnjOlTdx4ybnn7zu/uUOWiBToFSjDso07FX3oRceD0WmCzHkESvdHodgctj02
+sGH48s27KJyxhXocb+FOTk/Ge6MzMR+AXBh6S+AL0OuYnqC6Vpc6xQ3lzEWWzYozm0SRzz4NWh2z
+6OjiT6K5ndBfwbtOUnjCFZ5MCXfT2vKIPqWQTqkO5tRfnhOdp2iFHd8zFw6iLIfM3VVN8OxlYVpj
+8TzLJT2d+QV/Mse86+X1+m/w3Dpn6ufRlD2lAZ0SbejPaHOep2vs+7ZhqvACChw0z12XoIIJCmlE
+U6JNCSrQDQnaXAZRUbt/4PK2JKoYe3yZAaqtrA61GVuSMRJl2UBpW3i5IpvY5oEB3WH9x1KnqgSW
+b8r8VZhuyfxVTnxblBIrNQE7dcleawiv35EqjcuWdmXjDbor3e5e7bYpaer3pGYTpvtSpsllWrLz
+2gMZvBUP3pZ9tDpibsdmLRVYVZoTPOQ36fX10fEkGJ8cvR1NhsHMZV/BPG027wezQJ7fVvwMrR1c
+dvweDdBj2WiZ4Gwwfcp55HMwGzlQMVbOAj9Spf+3XiR3Z5MgjPS+zS4/BlZUjpSvgCtjMuVjpgUk
+S/k2giHZyneQp6IcwGgBIQHUvIvIpAGZFC5jIKQMxoDTJtMClgwwHL4CDIdngeHwVa4GYY0xEDyD
+MWDp2Dv8OIwmgzB4LztJcefPQH18DANeohf/w9j0z8leVf4C/4PXcJIEAAA=</item><item item-id="3" content-encoding="gzip">H4sIAAAAAAAC/41TS28SURT+7szADHToUKQVGJACrfjY2Bs37pqmGhNfCf6AdhzGdowUBDRdkv4A
+d67d+BOMe+Pev4TnnjNQEzcOOfeex/edx83BB6BIXpMUWbfp9JIPg+QsHV/kYL6HJIXhOBafw75H
+BjaKX715l8Rz9mDAfIvO/Ox8cjS+FPdzEpccgzXwBclpJo+pekld28gaKpsDls2GM58mScgxTVKa
+sOro+k9gYef0V7oPnbzcOVfuvCe3W9BWAHzyKJ1SBzSn/vIMuPKwwYHvxVUA8JmycEsaFDnyybXJ
+6pXPJQNd/EXxfFlXflPqYIszDMvUjD1Digugoj9Te4sybnDsW8Vk58GrTFoE20KqGlKMMWbAjpCq
+uCmknTUJqElPubqMU2vIXQ9lrAZ3/wBosv1jbaMlxPotGaZFrrYM0+LEu2LU2OgI2OlK9k5P7u6e
+VOkBtrIOQHn35fl6uC3Pt38dAvqSpntHavbJdVfK9LnMPZmvs5rvPu9LMNQnZ9Nocn7ydjwdRXOX
+sdtm7dh9HM0jeYxGtiLWLh12tisGGLBurGJ0mc6ecB5Z1aZZQpVh5VvSD6r5/95Vcnc+jeJEH9sc
+CjNgW5WhQkW4Fr29CmmmJWmWCm0it5WtQofStJVDKCxJyRFocUihvMGYDC5jSPEMxoALJpGhFwnD
+9A3CMN0nDNNLXIyUTcaQEhiMAUvDwcuPo2SaxtF7eRKPG39KMqR9TfkNg+zPb+Ofz//b+AMlGsl+
+LQQAAA==</item></binaryContent>
+</worksheet>

@@ -309,7 +309,7 @@ export type PlotSpec = {
     y_axis?: "left" | "right";
     presentation: "line" | "markers" | "line+markers";
     /** What the trace draws at each point; absent is `lines`. */
-    type?: "lines" | "stems" | "bars" | "steps";
+    type?: "lines" | "stems" | "bars" | "steps" | "error_bars";
     line?: { style?: "solid" | "dash" | "dot" | "dashdot"; width?: number; color?: string | null };
     marker?: { shape?: "circle" | "square" | "diamond" | "cross" | "x" | "triangle-up" | "triangle-down"; size?: number; color?: string | null };
     show_in_legend?: boolean;
@@ -457,7 +457,7 @@ export type ProjectManifest = {
   /** Read from manifests written before and ignored. */
   main_worksheet?: string | null;
   environment?: string | null;
-  /** the specification : public definitions. */
+  /** Public definitions. */
   exports?: ProjectExport[];
   /** projects used under an alias, with their locked API. */
   references?: ProjectReference[];
@@ -469,7 +469,7 @@ export type ProjectExport = { id: string; worksheet: string; region: string };
 export type ProjectApiEntry = { id: string; name: string; kind: "value" | "function"; arity?: number | null };
 export type ProjectReference = { alias: string; project_id: string; path: string; api?: ProjectApiEntry[] };
 
-/** the specification : an export, with its current API entry. */
+/** An export, with its current API entry. */
 export type ExportInfo = { id: string; worksheet: string | null; region: string; api: ProjectApiEntry | null };
 /** a reference as the explorer shows it. */
 export type ProjectReferenceInfo = {
@@ -921,10 +921,10 @@ export const equavelaApi = {
   getSettings: () => invoke<AppSettings>("get_settings"),
   /** Stores the settings (validated by the backend) and returns what was stored. */
   setSettings: (settings: AppSettings) => invoke<AppSettings>("set_settings", { settings }),
-  /** Open: the native file dialog (`.eqv` and `.eqvz`, `.mcdx` and `.xmcd`, all files; multi-select); `[]` when cancelled. `importMode` starts on the reference application filter. */
+  /** Open: the native file dialog (`.eqv` and `.eqvz`, the worksheets to import, all files; multi-select); `[]` when cancelled. `importMode` starts on the import filter. */
   chooseOpenPaths: (worksheet?: string, importMode?: boolean) =>
     invoke<string[]>("choose_open_paths", { worksheet, import: importMode }),
-  /** Imports a reference application `.mcdx` or `.xmcd` as a new untitled worksheet. */
+  /** Imports an `.mcdx`, `.xmcd` or `.mcd` as a new untitled worksheet. */
   importMcdx: (path: string) => invoke<ImportedWorksheet>("import_mcdx", { path }),
   /** Insert include: the native Open dialog; the path as the region stores it, `null` when cancelled. */
   chooseIncludePath: (worksheet?: string) => invoke<string | null>("choose_include_path", { worksheet }),

@@ -1638,7 +1638,7 @@ impl<'s> Parser<'s> {
                     self.bump();
                     ExprKind::Factorial { expr: Box::new(e) }
                 }
-                // the reference application's percent is postfix.
+                // Percent is postfix.
                 Tok::Percent => {
                     self.bump();
                     ExprKind::Percent { expr: Box::new(e) }

@@ -469,9 +469,9 @@ regions:
     assert_eq!(model(first), model(second));
 }
 
-///  and the specification : the four line patterns are written and read under the names the spec
-/// and the UI use. A dash-dot trace therefore survives save and reload (: the import of a
-/// the reference application `DashDot` trace found that the reader only accepted `dash_dot`).
+/// The four line patterns are written and read under the names the UI uses. A dash-dot trace
+/// therefore survives save and reload (the import of an .mcdx `DashDot` trace found that the
+/// reader only accepted `dash_dot`).
 #[test]
 fn plot_dash_dot_line_style_round_trips_with_the_name_the_spec_uses() {
     let text = r##"format: equavela-worksheet/3
@@ -496,7 +496,7 @@ regions:
     assert_eq!(model(first), model(read(&once)));
 }
 
-///  and the specification : an axis limit is a bare number or a quoted math string, and both
+/// An axis limit is a bare number or a quoted math string, and both
 /// read back as the same limit. A worksheet written before expression limits (numbers only) is
 /// reproduced byte for byte.
 #[test]
@@ -1309,7 +1309,7 @@ fn julia_code(text: &str) -> Option<String> {
 
 #[test]
 fn julia_code_keeps_its_trailing_empty_lines() {
-    // the specification, `code`: the box can show or hide them.
+    // `code`: the box can show or hide them.
     let text = "format: equavela-worksheet/3\nregions:\n  - id: j\n    at: [72, 72]\n    julia:\n      size: [300, 120]\n      code: |+\n        x = 1\n\n\n";
     assert_eq!(julia_code(text).as_deref(), Some("x = 1\n\n"));
     let again = written(text);

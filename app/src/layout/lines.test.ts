@@ -15,7 +15,7 @@ import {
   type PageEnd,
 } from "./lines";
 
-// A4 with the reference application's default margins: printable y from 72 to 769.89, so the flow of a page is 697.89 pt.
+// A4 with the default margins: printable y from 72 to 769.89, so the flow of a page is 697.89 pt.
 const setup: PageSetup = {
   size: "A4",
   width: 595.28,

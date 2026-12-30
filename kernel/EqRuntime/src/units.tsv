@@ -1,4 +1,4 @@
-# the reference application unit names. Single source of truth for
+# Worksheet unit names. Single source of truth for
 # the Julia table (units.jl) and the Rust static analysis (core/src/dimensions.rs).
 #
 # @prefix <name> <power of ten> SI prefix accepted by units marked `p`

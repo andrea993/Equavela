@@ -1,6 +1,6 @@
 //! Copy elision for the local assignments of a program.
 //!
-//! the reference application assigns by value, so the generator copies an array on `x ← y` (`eq_val`). A program
+//! Worksheet assignment is by value, so the generator copies an array on `x ← y` (`eq_val`). A program
 //! that swaps buffers (`t ← a`, `a ← b`, `b ← t`) then copies the whole array three times per
 //! pass. The copy is not observable when the source `y` is never read again before it is
 //! assigned anew: the two names then never hold the same array at the same time. This module
