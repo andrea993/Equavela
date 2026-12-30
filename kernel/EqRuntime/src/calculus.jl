@@ -9,7 +9,8 @@
 # - Integral: adaptive Gauss-Kronrod (7, 15) with global bisection of the interval of
 #   largest error estimate; the relative accuracy target is `max(TOL * 1e-6, 1e-14)`
 #   (1e-9 for the default TOL = 0.001), with an absolute floor of `50 eps` times the
-#   integral of |f|. Infinite limits (`∞`, `-∞`) use the variable transforms
+#   integral of |f|. A nested integral accepts the accuracy TOL once it has used 16
+#   intervals. Infinite limits (`∞`, `-∞`) use the variable transforms
 #   x = a + t/(1-t), x = b - t/(1-t) and x = t/(1-t^2); reversed limits negate. The
 #   integrand may be a real or complex scalar, a matrix (integrated elementwise) or a
 #   quantity.
@@ -35,6 +36,20 @@ const _G_WEIGHTS = (
     0.381830050505118944950369775488975, 0.417959183673469387755102040816327)
 
 const _QUAD_MAX_INTERVALS = 600
+# Nested integrals: the interval is cut into this many parts before the bisection starts, and
+# from this many intervals on the accuracy TOL is enough.
+const _QUAD_NESTED_PARTS = 4
+const _QUAD_NESTED_INTERVALS = 16
+
+"""
+An integral being calculated: `inner` when it is inside another one, `nested` when it is inside
+another one or its integrand calculates one.
+"""
+mutable struct _QuadFrame
+    const inner::Bool
+    nested::Bool
+end
+const _QUAD_FRAME = ScopedValue{Union{Nothing,_QuadFrame}}(nothing)
 
 "Relative accuracy target derived from TOL."
 _calculus_rtol() = max(tol() * 1.0e-6, 1.0e-14)
@@ -107,13 +122,38 @@ function _gk15(g, a, b)
     (kronrod, norm(kronrod - gauss * half), resabs * abs(half))
 end
 
+"""
+Adaptive quadrature of `g` over `[a, b]`. An integral inside another one, or holding one, is
+nested: its cost multiplies, and a jump of the integrand would use up every interval at both
+levels. It starts from several parts, so a narrow feature is not missed between the nodes, and
+settles for the accuracy `TOL` when the full accuracy is not reached soon. That accuracy is
+relative to the integral of `|g|`, so an integral that is zero by symmetry ends too.
+"""
 function _adaptive_integral(g, a, b)
+    outer = _QUAD_FRAME[]
+    outer === nothing || (outer.nested = true)
+    frame = _QuadFrame(outer !== nothing, outer !== nothing)
+    with(() -> _adaptive_integral(g, a, b, frame), _QUAD_FRAME => frame)
+end
+
+function _adaptive_integral(g, a, b, frame)
     rtol = _calculus_rtol()
-    value, error, resabs = _gk15(g, a, b)
     # (lo, hi, value, error estimate, integral of |g|)
-    intervals = [(a, b, value, error, resabs)]
-    total, total_error, total_abs = value, error, resabs
+    parts(n) = [(lo, hi, _gk15(g, lo, hi)...)
+                for (lo, hi) in ((a + (b - a) * (k - 1) / n, a + (b - a) * k / n) for k in 1:n)]
+    intervals = parts(frame.nested ? _QUAD_NESTED_PARTS : 1)
+    # The first pass over the integrand may have found an integral in it.
+    frame.nested && length(intervals) == 1 && (intervals = parts(_QUAD_NESTED_PARTS))
+    total = sum(interval -> interval[3], intervals)
+    total_error = sum(interval -> interval[4], intervals)
+    total_abs = sum(interval -> interval[5], intervals)
     while total_error > max(rtol * norm(total), 50 * eps(Float64) * total_abs)
+        if frame.nested && length(intervals) >= _QUAD_NESTED_INTERVALS &&
+           total_error <= tol() * total_abs
+            # An inner value smaller than its own error is noise around zero, which the outer
+            # integral would try to resolve.
+            return frame.inner && norm(total) <= total_error ? 0.0 * total : total
+        end
         length(intervals) >= _QUAD_MAX_INTERVALS &&
             eqerror("integral did not converge; the integrand may be singular or oscillate too fast")
         worst = argmax([interval[4] for interval in intervals])

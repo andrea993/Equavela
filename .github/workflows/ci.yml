@@ -165,15 +165,17 @@ jobs:
       - uses: julia-actions/cache@v2
         with:
           cache-name: julia-sysimage-${{ matrix.os }}
-      # Compiling the system image can exceed the memory of a hosted Linux runner.
-      - name: Swap space (Linux)
+      # Compiling the system image can exceed the memory of a hosted Linux runner, which then
+      # dies: more swap, and one compilation thread instead of two to lower the peak.
+      - name: Memory for the system image (Linux)
         if: runner.os == 'Linux'
         run: |
           sudo swapoff -a || true
-          sudo fallocate -l 8G /swapfile-ci
+          sudo fallocate -l 16G /swapfile-ci
           sudo chmod 600 /swapfile-ci
           sudo mkswap /swapfile-ci
           sudo swapon /swapfile-ci
+          echo "JULIA_IMAGE_THREADS=1" >> "$GITHUB_ENV"
           free -h
       - name: Build the sysimage
         run: julia scripts/build-sysimage.jl --portable

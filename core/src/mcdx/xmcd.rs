@@ -838,9 +838,7 @@ impl Definitions {
         let mut everywhere = HashSet::new();
         for source in sources {
             if let Some(primary) = source.primary {
-                for node in primary.descendants().filter(|n| n.is_element()) {
-                    defined_names(node, &mut everywhere);
-                }
+                enabled_names(primary, &mut everywhere);
             }
         }
         let mut units: HashMap<String, &'static str> = crate::units::unit_names()
@@ -975,6 +973,22 @@ impl Definitions {
             rhs: Expr::synth(ExprKind::Program { body }),
             tail: tail.clone(),
         })
+    }
+}
+
+/// Whether the calculation of a math, plot or component element is switched off.
+pub(super) fn is_disabled(element: Node) -> bool {
+    element.attribute("disable-calc") == Some("true")
+}
+
+/// The plain names defined in an element, without the parts that are not calculated.
+fn enabled_names(node: Node, out: &mut HashSet<String>) {
+    if is_disabled(node) {
+        return;
+    }
+    defined_names(node, out);
+    for child in child_elements(node) {
+        enabled_names(child, out);
     }
 }
 
@@ -1113,6 +1127,14 @@ fn math_statement(math: Node, definitions: &Definitions) -> Result<String, (Stri
         (code.to_owned(), message)
     })?;
     match parse_statement(&linear) {
+        // A definition that is not calculated gives no value to the regions below it.
+        Ok(statement) if is_disabled(math) => {
+            let (ranges, valued) = (definitions.ranges.clone(), definitions.valued.clone());
+            let text = print_statement(&definitions.loop_ranges(statement));
+            definitions.ranges.swap(&ranges);
+            definitions.valued.swap(&valued);
+            Ok(text)
+        }
         Ok(statement) => Ok(print_statement(&definitions.loop_ranges(statement))),
         Err(error) => Err((
             "math-unparsable".into(),
@@ -1161,20 +1183,13 @@ fn math_region(
                     "a program statement outside a program is kept as a displayed expression (never evaluated)",
                 );
             }
-            if math.attribute("disable-calc") == Some("true") {
-                report.note(
-                    "disabled-region",
-                    Some(&source.id),
-                    "the region was disabled for calculation; it is imported enabled",
-                );
-            }
             let statement = parse_statement(&text).ok()?;
             Some(DocumentRegion::Math(Box::new(crate::graph::Region {
                 id: id.to_owned(),
                 page: at.page,
                 x: at.x,
                 y: at.y,
-                enabled: true,
+                enabled: !is_disabled(math),
                 statement: std::sync::Arc::new(statement),
             })))
         }
@@ -1264,19 +1279,12 @@ fn file_input_region(
             );
         }
     }
-    if component.attribute("disable-calc") == Some("true") {
-        report.note(
-            "disabled-region",
-            Some(&source.id),
-            "the region was disabled for calculation; it is imported enabled",
-        );
-    }
     Some(DocumentRegion::Math(Box::new(crate::graph::Region {
         id: id.to_owned(),
         page: at.page,
         x: at.x,
         y: at.y,
-        enabled: true,
+        enabled: !is_disabled(component),
         statement: std::sync::Arc::new(statement),
     })))
 }
@@ -1572,6 +1580,7 @@ impl TextState<'_> {
                     match math.map(|m| math_statement(m, self.definitions)) {
                         Some(Ok(text)) => runs.push(Run::Math(MathRun {
                             text,
+                            disabled: math.is_some_and(is_disabled),
                             ..MathRun::default()
                         })),
                         Some(Err((code, message))) => {

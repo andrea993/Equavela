@@ -5,6 +5,14 @@ tagged and are not listed.
 
 ## [Unreleased]
 
+### Fixed
+
+- Regions, plots and inline equations whose calculation is switched off in an `.xmcd` worksheet are
+  imported disabled. They were imported enabled, and could replace a value defined above them.
+- Double integrals of a function with jumps, such as the area of a polygon, no longer run for
+  minutes or fail with "integral did not converge": a nested integral accepts the accuracy `TOL` when
+  the full accuracy is not reached soon.
+
 ## [0.1.1-alpha.14] - 2026-12-30
 
 ### Added
