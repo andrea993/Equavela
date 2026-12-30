@@ -62,6 +62,27 @@ end
     @test with_tol(() -> eq_integral(f, 0.0, 1.0), 1e-9) ≈ exact atol = 1e-13
 end
 
+@testset "integral: nested integrals of a function with jumps" begin
+    calls = Ref(0)
+    double(f, a, b) = eq_integral(x -> eq_integral(y -> (calls[] += 1; f(x, y)), a, b), a, b)
+    polygon(x, y) = (y > 0.1 && y < 0.2 + 0.7x && y < 1.7 - 1.1x && x > 0.13) ? 1.0 : 0.0
+    @test double(polygon, 0.0, 1.5) ≈ 0.51972136 rtol = 1e-3
+    @test calls[] < 2_000_000
+    @test double((x, y) -> x^2 + y^2 < 1 ? 1.0 : 0.0, -1.2, 1.2) ≈ pi rtol = 1e-3
+    # Zero by symmetry: there is no relative accuracy to reach.
+    calls[] = 0
+    @test double((x, y) -> (abs(x) + abs(y) < 0.83 ? x * y : 0.0), -1.0, 1.0) ≈ 0.0 atol = 1e-3
+    @test calls[] < 2_000_000
+    # A smooth integrand keeps the full accuracy, at a small cost.
+    calls[] = 0
+    @test double((x, y) -> eq_exp(-x - y), 0.0, 1.0) ≈ (1 - exp(-1))^2 rtol = 1e-9
+    @test calls[] < 10_000
+    # A single integral keeps the full accuracy at a jump, also after a nested one.
+    @test eq_integral(x -> x < 0.3712 ? 1.0 : 0.0, 0.0, 1.0) ≈ 0.3712 rtol = 1e-8
+    # A nested integral that diverges is still an error.
+    @test_throws EqError double((x, y) -> eq_div(1.0, y), 0.0, 1.0)
+end
+
 @testset "derivative" begin
     @test eq_derivative(x -> eq_pow(x, 3.0), 2.0) ≈ 12.0 atol = 1e-8
     @test eq_derivative(x -> eq_sin(x), 0.0) ≈ 1.0 atol = 1e-9

@@ -422,7 +422,12 @@ fn a_file_input_component_reads_its_file() {
     assert_eq!(imported.report.regions_imported, 3, "{report}");
     assert!(report.contains("issue component-file-missing 2 the File Input data file `C:/data/book.xls` does not exist"), "{report}");
     assert!(report.contains("issue component-not-imported 4 the File Input component is not imported: MATLAB files have no reader"), "{report}");
-    assert!(report.contains("note disabled-region 2"), "{report}");
+    assert_eq!(
+        imported.text.matches("enabled: false").count(),
+        1,
+        "{}",
+        imported.text
+    );
     assert!(!report.contains("count.txt"), "{report}");
 }
 
@@ -508,4 +513,33 @@ fn the_percent_unit_is_a_hundredth() {
     let sheet = "<worksheet xmlns=\"http://schemas.mathsoft.com/worksheet30\" xmlns:ml=\"http://schemas.mathsoft.com/math30\"><regions><region region-id=\"1\" left=\"0\" top=\"0\"><math><ml:define><ml:id>fill</ml:id><ml:apply><ml:mult/><ml:real>35</ml:real><ml:id>%</ml:id></ml:apply></ml:define></math></region></regions></worksheet>";
     let imported = import_xmcd_bytes(sheet.as_bytes(), "percent.xmcd").unwrap();
     assert!(imported.text.contains("fill := 35·1%"), "{}", imported.text);
+}
+
+/// A region that is not calculated in the file is imported disabled: it gives no value to the
+/// regions below it, and a name it alone defines is still a unit elsewhere.
+#[test]
+fn a_region_not_calculated_is_imported_disabled() {
+    let sheet = r#"<worksheet xmlns="http://schemas.mathsoft.com/worksheet30" xmlns:ml="http://schemas.mathsoft.com/math30"><regions>
+      <region region-id="1" left="0" top="0"><math disable-calc="false"><ml:define><ml:id>K</ml:id><ml:real>1</ml:real></ml:define></math></region>
+      <region region-id="2" left="0" top="20"><math disable-calc="true"><ml:define><ml:id>K</ml:id><ml:real>2</ml:real></ml:define></math></region>
+      <region region-id="3" left="0" top="40"><math disable-calc="true"><ml:define><ml:id>s</ml:id><ml:real>3</ml:real></ml:define></math></region>
+      <region region-id="4" left="0" top="60"><math><ml:define><ml:id>t</ml:id><ml:apply><ml:mult/><ml:real>5</ml:real><ml:id>s</ml:id></ml:apply></ml:define></math></region>
+      <region region-id="5" left="0" top="80"><text><p>See <region region-id="6"><math disable-calc="true"><ml:define><ml:id>c</ml:id><ml:real>7</ml:real></ml:define></math></region></p></text></region>
+    </regions></worksheet>"#;
+    let imported = import_xmcd_bytes(sheet.as_bytes(), "disabled.xmcd").unwrap();
+    let text = &imported.text;
+    let id = equavela_core::project::DocumentId::new("/t.eqv").unwrap();
+    let document = equavela_core::worksheet_file::parse_document(id, text).unwrap();
+    let enabled: Vec<bool> = document
+        .document
+        .regions
+        .iter()
+        .filter_map(|r| match &**r {
+            equavela_core::project::DocumentRegion::Math(m) => Some(m.enabled),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(enabled, [true, false, false, true], "{text}");
+    assert!(text.contains("t := 5·s@unit"), "{text}");
+    assert!(text.contains("{disabled}$c := 7$"), "{text}");
 }

@@ -1026,7 +1026,7 @@ pub(super) fn plot_region(
         page: at.page,
         x: at.x,
         y: at.y,
-        enabled: true,
+        enabled: !source.primary.is_some_and(super::xmcd::is_disabled),
         plot: spec,
         view: None,
     })))
