@@ -100,6 +100,26 @@ fn r3_program_form_follows_position() {
 }
 
 #[test]
+fn optional_parameters_are_written_with_a_local_assignment() {
+    for src in [
+        "f(x, n ← 2) := x^n",
+        "g(v, k ← rows(v), s ← \"a, b\") := v[k]",
+        "h(a ← [1, 2; 3, 4]) ≡ a",
+        "Z(A) := program\n  g(x, m ← x + A) ← x·m\n  g(A)",
+        "matrix(2, 2, g(i, j ← 1) ← i + j) =",
+        "f(x, n ← 2) =",
+    ] {
+        assert_eq!(canon(src), src);
+        assert_fixed_point(src);
+    }
+    normalizes("f(x,n←2):=x^n", "f(x, n ← 2) := x^n");
+    assert_eq!(
+        sx_block("g(x, m ← x + 1) ← x·m"),
+        "(← (fn g x (← m (+ x 1))) (· x m))"
+    );
+}
+
+#[test]
 fn a_local_definition_may_define_a_function() {
     // the target of `←` may be a function head, written as on the left of `:=`.
     let src = "Z(A, Q, T) := program\n  g(x) ← x^2 + Q\n  g(A)";

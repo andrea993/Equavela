@@ -492,6 +492,76 @@ fn the_reference_transforms_are_written_with_dft_and_dftr() {
     }
 }
 
+/// Under vectorize, `max` with several arguments works element by element in Equavela and gives the
+/// one largest value in the file: the imported call reduces each argument first.
+#[test]
+fn max_of_several_arguments_under_vectorize_keeps_its_value() {
+    let import = |function: &str, vectorized: bool| {
+        let call = format!(
+            "<ml:apply><ml:id>{function}</ml:id><ml:sequence><ml:apply><ml:absval/><ml:id>Zm</ml:id></ml:apply><ml:real>0</ml:real></ml:sequence></ml:apply>"
+        );
+        let product = format!("<ml:apply><ml:mult/><ml:real>2</ml:real>{call}</ml:apply>");
+        let value = if vectorized {
+            format!("<ml:apply><ml:vectorize/>{product}</ml:apply>")
+        } else {
+            product
+        };
+        let sheet = format!(
+            "<worksheet xmlns=\"http://schemas.mathsoft.com/worksheet30\" xmlns:ml=\"http://schemas.mathsoft.com/math30\"><regions><region region-id=\"1\" left=\"0\" top=\"0\"><math><ml:define><ml:id>c</ml:id>{value}</ml:define></math></region><region region-id=\"2\" left=\"0\" top=\"40\"><math><ml:define><ml:id>d</ml:id>{call}</ml:define></math></region></regions></worksheet>"
+        );
+        import_xmcd_bytes(sheet.as_bytes(), "max.xmcd")
+            .unwrap()
+            .text
+    };
+    for function in ["max", "min", "gcd", "lcm"] {
+        let text = import(function, true);
+        assert!(
+            text.contains(&format!("\\vec(2·{function}({function}(|Zm|), 0))")),
+            "{text}"
+        );
+        // Outside the arrow both conventions agree, and the call stays as it is.
+        assert!(
+            text.contains(&format!("d := {function}(|Zm|, 0)")),
+            "{text}"
+        );
+        assert!(!import(function, false).contains(&format!("{function}({function}(")));
+    }
+    assert!(import("atan2", true).contains("\\vec(2·atan2(|Zm|, 0))"));
+}
+
+/// `match` and the lookups compare within TOL in the file and exactly in Equavela.
+#[test]
+fn match_and_the_lookups_receive_the_tolerance() {
+    let import = |function: &str, last: &str| {
+        let sheet = format!(
+            "<worksheet xmlns=\"http://schemas.mathsoft.com/worksheet30\" xmlns:ml=\"http://schemas.mathsoft.com/math30\"><regions><region region-id=\"1\" left=\"0\" top=\"0\"><math><ml:define><ml:id>c</ml:id><ml:apply><ml:id>{function}</ml:id><ml:sequence><ml:id>zz</ml:id><ml:id>Wq</ml:id>{last}</ml:sequence></ml:apply></ml:define></math></region></regions></worksheet>"
+        );
+        import_xmcd_bytes(sheet.as_bytes(), "match.xmcd")
+            .unwrap()
+            .text
+    };
+    let modifier = |text: &str| format!("<ml:str xml:space=\"preserve\">{text}</ml:str>");
+    for (function, last, expected) in [
+        ("match", String::new(), "match(zz, Wq, TOL)"),
+        ("match", modifier("eq"), "match(zz, Wq, \"eq\", TOL)"),
+        ("match", modifier("not"), "match(zz, Wq, \"not\", TOL)"),
+        ("match", modifier("near"), "match(zz, Wq, \"near\")"),
+        (
+            "lookup",
+            "<ml:id>Rr</ml:id>".to_owned(),
+            "lookup(zz, Wq, Rr, TOL)",
+        ),
+        (
+            "vlookup",
+            "<ml:real>1</ml:real>".to_owned(),
+            "vlookup(zz, Wq, 1, TOL)",
+        ),
+    ] {
+        let text = import(function, &last);
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+}
+
 /// The `svd` of an `.xmcd` stacks U over V in one matrix; its `svd2` is the nested `[s; U; Vᴴ]`.
 #[test]
 fn svd_and_svd2_of_an_xmcd_keep_their_forms() {

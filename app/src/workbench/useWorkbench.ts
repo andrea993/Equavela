@@ -2325,6 +2325,27 @@ export function useWorkbench(backend: Backend) {
     });
   }, []);
 
+  /** Trusts the active worksheet, after asking: its Julia blocks may run and it may write files. */
+  const trust = useCallback(async () => {
+    const id = stateRef.current.activeId;
+    const doc = stateRef.current.docs.find((d) => d.id === id);
+    if (!id || !doc) return;
+    if (doc.view.trusted !== false) {
+      dispatch({ type: "message", text: S.confirm.alreadyTrusted, level: "info" });
+      return;
+    }
+    const choice = await ask({
+      title: S.confirm.trustTitle,
+      message: S.confirm.trustSheetMessage(documentName(doc.view.document)),
+      buttons: [
+        { id: "trust", label: S.confirm.trustSheet, primary: true },
+        { id: "cancel", label: S.confirm.cancel },
+      ],
+      cancel: "cancel",
+    });
+    if (choice === "trust") await edit(id, () => backend.setWorksheetTrusted(id, true));
+  }, [ask, backend, edit]);
+
   // ---- the project explorer -----------------
 
   /** Applies what an explorer command did: tabs follow moved worksheets, deleted ones close. */
@@ -3699,6 +3720,7 @@ export function useWorkbench(backend: Backend) {
     setPlotView,
     setJulia,
     setJuliaSize,
+    trust,
     untrust,
     setArea,
     toggleArea,

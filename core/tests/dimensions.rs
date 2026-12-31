@@ -285,3 +285,24 @@ fn a_plain_name_is_a_unit_only_in_a_unit_context() {
         Some(&DimensionFact::Scalar(Dimension::length()))
     );
 }
+
+#[test]
+fn optional_parameters_have_the_dimension_of_their_default() {
+    let analysis = analyze(vec![
+        region("f", 0.0, "f(x, d ← 2 m@unit, e ← d) := x·d·e"),
+        region("area", 1.0, "a := f(3)"),
+        region("time", 2.0, "t := f(3, 1 s@unit)"),
+        region("bad", 3.0, "b := f(3) + 1 s@unit"),
+    ]);
+    let area = Dimension::length().multiplied_by(&Dimension::length());
+    let time = Dimension::time().multiplied_by(&Dimension::time());
+    assert_eq!(
+        analysis.dimension_of("area"),
+        Some(&DimensionFact::Scalar(area))
+    );
+    assert_eq!(
+        analysis.dimension_of("time"),
+        Some(&DimensionFact::Scalar(time))
+    );
+    assert_eq!(analysis.warnings().len(), 1);
+}

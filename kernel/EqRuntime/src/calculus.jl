@@ -16,9 +16,9 @@
 #   quantity.
 # - Derivative: exact by automatic differentiation (nested ForwardDiff derivatives through
 #   the expression); where the expression does not accept dual numbers, or when the region
-#   asks for it, central differences of order n with Ridders' extrapolation (a Neville
-#   tableau in the step size). Any non-negative integer order, real or complex scalars and
-#   matrices as values.
+#   asks for it, central differences of order n extrapolated to a zero step with
+#   Richardson.jl. Any non-negative integer order, real or complex scalars and matrices as
+#   values.
 
 const _GK_NODES = (
     0.991455371120812639206854697526329, 0.949107912342758524526189684047851,
@@ -298,9 +298,11 @@ end
 
 # --------------------------------------------------------------------------- derivative
 
-const _DERIV_CON = 1.4
-const _DERIV_NTAB = 12
-const _DERIV_SAFE = 2.0
+# Every step of the finite differences is this fraction of the one before, at most this many steps.
+const _DIFFERENCE_CONTRACTION = 0.6
+const _DIFFERENCE_STEPS = 12
+# The steps stop shrinking when the error estimate grows this much over the best one: the rest is rounding.
+const _DIFFERENCE_GROWTH = 100
 
 """
     eq_derivative(f, x)
@@ -309,7 +311,7 @@ const _DERIV_SAFE = 2.0
 Numeric `n`-th derivative (default 1, `n` a non-negative integer) of `f` at `x`. With
 `derivatives = "auto"` (the default) it is exact, by automatic differentiation through `f`;
 when `f` does not accept dual numbers, and with `derivatives = "finite-differences"`, it is
-central differences of order `n` extrapolated in the step size (Ridders' method), to the
+central differences of order `n` extrapolated to a zero step (Richardson.jl), to the
 relative accuracy `tolerance` (by default from `TOL`). `f` is a function of one argument (a
 lambda of the variable, or a worksheet function for `f′(x)`). The result has the unit of `f`
 divided by the unit of `x` to the power `n`.
@@ -342,37 +344,18 @@ function eq_derivative(f, x, order=1.0; derivatives=nothing, tolerance=nothing)
         exact === nothing || return finish(exact)
     end
     scale = iszero(x0) ? 1.0 : abs(x0)
-    h = 0.2 * scale / n
+    all_real = true
     function difference(step)
-        total = nothing
-        for k in 0:n
-            term = ((-1)^k * binomial(n, k)) * evaluate(x0 + (n / 2 - k) * step)
-            total = total === nothing ? term : total + term
-        end
-        total / step^n
+        total = sum((-1)^k * binomial(n, k) * evaluate(x0 + (n / 2 - k) * step) for k in 0:n)
+        all_real &= eltype(total) <: Real
+        # Complex throughout: a function can be real at one step and complex at the next.
+        complex(total / step^n)
     end
-    rtol = tolerance === nothing ? _calculus_rtol() : _derivative_tolerance(tolerance)
-    table = Matrix{Any}(undef, _DERIV_NTAB, _DERIV_NTAB)
-    table[1, 1] = difference(h)
-    best, best_error = table[1, 1], Inf
-    for i in 2:_DERIV_NTAB
-        h /= _DERIV_CON
-        table[1, i] = difference(h)
-        factor = _DERIV_CON^2
-        for j in 2:i
-            table[j, i] = (table[j-1, i] * factor - table[j-1, i-1]) / (factor - 1)
-            factor *= _DERIV_CON^2
-            candidate = max(norm(table[j, i] - table[j-1, i]),
-                norm(table[j, i] - table[j-1, i-1]))
-            if candidate <= best_error
-                best_error = candidate
-                best = table[j, i]
-            end
-        end
-        best_error <= rtol * norm(best) && break
-        norm(table[i, i] - table[i-1, i-1]) >= _DERIV_SAFE * best_error && break
-    end
-    finish(best)
+    # The error of a central difference has only even powers of the step.
+    value, _ = extrapolate(difference, 0.2 * scale / n; power=2, contract=_DIFFERENCE_CONTRACTION,
+        rtol=tolerance === nothing ? _calculus_rtol() : _derivative_tolerance(tolerance),
+        breaktol=_DIFFERENCE_GROWTH, maxeval=_DIFFERENCE_STEPS)
+    finish(all_real ? real(value) : value)
 end
 
 eq_derivative(args...) =

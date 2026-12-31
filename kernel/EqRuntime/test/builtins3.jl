@@ -18,7 +18,7 @@
     @test_throws EqError eq_match(1.0, eq_vec(3, 1), "range")
     @test_throws EqError eq_match(100.0, v, "gt")
     @test_throws EqError eq_match(1.0, v, "bogus")
-    @test_throws EqError eq_match(1.0, v, 3.0)
+    @test_throws EqError eq_match(1.0, v, eq_vec(3.0))
     @test_throws EqError eq_match(1.0, v, "eq", "eq")
     # a user function f(element, z) selects elements
     @test eq_match(2.0, v, (element, z) -> eq_gt(element, z)) == eq_vec(1, 2, 3, 4)

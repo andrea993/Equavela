@@ -250,6 +250,10 @@ impl Printer {
                         self.out.push_str(", ");
                     }
                     write_binder(&mut self.out, &p.name);
+                    if let Some(default) = &p.default {
+                        self.out.push_str(" ← ");
+                        self.expr(default, Ctx::default());
+                    }
                 }
                 self.out.push(')');
             }

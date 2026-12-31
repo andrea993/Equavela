@@ -648,7 +648,11 @@ fn label_statement(statement: &mut Statement, ctx: &LabelCtx) {
 /// The index expressions of a target are value positions; the names of the target are not.
 fn label_target_indices(target: &mut Target, ctx: &LabelCtx) {
     match &mut target.kind {
-        TargetKind::Ident { .. } | TargetKind::FunctionHead { .. } | TargetKind::Invalid { .. } => {
+        TargetKind::Ident { .. } | TargetKind::Invalid { .. } => {}
+        TargetKind::FunctionHead { params, .. } => {
+            for default in params.iter_mut().filter_map(|p| p.default.as_mut()) {
+                label_expr(default, ctx);
+            }
         }
         TargetKind::Destructure { cells, .. } => {
             for cell in cells {

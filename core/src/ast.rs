@@ -180,6 +180,33 @@ impl Ident {
     }
 }
 
+/// A parameter of a function head: its name and, for an optional one (`n ← 2`), the value it takes
+/// when a call leaves the argument out.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Param {
+    pub name: Name,
+    #[serde(default)]
+    pub span: Span,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<Box<Expr>>,
+}
+
+impl Param {
+    pub fn new(name: Name) -> Param {
+        Param::from(Ident::new(name))
+    }
+}
+
+impl From<Ident> for Param {
+    fn from(ident: Ident) -> Param {
+        Param {
+            name: ident.name,
+            span: ident.span,
+            default: None,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------
 // Expressions
 // ---------------------------------------------------------------------------------------
@@ -938,10 +965,10 @@ pub enum TargetKind {
         cells: Vec<Target>,
     },
     /// `f(x, y)`: a worksheet definition (`f(x, y) := e`) or a program's local function
-    /// definition (`f(x, y) ← e`, compatibility ).
+    /// definition (`f(x, y) ← e`). The last parameters may have default values.
     FunctionHead {
         name: Ident,
-        params: Vec<Ident>,
+        params: Vec<Param>,
     },
     /// A left side of `:=` or `≡` that cannot be defined (`a ␣ b := 1`, `x + 1 := 3`): kept as
     /// written, so the region is stored and shown, and its calculation is an error.

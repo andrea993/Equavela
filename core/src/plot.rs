@@ -2617,7 +2617,7 @@ impl PlotData {
         for trace in &header.traces {
             let x = read(&trace.x)?;
             let y = read(&trace.y)?;
-            let y_end = trace.y_end.as_ref().map(&read).transpose()?;
+            let y_end = trace.y_end.as_ref().map(read).transpose()?;
             if y_end.as_ref().is_some_and(|end| end.len() != x.len()) {
                 return Err(format!(
                     "trace `{}` has unequal x and bar end lengths",

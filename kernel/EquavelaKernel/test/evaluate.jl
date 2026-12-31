@@ -282,6 +282,27 @@ ok_value(result, i) = JSON3.read(JSON3.write(result.result["regions"][i]["value"
         @test nested.result["regions"][1]["value"]["value"] == 0.75
     end
 
+    @testset "files are written only when the request allows it" begin
+        mktempdir() do directory
+            run_sheet(; request...) = evaluate(Dict{String,Any}("worksheet" => "writes",
+                "base_dir" => directory,
+                "regions" => [
+                    region("define"; code="save = x -> eq_WRITEPRN(\"out.prn\", x)"),
+                    region("write"; value="save([1 2])"),
+                    region("read"; value="eq_READPRN(\"in.prn\")"),
+                ], (String(k) => v for (k, v) in request)...))[1].result["regions"]
+            write(joinpath(directory, "in.prn"), "5 6\n")
+            # Without the permission nothing is written, even through a function; reading works.
+            for refused in (run_sheet(), run_sheet(file_writes=false))
+                @test [r["status"] for r in refused] == ["ok", "error", "ok"]
+                @test occursin("not trusted", refused[2]["error"]["message"])
+                @test !isfile(joinpath(directory, "out.prn"))
+            end
+            @test all(r["status"] == "ok" for r in run_sheet(file_writes=true))
+            @test isfile(joinpath(directory, "out.prn"))
+        end
+    end
+
     @testset "invalid parameters" begin
         function failure(params)
             try
@@ -296,6 +317,7 @@ ok_value(result, i) = JSON3.read(JSON3.write(result.result["regions"][i]["value"
         @test failure(Dict("worksheet" => "w", "regions" => [Dict("code" => "1")])).code == -32602
         @test failure(Dict("worksheet" => "w", "regions" => [Dict("id" => "a", "code" => 3)])).code == -32602
         @test failure(Dict("worksheet" => "w", "regions" => [], "origin" => "x")).code == -32602
+        @test failure(Dict("worksheet" => "w", "regions" => [], "file_writes" => 1)).code == -32602
         @test failure(Dict("worksheet" => "w", "regions" => [], "packages" => [1])).code == -32602
     end
 

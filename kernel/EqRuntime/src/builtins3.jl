@@ -12,17 +12,55 @@ _is_integer_value(value) =
 _order_key(value::Unitful.AbstractQuantity) = real(ustrip(upreferred(value)))
 _order_key(value) = real(value)
 
+"The modifier (a tuple of at most one) and the tolerance among the optional arguments."
+function _match_options(options, name)
+    length(options) <= 2 || eqerror("$name takes at most a modifier and a tolerance")
+    isempty(options) && return (), 0.0
+    tolerance = last(options)
+    if !(tolerance isa Number)
+        length(options) == 2 && eqerror("$name: the tolerance must be a number")
+        return options, 0.0
+    end
+    imag(ustrip(tolerance)) == 0 && real(ustrip(tolerance)) >= 0 ||
+        eqerror("$name: the tolerance must be a real number, zero or positive")
+    modifier = Base.front(options)
+    isempty(modifier) || only(modifier) in ("eq", "not") ||
+        eqerror("$name: only the modifiers \"eq\" and \"not\" take a tolerance")
+    modifier, real(tolerance)
+end
+
+"""
+Whether two values are equal within an absolute tolerance. A tolerance without units applies to the
+SI value of quantities. Strings and arrays are compared exactly.
+"""
+function _same_within(left, right, tolerance)
+    _same_value(left, right) && return true
+    iszero(tolerance) && return false
+    left isa Number && right isa Number || return false
+    distance = try
+        abs(left - right)
+    catch error
+        error isa Unitful.DimensionError ? (return false) : rethrow()
+    end
+    tolerance isa Unitful.AbstractQuantity || return _order_key(distance) <= tolerance
+    dimension(distance) == dimension(tolerance) ||
+        eqerror("the units of the tolerance do not match the values compared")
+    distance <= tolerance
+end
+
 """
 Positions (1-based, in scan order) of the elements of `elements` selected by
 `modifier`: none or `"eq"` (equal), `"not"`, `"gt"`, `"lt"`, `"geq"`, `"leq"`,
 `"near"` (all elements at the smallest distance from `z`), `"range"` (the
 position `i` with `elements[i] <= z < elements[i+1]`, the last element only
 when equal; the elements must ascend), or a function `f(element, z)` whose
-nonzero result selects the element.
+nonzero result selects the element. A number after the modifier, or in its place, is the
+absolute tolerance of the two comparisons for equality (none, `"eq"`, `"not"`); 0 is exact.
 """
-function _positions(z, elements::AbstractVector, modifier, name)
-    length(modifier) <= 1 || eqerror("$name takes at most one modifier")
-    isempty(modifier) && return findall(element -> _same_value(z, element), elements)
+function _positions(z, elements::AbstractVector, options, name)
+    modifier, tolerance = _match_options(options, name)
+    same(element) = _same_within(z, element, tolerance)
+    isempty(modifier) && return findall(same, elements)
     chosen = only(modifier)
     if chosen isa Function
         return findall(element -> eq_true(chosen(element, z)), elements)
@@ -31,8 +69,8 @@ function _positions(z, elements::AbstractVector, modifier, name)
         eqerror("$name: the modifier must be a string or a function")
     ordered(operation) =
         findall(element -> eq_true(_compare_scalars(operation, element, z)), elements)
-    chosen == "eq" && return findall(element -> _same_value(z, element), elements)
-    chosen == "not" && return findall(element -> !_same_value(z, element), elements)
+    chosen == "eq" && return findall(same, elements)
+    chosen == "not" && return findall(!same, elements)
     chosen == "gt" && return ordered(>)
     chosen == "lt" && return ordered(<)
     chosen == "geq" && return ordered(>=)
@@ -62,7 +100,7 @@ function _positions(z, elements::AbstractVector, modifier, name)
 end
 
 """
-`match(z, A [, modifier])`: indices (ORIGIN-aware) of the elements selected by
+`match(z, A [, modifier] [, tolerance])`: indices (ORIGIN-aware) of the elements selected by
 the modifier (default equal, see `_positions`). A vector gives a vector of
 indices; a matrix gives a vector of `[row; col]` vectors in column-wise scan
 order. No match is an error so that `on error` can catch it.
@@ -91,7 +129,7 @@ end
 _column_of(values) = narrow(reshape(Any[values...], :, 1))
 
 """
-`lookup(z, A, B [, modifier])`: the elements of `B` at the positions where `A`
+`lookup(z, A, B [, modifier] [, tolerance])`: the elements of `B` at the positions where `A`
 matches `z`, as a column vector in column-wise order. `A` and `B` must have the
 same size; no match is an error.
 """
@@ -105,7 +143,7 @@ function eq_lookup(value, searched, results, modifier...)
     _column_of(vec(results)[found])
 end
 
-"`vlookup(z, A, c [, modifier])`: column `c` (ORIGIN-aware) of the rows whose first entry matches `z`."
+"`vlookup(z, A, c [, modifier] [, tolerance])`: column `c` (ORIGIN-aware) of the rows whose first entry matches `z`."
 function eq_vlookup(value, matrix, column, modifier...)
     _need_array(matrix, "vlookup")
     col = _julia_index(column)
@@ -115,7 +153,7 @@ function eq_vlookup(value, matrix, column, modifier...)
     _column_of(matrix[found, col])
 end
 
-"`hlookup(z, A, r [, modifier])`: row `r` (ORIGIN-aware) of the columns whose first entry matches `z`, as a column vector."
+"`hlookup(z, A, r [, modifier] [, tolerance])`: row `r` (ORIGIN-aware) of the columns whose first entry matches `z`, as a column vector."
 function eq_hlookup(value, matrix, row, modifier...)
     _need_array(matrix, "hlookup")
     r = _julia_index(row)
@@ -125,7 +163,7 @@ function eq_hlookup(value, matrix, row, modifier...)
     _column_of(matrix[r, found])
 end
 
-"`vhlookup(z1, z2, A [, modifier])`: the element at the first row matching `z1` (first column) and the first column matching `z2` (first row)."
+"`vhlookup(z1, z2, A [, modifier] [, tolerance])`: the element at the first row matching `z1` (first column) and the first column matching `z2` (first row)."
 function eq_vhlookup(row_value, col_value, matrix, modifier...)
     _need_array(matrix, "vhlookup")
     rows = _positions(row_value, matrix[:, 1], modifier, "vhlookup")

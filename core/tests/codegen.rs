@@ -1204,6 +1204,20 @@ fn element_assignment_to_a_sheet_name_starts_a_new_local() {
 }
 
 #[test]
+fn a_required_parameter_cannot_follow_an_optional_one() {
+    let sheet = Worksheet {
+        regions: vec![region("f", 0.0, "f(x ← 1, y) := x + y")],
+    };
+    let script = generate_worksheet(&sheet, GenOptions::default())
+        .unwrap()
+        .script();
+    assert!(
+        script.contains("a parameter without a default value cannot follow one that has it"),
+        "{script}"
+    );
+}
+
+#[test]
 fn program_assignments_into_arrays_and_parameters() {
     let text = code(
         "f(L, n) := program
@@ -1745,7 +1759,7 @@ mod end_to_end {
         assert_close(&results[1].1, &[&[2.178_571_428_571_428_5]], 1e-9);
         assert_close(&results[2].1, &[&[3.0], &[0.7]], 1e-6);
         assert_close(&results[3].1, &[&[6.25]], 1e-9);
-        // polyint is Numerical Recipes' polint: the error estimate keeps its sign (verified against the reference application).
+        // polyint: the error estimate keeps its sign (verified against the reference application).
         assert_close(&results[4].1, &[&[3.375], &[-0.375]], 1e-6);
         assert_close(&results[5].1, &[&[1.0], &[2.0]], 1e-9);
     }
@@ -2287,6 +2301,136 @@ mod end_to_end {
         assert_close(&results[0].1, &[&[1.0], &[3.0], &[5.0]], 0.0);
         assert_close(&results[1].1, &[&[-4.0], &[8.0], &[-12.0]], 0.0);
         assert_close(&results[2].1, &[&[1.0, 2.0]], 0.0);
+    }
+
+    #[test]
+    fn optional_parameters_take_their_default_at_each_call() {
+        let Some((results, _)) = run(&[
+            "k := 10",
+            "v := [5; 6; 7]",
+            "f(x, n ← 2) := x^n",
+            "g(w, i ← rows(w) - 1, s ← i + k) := w[i] + s",
+            "h(x, tol ← TOL) := program\n  y ← x·tol\n  y",
+            "p(a) := program\n  q(b, c ← a + b) ← b·c\n  q(1) + q(1, 10)",
+            "c(A, B ← [0; 0]) := program\n  B[0] ← B[0] + A\n  B",
+            "r(x, y ← 1) := if(x ≤ 0, y, r(x - 1, 2·y))",
+            "u(x, d ← 3 cm@unit) := x + d",
+            "k := 1000",
+            "f(3) =",
+            "f(3, 3) =",
+            "g(v) =",
+            "g(v, 0) =",
+            "g(v, 0, 1) =",
+            "h(2) =",
+            "p(4) =",
+            "c(1) =",
+            "c(1) =",
+            "r(5) =",
+            "u(1 m@unit)/(1 cm@unit) =",
+            "matrix(2, 2, m(i, j ← 0) ← i + 2·j) =",
+            "\\vec(f(v)) =",
+            "f() =",
+            "f(1, 2, 3) =",
+        ]) else {
+            return;
+        };
+        let expected: [&[&[f64]]; 13] = [
+            &[&[9.0]],
+            &[&[27.0]],
+            &[&[19.0]],
+            &[&[15.0]],
+            &[&[6.0]],
+            &[&[0.002]],
+            &[&[15.0]],
+            &[&[1.0], &[0.0]],
+            &[&[1.0], &[0.0]],
+            &[&[32.0]],
+            &[&[103.0]],
+            &[&[0.0, 2.0], &[1.0, 3.0]],
+            &[&[25.0], &[36.0], &[49.0]],
+        ];
+        for ((id, result), expected) in results.iter().zip(expected) {
+            eprintln!("{id} {result}");
+            assert_close(result, expected, 1e-9);
+        }
+        assert!(results[13].1.starts_with("ERROR"), "{}", results[13].1);
+        assert!(results[14].1.starts_with("ERROR"), "{}", results[14].1);
+    }
+
+    #[test]
+    fn vectorize_keeps_operations_on_whole_arrays() {
+        let Some((results, _)) = run(&[
+            "A := [1, 2; 3, 4]",
+            "P := [10, 20; 30, 40]",
+            "R := [1, 2, 3; 4, 5, 6]",
+            "v := [3; 2; 1]",
+            "q(M, N) := \\vec(M·Nᵀ)",
+            "\\vec(A·Pᵀ) =",
+            "\\vec((A·P)ᵀ) =",
+            "\\vec(Rᵀ) =",
+            "\\vec((Aᵀ)^2) =",
+            "q(A, P) =",
+            "\\vec(A·max(P)) =",
+            "\\vec(A·max(A·P)) =",
+            "\\vec(max(A, P)) =",
+            "\\vec(A·mean(P)) =",
+            "\\vec(A·tr(P)) =",
+            "\\vec(v·length(v)) =",
+            "\\vec(v·sort(v)) =",
+            "\\vec(A·identity(2)) =",
+            "\\vec(stack(A, P)) =",
+            "\\vec(diag(v)) =",
+            "\\vec(v·vsum(v)) =",
+            "∑[i ∈ 0..1] \\vec(A·i·Pᵀ) =",
+            "\\vec(2·Pᵀ⟨1⟩) =",
+            "\\vec(A·max(Pᵀ)) =",
+            "\\vec(A·(P·max(A))ᵀ) =",
+            "\\vec((A·P)⟨0⟩) =",
+            "\\vec((A·P)⟪0⟫) =",
+            "\\vec(max(A - 2, 0)) =",
+            "\\vec(min(A, 5·Pᵀ/50)) =",
+            "\\vec(max(A, max(P)/20)) =",
+            "\\vec(gcd(P, 4·A)) =",
+            "\\vec(A·max(max(A - 2), 0)) =",
+            "\\vec(max(max(3), 0)) =",
+            "\\vec(v·R) =",
+        ]) else {
+            return;
+        };
+        let expected: [&[&[f64]]; 28] = [
+            &[&[10.0, 60.0], &[60.0, 160.0]],
+            &[&[10.0, 90.0], &[40.0, 160.0]],
+            &[&[1.0, 4.0], &[2.0, 5.0], &[3.0, 6.0]],
+            &[&[1.0, 9.0], &[4.0, 16.0]],
+            &[&[10.0, 60.0], &[60.0, 160.0]],
+            &[&[40.0, 80.0], &[120.0, 160.0]],
+            &[&[160.0, 320.0], &[480.0, 640.0]],
+            &[&[10.0, 20.0], &[30.0, 40.0]],
+            &[&[25.0, 50.0], &[75.0, 100.0]],
+            &[&[50.0, 100.0], &[150.0, 200.0]],
+            &[&[9.0], &[6.0], &[3.0]],
+            &[&[3.0], &[4.0], &[3.0]],
+            &[&[1.0, 0.0], &[0.0, 4.0]],
+            &[&[1.0, 2.0], &[3.0, 4.0], &[10.0, 20.0], &[30.0, 40.0]],
+            &[&[3.0, 0.0, 0.0], &[0.0, 2.0, 0.0], &[0.0, 0.0, 1.0]],
+            &[&[18.0], &[12.0], &[6.0]],
+            &[&[10.0, 60.0], &[60.0, 160.0]],
+            &[&[60.0], &[80.0]],
+            &[&[40.0, 80.0], &[120.0, 160.0]],
+            &[&[40.0, 240.0], &[240.0, 640.0]],
+            &[&[10.0], &[90.0]],
+            &[&[10.0, 40.0]],
+            &[&[0.0, 0.0], &[1.0, 2.0]],
+            &[&[1.0, 2.0], &[2.0, 4.0]],
+            &[&[2.0, 2.0], &[3.0, 4.0]],
+            &[&[2.0, 4.0], &[6.0, 8.0]],
+            &[&[2.0, 4.0], &[6.0, 8.0]],
+            &[&[3.0]],
+        ];
+        for ((_, result), expected) in results.iter().zip(expected) {
+            assert_close(result, expected, 1e-12);
+        }
+        assert!(results[28].1.contains("same size"), "{}", results[28].1);
     }
 
     #[test]

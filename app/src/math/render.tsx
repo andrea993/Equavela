@@ -1096,12 +1096,22 @@ export function TargetView({ target, path }: { target: Target; path?: Path }): R
             <NameView name={target.name.name} upright={isFunctionLike(target.name.name)} callee />
           </N>
           <Fenced kind="paren" className="call">
-            {target.params.map((param: { name: Name }, i: number) => (
+            {target.params.map((param: { name: Name; default?: Node }, i: number) => (
               <Fragment key={i}>
                 {i > 0 && <span className="comma">, </span>}
-                <N path={at(path, i + 1)} node={param}>
-                  <NameView name={param.name} />
-                </N>
+                {param.default ? (
+                  <N path={at(path, i + 1)}>
+                    <N path={at(path, i + 1, 0)} node={param}>
+                      <NameView name={param.name} />
+                    </N>
+                    <Op glyph={GLYPH.local} className="local" />
+                    <MathExpr expr={param.default} path={at(path, i + 1, 1)} />
+                  </N>
+                ) : (
+                  <N path={at(path, i + 1)} node={param}>
+                    <NameView name={param.name} />
+                  </N>
+                )}
               </Fragment>
             ))}
           </Fenced>

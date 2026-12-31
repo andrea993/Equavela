@@ -137,6 +137,9 @@ pub fn normalize_target(t: &mut Target) {
             normalize_name(&mut name.name);
             for p in params {
                 normalize_name(&mut p.name);
+                if let Some(default) = &mut p.default {
+                    normalize_expr(default);
+                }
             }
         }
     }

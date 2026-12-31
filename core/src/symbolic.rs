@@ -33,6 +33,9 @@ pub struct SymbolicKeyword {
 pub struct SymbolicDefinition {
     pub name: Name,
     pub params: Option<Vec<Name>>,
+    /// The default value of each parameter, when one has it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub defaults: Vec<Option<Expr>>,
     pub body: Expr,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<SymbolicKeyword>,
@@ -368,17 +371,26 @@ fn statement_definition(statement: &Statement) -> Option<SymbolicDefinition> {
         StatementKind::GlobalDefine { target, rhs } => (target, rhs, Vec::new()),
         _ => return None,
     };
-    let (name, params) = match &target.kind {
-        TargetKind::Ident { name } => (name.clone(), None),
+    let (name, params, defaults) = match &target.kind {
+        TargetKind::Ident { name } => (name.clone(), None, Vec::new()),
         TargetKind::FunctionHead { name, params } => (
             name.name.clone(),
             Some(params.iter().map(|param| param.name.clone()).collect()),
+            if params.iter().any(|param| param.default.is_some()) {
+                params
+                    .iter()
+                    .map(|param| param.default.as_deref().cloned())
+                    .collect()
+            } else {
+                Vec::new()
+            },
         ),
         _ => return None,
     };
     Some(SymbolicDefinition {
         name,
         params,
+        defaults,
         body: rhs.clone(),
         keywords,
     })

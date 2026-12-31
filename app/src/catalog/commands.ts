@@ -123,6 +123,7 @@ const WINDOW_COMMANDS: ReadonlyArray<[string, string, string]> = [
   ["insertPlot", "Insert XY plot", "graph chart trace"],
   ["insertInclude", "Insert include", "include worksheet reference library"],
   ["insertJulia", "Insert Julia block", "julia code program script package"],
+  ["trustWorksheet", "Trust this worksheet…", "trust julia security untrusted allow write files"],
   ["untrustWorksheet", "Stop trusting this worksheet", "trust julia security untrusted revoke"],
   ["importMcdx", "Import .mcdx, .xmcd or .mcd worksheet…", "mcdx xmcd mcd worksheet open convert legacy"],
   ["previousProblem", "Previous problem", "error warning tracing"],

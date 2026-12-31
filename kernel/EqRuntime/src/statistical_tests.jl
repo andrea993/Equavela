@@ -75,7 +75,7 @@ function _tie_pair_count(samples)
     sum(Float64(count) * (count - 1) / 2 for count in values(counts))
 end
 
-# kendltau2 keeps the approximation of the vendor/NR, without a tie correction in the variance.
+# kendltau2 keeps the normal approximation without a tie correction in the variance.
 _kendall_score_untied(tau, count) = tau * sqrt(count - 1) * (3 / sqrt(4 + 10 / count))
 
 # The sizes of the groups of equal values.

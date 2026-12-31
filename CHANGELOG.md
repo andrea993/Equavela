@@ -5,6 +5,47 @@ tagged and are not listed.
 
 ## [Unreleased]
 
+## [0.1.1-alpha.16] - 2026-12-31
+
+### Security
+
+- A worksheet that is not trusted cannot write files: a region that names `WRITEPRN`, `WRITECSV` or
+  another function that writes is not evaluated until you trust the worksheet. The functions that
+  read files still work without trust. Imported worksheets, and recovered worksheets that were never
+  saved, start untrusted.
+- "Trust this worksheet…" in the command palette trusts a worksheet that has no Julia block.
+
+### Added
+
+- Functions with optional parameters: `f(x, n ← 2) := x^n` gives `f(3) = 9` and `f(3, 3) = 27`. The
+  default can use the parameters before it and the names of the worksheet, and is calculated at each
+  call: `g(v, k ← rows(v))`. Local functions of a program and symbolic evaluation accept them too.
+- `match`, `lookup`, `vlookup`, `hlookup` and `vhlookup` take an optional tolerance, 0 by default:
+  `match(z, A, 0.01)`.
+
+### Changed
+
+- `polyint`, `polyiter`, `rationalint`, `predict`, `bspline`, `relax`, `multigrid` and the
+  finite-difference derivative have new implementations, written from the mathematical definitions or
+  based on Richardson.jl. Apart from rounding, their results change only where noted below.
+
+### Fixed
+
+- `rationalint` gives the right value when some of the data are equal or zero; it gave an error or a
+  wrong number. Data that no such function passes through are an error.
+- `predict` continues a constant series; it gave `NaN`.
+- `READFILE` and `READTEXT` find the separator in files with a title, a blank line or a line with a
+  single number: each row came back as one text. Columns aligned with several spaces no longer give
+  extra `NaN` columns, and a decimal comma is no longer taken for the separator.
+- Imported worksheets search with `match` and the lookup functions within `TOL`, as they did where
+  they were written. A maximum with rounding noise was not found.
+- Under the vectorize arrow, the transpose and the functions of whole arrays (`max`, `mean`, `sort`,
+  `stack`, `eigenvals`, ...) act on the array. They acted on each element: `\vec(A·Bᵀ)` ignored the
+  transpose. `max`, `min`, `gcd` and `lcm` with several arguments still work element by element:
+  `\vec(max(A, 0))` limits each element, and an imported worksheet that uses this form keeps its values.
+
+## [0.1.1-alpha.15] - 2026-12-30
+
 ### Fixed
 
 - Regions, plots and inline equations whose calculation is switched off in an `.xmcd` worksheet are
@@ -77,7 +118,9 @@ tagged and are not listed.
 
 - The Z transform of a Dirac impulse is an error.
 
-[Unreleased]: https://github.com/andrea993/Equavela/compare/v0.1.1-alpha.14...HEAD
+[Unreleased]: https://github.com/andrea993/Equavela/compare/v0.1.1-alpha.16...HEAD
+[0.1.1-alpha.16]: https://github.com/andrea993/Equavela/compare/v0.1.1-alpha.15...v0.1.1-alpha.16
+[0.1.1-alpha.15]: https://github.com/andrea993/Equavela/compare/v0.1.1-alpha.14...v0.1.1-alpha.15
 [0.1.1-alpha.14]: https://github.com/andrea993/Equavela/compare/v0.1.1-alpha.13...v0.1.1-alpha.14
 [0.1.1-alpha.13]: https://github.com/andrea993/Equavela/compare/v0.1.1-alpha.12...v0.1.1-alpha.13
 [0.1.1-alpha.12]: https://github.com/andrea993/Equavela/compare/v0.1.1-alpha.11...v0.1.1-alpha.12

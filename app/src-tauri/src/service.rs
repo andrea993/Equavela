@@ -1202,6 +1202,15 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
+/// Where the content of a worksheet that has no file of its own comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    /// Made in the app: trusted.
+    Made,
+    /// Read from a file, such as an imported worksheet or a backup: not trusted by itself.
+    File,
+}
+
 /// The per-user list of trusted worksheets: absolute paths.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct TrustFile {
@@ -3415,7 +3424,13 @@ impl Service {
             return self.open_document_archive(path, None);
         }
         let loaded = load_project(path)?;
-        self.open_session(loaded.project, loaded.root, loaded.texts, None)
+        self.open_session(
+            loaded.project,
+            loaded.root,
+            loaded.texts,
+            None,
+            Origin::File,
+        )
     }
 
     /// Opens a portable `.eqvz` document: the container is validated and
@@ -3455,6 +3470,7 @@ impl Service {
                 document_id: archive.document_id,
                 environment,
             }),
+            Origin::File,
         )
     }
 
@@ -3480,7 +3496,7 @@ impl Service {
                 regions: Vec::new(),
             })
             .map_err(|error| CommandError::new("internal", error.to_string()))?;
-        self.open_session(project, root, HashMap::new(), None)
+        self.open_session(project, root, HashMap::new(), None, Origin::Made)
     }
 
     /// Creates a new untitled worksheet initialized from a template file (`.eqvt` or `.eqv`),
@@ -3500,7 +3516,13 @@ impl Service {
         let root = DocumentId::new(&format!("Untitled-{number}.eqv"))
             .map_err(|error| CommandError::new("internal", error.to_string()))?;
         let loaded = load_project_text(root, &text)?;
-        self.open_session(loaded.project, loaded.root, loaded.texts, None)
+        self.open_session(
+            loaded.project,
+            loaded.root,
+            loaded.texts,
+            None,
+            Origin::Made,
+        )
     }
 
     /// Writes a copy of the open worksheet `id` as a template file (`.eqvt`) without changing
@@ -3555,7 +3577,13 @@ impl Service {
         let root = DocumentId::new(&format!("Untitled-{number}.eqv"))
             .map_err(|error| CommandError::new("internal", error.to_string()))?;
         let loaded = load_project_text(root, &imported.text)?;
-        let opened = self.open_session(loaded.project, loaded.root, loaded.texts, None)?;
+        let opened = self.open_session(
+            loaded.project,
+            loaded.root,
+            loaded.texts,
+            None,
+            Origin::File,
+        )?;
         Ok(ImportedWorksheet {
             opened,
             report: imported.report,
@@ -3568,6 +3596,7 @@ impl Service {
         root: DocumentId,
         loaded_texts: HashMap<(DocumentId, String), String>,
         archive: Option<ArchiveDocument>,
+        origin: Origin,
     ) -> Result<OpenedWorksheet, CommandError> {
         let id = format!("ws{}", self.next_id.fetch_add(1, Ordering::SeqCst));
         let environment = self.environment_of(
@@ -3609,10 +3638,13 @@ impl Service {
         if let Some(project_root) = Self::project_of(&root) {
             self.load_session_references(&mut session, &project_root)?;
         }
-        // Section 6: a worksheet made in the app is trusted; a file is trusted when this
-        // user trusted it before, otherwise its Julia blocks stay stopped until the user trusts it.
-        session
-            .set_trusted(!is_absolute_path(root.as_str()) || self.is_trusted_path(root.as_str()));
+        // A worksheet made in the app is trusted; a file is trusted when this user trusted it
+        // before, otherwise it runs no Julia and writes no file until the user trusts it.
+        session.set_trusted(if is_absolute_path(root.as_str()) {
+            self.is_trusted_path(root.as_str())
+        } else {
+            origin == Origin::Made
+        });
         // The results of the last calculation, as long as the regions still calculate the same.
         if let Some(file) = Self::results_file(&root, archive.is_some()) {
             if let Some(results) = std::fs::read(&file)
@@ -3866,7 +3898,13 @@ impl Service {
             self.remember_trust(new_root.as_str(), true);
         }
         let loaded = load_project(&path)?;
-        let opened = self.open_session(loaded.project, loaded.root, loaded.texts, None)?;
+        let opened = self.open_session(
+            loaded.project,
+            loaded.root,
+            loaded.texts,
+            None,
+            Origin::File,
+        )?;
         // The old session is replaced by the new one.
         let _ = self.close_worksheet(id);
         Ok(SavedWorksheet {
@@ -4107,7 +4145,13 @@ impl Service {
             return self.open_document_archive(path, Some(text));
         }
         let loaded = load_project_text(root, &text)?;
-        let opened = self.open_session(loaded.project, loaded.root, loaded.texts, None)?;
+        let opened = self.open_session(
+            loaded.project,
+            loaded.root,
+            loaded.texts,
+            None,
+            Origin::File,
+        )?;
         if original.is_none() {
             // Its own backup first, so that there is no moment without one.
             let own = self.write_recovery(&opened.id)?;
@@ -8136,6 +8180,26 @@ mod tests {
                 .references[0]
                 .trusted
         );
+        service
+            .project_trust_reference(&consumer_root, "Thermo", true)
+            .unwrap();
+        // So does a region that writes files; one that reads them does not.
+        for (function, trusted) in [
+            ("READPRN(\\\"a.prn\\\")", true),
+            ("WRITEPRN(\\\"a.prn\\\", 1)", false),
+        ] {
+            std::fs::write(
+                provider_root.join("worksheets/main.eqv"),
+                format!("format: equavela-worksheet/3\nregions:\n  - id: cp\n    at: [0, 10]\n    math: \"c_p(T) := 2·T\"\n  - id: k\n    at: [0, 20]\n    math: \"k := 3\"\n  - id: file\n    at: [0, 30]\n    math: \"d := {function}\"\n"),
+            )
+            .unwrap();
+            let info = &service
+                .project_references(&consumer_root)
+                .unwrap()
+                .references[0];
+            assert!(info.problem.is_none(), "{:?}", info.problem);
+            assert_eq!(info.trusted, trusted, "{function}");
+        }
         // Trusting a worksheet keeps the trusted references.
         service
             .project_trust_reference(&consumer_root, "Thermo", true)
@@ -9288,6 +9352,9 @@ mod tests {
         assert_eq!(imported.report.issues.len(), 1);
         assert_eq!(imported.report.issues[0].code, "plot-not-imported");
         assert!(imported.opened.root.as_str().starts_with("Untitled-"));
+        // It comes from a file, so it is not trusted until the user says so.
+        assert!(!imported.opened.view.trusted);
+        assert!(service.new_worksheet().unwrap().view.trusted);
         assert!(service.is_untitled(&imported.opened.id).unwrap());
         assert_eq!(std::fs::read(&path).unwrap(), before);
         assert_eq!(listing(&dir), before_listing);
@@ -12665,6 +12732,8 @@ regions:
         let restored = second.open_recovery(Path::new(&pending[0]), None).unwrap();
         assert!(second.is_untitled(&restored.id).unwrap());
         assert_eq!(restored.view.regions.len(), 1);
+        // The backup does not say whether its worksheet was trusted.
+        assert!(!restored.view.trusted);
         // The old file is replaced by the new session's own.
         let now = second.pending_recoveries();
         assert_eq!(now.len(), 1);

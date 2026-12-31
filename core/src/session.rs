@@ -86,7 +86,7 @@ pub enum FailureKind {
     Blocked,
     /// The calculation was interrupted while this region ran.
     Interrupted,
-    /// The region runs Julia and the worksheet is not trusted.
+    /// The region runs Julia or writes files, and the worksheet is not trusted.
     NotTrusted,
     /// The kernel could not be reached or died.
     Kernel,
@@ -1083,10 +1083,11 @@ impl WorksheetSession {
         &self.root
     }
 
-    /// Whether Julia regions may run. Sessions start untrusted: a region that runs Julia
-    /// (a `julia` region, an imported or Julia-defined name, a `Pkg::f` call) fails with
-    /// [`FailureKind::NotTrusted`] and its dependents are blocked, until the host calls
-    /// `set_trusted(true)` after the user decision. reference-only regions always run.
+    /// Whether regions that run Julia or write files may run. Sessions start untrusted: a region
+    /// that runs Julia (a `julia` region, an imported or Julia-defined name, a `Pkg::f` call) or
+    /// that names a built-in that writes files fails with [`FailureKind::NotTrusted`] and its
+    /// dependents are blocked, until the host calls `set_trusted(true)` after the user decision.
+    /// The other regions always run, those that read files too.
     pub fn is_trusted(&self) -> bool {
         self.trusted
     }
@@ -2672,13 +2673,25 @@ impl Pass {
                 continue;
             };
             let region = &derived.generated.regions[index];
-            let untrusted = if !region.needs_julia {
+            let untrusted = if !region.needs_julia && !region.writes_files {
                 None
             } else if !self.trusted {
-                Some("this region runs Julia and the worksheet is not trusted".to_string())
+                Some(
+                    if region.needs_julia {
+                        "this region runs Julia, and the worksheet is not trusted. “Trust this worksheet…” in the command palette allows it"
+                    } else {
+                        "this region writes files, and the worksheet is not trusted. “Trust this worksheet…” in the command palette allows it"
+                    }
+                    .to_string(),
+                )
             } else {
                 self.untrusted_references.get(&key.document).map(|alias| {
-                    format!("trust the referenced project `{alias}` to run its Julia code")
+                    let action = if region.needs_julia {
+                        "run its Julia code"
+                    } else {
+                        "let it write files"
+                    };
+                    format!("trust the referenced project `{alias}` to {action}")
                 })
             };
             if let Some(message) = untrusted {
@@ -2766,6 +2779,7 @@ impl Pass {
                     None
                 },
                 base_dir: self.base_dir.clone(),
+                file_writes: self.may_write_files(&key.document),
                 module_name: self.module_name.clone(),
                 regions: vec![match restore {
                     // A restored region binds its names; it runs its code only when it defines
@@ -3127,6 +3141,12 @@ impl Pass {
         self.kernel.symbolic_with_options(request, &options)
     }
 
+    /// Whether the regions of `document` may write files: the worksheet is trusted, and so is the
+    /// referenced project the document comes from, if any.
+    fn may_write_files(&self, document: &DocumentId) -> bool {
+        self.trusted && !self.untrusted_references.contains_key(document)
+    }
+
     /// Runs the symbolic request of a region and maps the outcome.
     fn symbolic_step(
         &self,
@@ -3154,6 +3174,7 @@ impl Pass {
                         modules: Vec::new(),
                         environment: None,
                         base_dir: self.base_dir.clone(),
+                        file_writes: self.may_write_files(&derived.keys[gid].document),
                         module_name: None,
                         regions: vec![RegionInput {
                             id: region.id.clone(),

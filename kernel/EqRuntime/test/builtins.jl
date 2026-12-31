@@ -281,6 +281,35 @@ end
     @test eq_lookup(3.0, v, eq_vec(7, 8)) ≈ eq_vec(8)
 end
 
+@testset "match and lookup within a tolerance" begin
+    v = eq_vec(1.0004, 3.0, 0.9995, 1.01)
+    @test eq_match(1.0, v, 0.001) == eq_vec(0, 2)
+    @test eq_match(1.0, v, "eq", 0.001) == eq_vec(0, 2)
+    @test eq_match(1.0, v, "not", 0.001) == eq_vec(1, 3)
+    @test_throws EqError eq_match(1.0, v, 0.0)
+    @test eq_match(3.0, v, 0.0) == eq_vec(1)
+    # A complex value with rounding noise in the imaginary part.
+    c = eq_vec(1.0 + 7e-16im, 4.36 + 4.7e-16im, 2.0 + 0.0im)
+    @test_throws EqError eq_match(eq_max(c), c)
+    @test eq_match(eq_max(c), c, 0.001) == eq_vec(1)
+    # Without units the tolerance applies to the SI value.
+    lengths = eq_vec(1.0u"m", 100.05u"cm", 2.0u"m")
+    @test eq_match(1.0u"m", lengths, 0.001) == eq_vec(0, 1)
+    @test eq_match(1.0u"m", lengths, 0.1u"mm") == eq_vec(0)
+    @test_throws EqError eq_match(1.0u"m", lengths, 1.0u"s")
+    # Strings stay exact, next to numbers too.
+    @test eq_match("b", eq_vec("a", 1.0, "b"), 0.5) == eq_vec(2)
+    @test eq_lookup(1.0, v, eq_vec(5, 6, 7, 8), 0.001) == eq_vec(5, 7)
+    M = eq_matrix(2, 3, 1.0004, 10, 20, 2.0, 30, 40)
+    @test eq_vlookup(1.0, M, 2, 0.001) == eq_vec(20)
+    @test eq_hlookup(10.0002, M, 1, 0.001) == eq_vec(30)
+    @test eq_vhlookup(2.0003, 10.0003, M, 0.001) == 30
+    @test_throws EqError eq_match(1.0, v, "near", 0.1)
+    @test_throws EqError eq_match(1.0, v, -0.1)
+    @test_throws EqError eq_match(1.0, v, "eq", "near")
+    @test_throws EqError eq_match(1.0, v, "eq", 0.1, 0.1)
+end
+
 @testset "eigenvec by inverse iteration" begin
     M = eq_matrix(2, 2, 1, 2, 3, 4)
     v = vec(eq_eigenvec(M, 5.37))

@@ -26,7 +26,13 @@ thread_local! {
     /// Whether the math comes from an `.xmcd`, whose `svd` stacks U over V and which has `svd2`;
     /// the `svd` of an `.mcdx` is the nested `[s; U; Vᴴ]` of `svd2`.
     static XMCD_FUNCTIONS: Cell<bool> = const { Cell::new(false) };
+    /// Whether the math being translated is under a vectorize arrow.
+    static VECTORIZED: Cell<bool> = const { Cell::new(false) };
 }
+
+/// The functions that Equavela applies element by element under vectorize when they have several
+/// arguments, and that give one value of all the elements in the imported formats.
+const REDUCTIONS: &[&str] = &["max", "min", "gcd", "lcm"];
 
 /// Runs `f` translating `.xmcd` math, whose built-ins are those of the older format.
 pub fn with_xmcd_functions<T>(f: impl FnOnce() -> T) -> T {
@@ -630,6 +636,26 @@ fn correlation(x: &str, y: &str) -> String {
     )
 }
 
+/// The arguments of `match` and of the lookups with the tolerance `TOL` they compare with in the
+/// imported formats: after the arrays, or after the modifiers `"eq"` and `"not"`. The other
+/// modifiers do not compare for equality.
+fn with_match_tolerance(name: &str, mut args: Vec<String>) -> Vec<String> {
+    let required = match name {
+        "match" => 2,
+        "lookup" | "vlookup" | "hlookup" | "vhlookup" => 3,
+        _ => return args,
+    };
+    let equality = args.len() == required
+        || args.len() == required + 1
+            && args
+                .last()
+                .is_some_and(|modifier| modifier == "\"eq\"" || modifier == "\"not\"");
+    if equality {
+        args.push("TOL".to_owned());
+    }
+    args
+}
+
 fn apply(node: Node) -> R {
     let k = kids(node);
     let Some(head) = k.first().copied() else {
@@ -673,6 +699,32 @@ fn apply(node: Node) -> R {
                 L_ATOM,
             ));
         }
+        // `max(A, 0)` under vectorize gives there the largest element: the reduction of each argument
+        // is a scalar, so `max(max(A), 0)` keeps that value.
+        let args: Vec<String> = if VECTORIZED.with(Cell::get)
+            && args.len() > 1
+            && REDUCTIONS.contains(&callee.text.as_str())
+        {
+            let reads_a_value = |node: &Node| {
+                node.descendants()
+                    .any(|n| matches!(name_of(n), "id" | "matrix"))
+            };
+            operands(rest)
+                .iter()
+                .zip(args)
+                .map(|(node, arg)| {
+                    if reads_a_value(node) {
+                        format!("{}({arg})", callee.text)
+                    } else {
+                        arg
+                    }
+                })
+                .collect()
+        } else {
+            args
+        };
+        // `match` and the lookups compare exactly unless they get a tolerance, and there within TOL.
+        let args = with_match_tolerance(&callee.text, args);
         if let Some(text) = legacy_composition(&callee.text, &args) {
             return Ok(Emit::new(text, L_ATOM));
         }
@@ -842,8 +894,10 @@ fn apply(node: Node) -> R {
                 "conjugate" => "\\conj",
                 _ => "\\vec",
             };
-            let a = expr(args[0])?;
-            Ok(Emit::new(format!("{word}({})", a.text), L_ATOM))
+            let outer = VECTORIZED.with(|flag| flag.replace(op == "vectorize" || flag.get()));
+            let a = expr(args[0]);
+            VECTORIZED.with(|flag| flag.set(outer));
+            Ok(Emit::new(format!("{word}({})", a?.text), L_ATOM))
         }
         // The square root and the vector sum of an `.xmcd`: the forms the `.mcdx` writes as an
         // `nthRoot` with an empty index and a `summation` with a placeholder variable.

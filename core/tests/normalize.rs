@@ -220,7 +220,7 @@ fn statements_normalize_targets_and_tails() {
     let mut s = Statement::synth(StatementKind::Define {
         target: Target::synth(TargetKind::FunctionHead {
             name: Ident::new(Name::plain("f")),
-            params: vec![Ident::new(Name::plain("x"))],
+            params: vec![Ident::new(Name::plain("x")).into()],
         }),
         rhs: bin(Mul, bin(Add, id("x"), num("1")), id("x")),
         tail: Some(Tail::Eval {

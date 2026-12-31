@@ -37,13 +37,14 @@
 //! the session has the result, then [`symbolic_definition_code`] generates its numeric code.
 
 use crate::ast::{
-    Arg, BranchKind, Expr, ExprKind, Ident, JuliaBlock, Label, Name, Segment, Span, Statement,
-    StatementKind, Stmt, StmtKind, Tail, Target, TargetKind,
+    Arg, BranchKind, Expr, ExprKind, Ident, JuliaBlock, Label, Name, Param, Segment, Span,
+    Statement, StatementKind, Stmt, StmtKind, Tail, Target, TargetKind,
 };
 use crate::fasthash::{HashMap, HashSet};
 use crate::graph::{DependencyGraph, GraphError, Worksheet};
 use crate::syntax::{print_expression, print_name};
 use crate::units::is_unit;
+use std::cell::Cell;
 use std::collections::BTreeSet;
 
 // ---------------------------------------------------------------------------------------
@@ -145,6 +146,9 @@ pub struct GeneratedRegion {
     /// or Julia-defined name, a qualified `Pkg::f` call). Such a region needs a trusted
     /// worksheet.
     pub needs_julia: bool,
+    /// The region names a built-in that writes a file, called or passed as a value
+    /// ([`FILE_WRITERS`]). Such a region needs a trusted worksheet; reading a file does not.
+    pub writes_files: bool,
     /// Julia packages the region calls through qualified calls (`Pkg::f`) or imports.
     pub packages: Vec<String>,
     /// The unit override of an evaluation, if any. It never changes
@@ -164,6 +168,8 @@ pub struct SymbolicTarget {
     pub ident: String,
     /// The parameters of a function definition (`None` for a variable).
     pub params: Option<Vec<Name>>,
+    /// The parameters as written in the Julia signature, with their default values.
+    pub signature: String,
     /// A variable whose value is a function of `params` (the closed-form solution of an
     /// `odesolve` block, `y := odesolve(y(t), b) →`): bound as an anonymous function.
     pub value_function: bool,
@@ -222,6 +228,111 @@ impl GeneratedWorksheet {
         text
     }
 }
+
+/// The functions of `ARRAY_FUNCTIONS` that compare several arguments element by element under
+/// vectorize: `\vec(max(A, 0))` limits each element, `\vec(A·max(P))` reads the whole `P`.
+const ELEMENTWISE_WITH_SEVERAL_ARGUMENTS: &[&str] = &["eq_max", "eq_min", "eq_gcd", "eq_lcm"];
+
+/// The built-ins that write files. A region that names one needs a trusted worksheet.
+const FILE_WRITERS: &[&str] = &[
+    "eq_WRITEFILE",
+    "eq_WRITETEXT",
+    "eq_WRITEBIN",
+    "eq_WRITECSV",
+    "eq_WRITEPRN",
+    "eq_APPENDPRN",
+    "eq_WRITEEXCEL",
+    "eq_WRITEBMP",
+    "eq_WRITERGB",
+    "eq_WRITE_HLS",
+    "eq_WRITE_HSV",
+    "eq_WRITEWAV",
+    "eq_WRITEODS",
+];
+
+/// Whether `text`, the canonical text of a region, names a built-in that writes files.
+pub(crate) fn names_file_writer(text: &str) -> bool {
+    FILE_WRITERS
+        .iter()
+        .any(|helper| text.contains(helper.trim_start_matches("eq_")))
+}
+
+/// Built-in functions of whole arrays: under vectorize they get the array, not its elements.
+/// `rows`, `cols` and the type tests are not among them: they look at each element.
+/// See also `ELEMENTWISE_WITH_SEVERAL_ARGUMENTS`.
+const ARRAY_FUNCTIONS: &[&str] = &[
+    "eq_max",
+    "eq_min",
+    "eq_gcd",
+    "eq_lcm",
+    "eq_length",
+    "eq_last",
+    "eq_tr",
+    "eq_rank",
+    "eq_eigenvals",
+    "eq_eigenvecs",
+    "eq_eigenvec",
+    "eq_genvals",
+    "eq_genvecs",
+    "eq_norm1",
+    "eq_norm2",
+    "eq_norme",
+    "eq_normi",
+    "eq_cond1",
+    "eq_cond2",
+    "eq_conde",
+    "eq_condi",
+    "eq_geninv",
+    "eq_lsolve",
+    "eq_kronecker",
+    "eq_rref",
+    "eq_vsum",
+    "eq_mean",
+    "eq_median",
+    "eq_var",
+    "eq_Var",
+    "eq_stdev",
+    "eq_Stdev",
+    "eq_gmean",
+    "eq_hmean",
+    "eq_mode",
+    "eq_skew",
+    "eq_kurt",
+    "eq_percentile",
+    "eq_cvar",
+    "eq_covar",
+    "eq_corr",
+    "eq_sort",
+    "eq_reverse",
+    "eq_csort",
+    "eq_rsort",
+    "eq_Rank",
+    "eq_order",
+    "eq_convolve",
+    "eq_crosscorr",
+    "eq_deconvolve",
+    "eq_stack",
+    "eq_augment",
+    "eq_submatrix",
+    "eq_diag",
+    "eq_identity",
+    "eq_qr",
+    "eq_cholesky",
+    "eq_Cholesky",
+    "eq_LU",
+    "eq_QR",
+    "eq_svds",
+    "eq_svd",
+    "eq_dft",
+    "eq_idft",
+    "eq_dftr",
+    "eq_idftr",
+    "eq_cfft",
+    "eq_icfft",
+    "eq_wave",
+    "eq_iwave",
+    "eq_polyroots",
+];
 
 // ---------------------------------------------------------------------------------------
 // Built-ins, constants
@@ -1154,6 +1265,8 @@ pub struct Generator {
     /// Per open `vectorize`, its operands: a parameter of its closure and the code of the value
     /// passed for it (a name passes itself; a hoisted array literal passes its code).
     captures: Vec<Vec<(String, String)>>,
+    /// The frames of `captures` opened by `whole_operand`, which are not closures.
+    whole_frames: Vec<usize>,
     used_ranges: Vec<String>,
     diagnostics: Vec<Diagnostic>,
     statements: Vec<StatementLocation>,
@@ -1166,6 +1279,9 @@ pub struct Generator {
     julia_names: HashSet<String>,
     /// Whether the region being generated runs or calls Julia.
     region_julia: bool,
+    /// Whether the region being generated names a built-in that writes files. A cell, because
+    /// `resolve` sets it: every name of a region goes through there.
+    region_writes_files: Cell<bool>,
     /// Packages the region being generated uses.
     region_packages: BTreeSet<String>,
     /// Bindings installed by the region being generated, to undo them on a failure.
@@ -1366,7 +1482,12 @@ impl Generator {
             return match intrinsic {
                 Intrinsic::Number(code) | Intrinsic::System(code) => Resolution::Constant(code),
                 Intrinsic::Physical(canonical) => Resolution::Physical(canonical),
-                Intrinsic::Builtin(helper) => Resolution::Builtin(helper),
+                Intrinsic::Builtin(helper) => {
+                    if FILE_WRITERS.contains(&helper) {
+                        self.region_writes_files.set(true);
+                    }
+                    Resolution::Builtin(helper)
+                }
             };
         }
         // A Julia block exports nothing by itself: only an explicit `julia` label
@@ -1505,7 +1626,7 @@ impl Generator {
                 false
             };
             let idents: Vec<String> = params.iter().map(|p| local_ident(&p.name)).collect();
-            let list = idents.join(", ");
+            let list = self.parameter_list(params)?;
             let function = if let ExprKind::Program { body } = &value.kind {
                 let lines = self.program_lines(body, params, value.span)?;
                 format!("function ({list})\n{}\nend", indent(&lines.join("\n")))
@@ -1598,7 +1719,9 @@ impl Generator {
             },
             K::Not { expr } => format!("eq_not({})", self.expression(expr)?),
             K::Factorial { expr } => format!("eq_factorial({})", self.expression(expr)?),
-            K::Transpose { expr } => format!("eq_transpose({})", self.expression(expr)?),
+            K::Transpose { expr } => self.whole_operand(|generator| {
+                Ok(call("eq_transpose", &[generator.array_argument(expr)?]))
+            })?,
             // Percent is a runtime operation, never an inline division.
             K::Percent { expr } => format!("eq_percent({})", self.expression(expr)?),
             K::Permille { expr } => format!("eq_permille({})", self.expression(expr)?),
@@ -1690,11 +1813,11 @@ impl Generator {
             }
             // A column or a row picks from the whole array, under vectorize too.
             K::Column { base, index } => self.whole_operand(|generator| {
-                let base = generator.expression(base)?;
+                let base = generator.array_argument(base)?;
                 Ok(binary("eq_col", base, generator.range(index)?))
             })?,
             K::Row { base, index } => self.whole_operand(|generator| {
-                let base = generator.expression(base)?;
+                let base = generator.array_argument(base)?;
                 Ok(binary("eq_row", base, generator.range(index)?))
             })?,
             K::PrimeDeriv { .. } => self.unsupported(span, "a derivative with a prime"),
@@ -1862,9 +1985,15 @@ impl Generator {
         let Some(outer) = self.captures.len().checked_sub(1) else {
             return build(self);
         };
+        // An operand inside a whole operand is already outside the closure.
+        if self.whole_frames.last() == Some(&outer) {
+            return build(self);
+        }
         let before = self.captures[outer].clone();
+        self.whole_frames.push(self.captures.len());
         self.captures.push(Vec::new());
         let code = build(self);
+        self.whole_frames.pop();
         let read = self.captures.pop().unwrap_or_default();
         let code = code?;
         let outside = read
@@ -1877,6 +2006,17 @@ impl Generator {
         let param = self.fresh_temp();
         self.captures[outer].push((param.clone(), code));
         Ok(param)
+    }
+
+    /// The argument of an operation on whole arrays. Under vectorize the array is calculated
+    /// first, element by element: `\vec((A·B)ᵀ)` transposes the elementwise product.
+    fn array_argument(&mut self, expr: &Expr) -> Result<String, CodegenError> {
+        let is_name = matches!(expr.kind, ExprKind::Ident { .. });
+        if self.captures.is_empty() || is_name {
+            self.expression(expr)
+        } else {
+            self.vectorize(expr)
+        }
     }
 
     fn matrix_code(
@@ -2276,6 +2416,25 @@ impl Generator {
                     unreachable!()
                 };
                 Ok(call("eq_vecrange", &[self.range(expr)?]))
+            }
+            Resolution::Builtin(helper)
+                if !self.captures.is_empty()
+                    && ARRAY_FUNCTIONS.contains(&helper)
+                    && !(args.len() > 1
+                        && ELEMENTWISE_WITH_SEVERAL_ARGUMENTS.contains(&helper)) =>
+            {
+                self.whole_operand(|generator| {
+                    let mut parts = Vec::new();
+                    for arg in args {
+                        match arg {
+                            Arg::Expr { expr } => parts.push(generator.array_argument(expr)?),
+                            other => {
+                                parts.extend(generator.arguments(std::slice::from_ref(other))?)
+                            }
+                        }
+                    }
+                    Ok(call(helper, &parts))
+                })
             }
             Resolution::Builtin(helper) => Ok(call(helper, &self.arguments(args)?)),
             // Only registered Julia functions are called.
@@ -2811,12 +2970,40 @@ impl Generator {
 
     // ----------------------------------------------------------------------- programs
 
+    /// The parameters as written in the Julia signature. A default value (`n = 2`) is code of the
+    /// signature, so it runs at each call that leaves the argument out and reads the parameters
+    /// before it.
+    fn parameter_list(&mut self, params: &[Param]) -> Result<String, CodegenError> {
+        let mut before: Vec<String> = Vec::new();
+        let mut list = Vec::new();
+        let mut optional = false;
+        for param in params {
+            let ident = local_ident(&param.name);
+            list.push(match &param.default {
+                Some(default) => {
+                    optional = true;
+                    let value = self.with_binder(&before, |g| g.expression(default))?;
+                    format!("{ident} = ({value})")
+                }
+                None if optional => {
+                    return Err(CodegenError::new(
+                        "a parameter without a default value cannot follow one that has it",
+                        param.span,
+                    ))
+                }
+                None => ident.clone(),
+            });
+            before.push(ident);
+        }
+        Ok(list.join(", "))
+    }
+
     /// Lines of a program body: declarations, the value variable, the located body and
     /// the final `return`. Used for function definitions and for nested programs.
     fn program_lines(
         &mut self,
         body: &[Stmt],
-        params: &[Ident],
+        params: &[Param],
         span: Span,
     ) -> Result<Vec<String>, CodegenError> {
         if body.is_empty() {
@@ -3310,7 +3497,7 @@ impl Generator {
         }
         self.mark_assigned(&name.name);
         let idents: Vec<String> = params.iter().map(|p| local_ident(&p.name)).collect();
-        let list = idents.join(", ");
+        let list = self.parameter_list(params)?;
         let code = if let ExprKind::Program { body } = &rhs.kind {
             // `f(x) <- program`: the body is the program, the parameters are the locals the
             // program starts with, exactly as for a worksheet `f(x) := program`.
@@ -3363,6 +3550,7 @@ impl Generator {
     pub fn region(&mut self, id: &str, statement: &Statement) -> GeneratedRegion {
         self.region_id = id.to_string();
         self.region_julia = false;
+        self.region_writes_files.set(false);
         self.region_packages.clear();
         self.region_display_unit = None;
         self.region_symbolic_target = None;
@@ -3377,6 +3565,7 @@ impl Generator {
         self.used_ranges.clear();
         self.frames.clear();
         self.captures.clear();
+        self.whole_frames.clear();
         let first_diagnostic = self.diagnostics.len();
         self.undo.clear();
         let outcome = self.region_inner(statement);
@@ -3385,6 +3574,7 @@ impl Generator {
             Err(error) => {
                 self.frames.clear();
                 self.captures.clear();
+                self.whole_frames.clear();
                 while let Some((key, binding, version)) = self.undo.pop() {
                     match binding {
                         Some(binding) => self.visible.insert(key.clone(), binding),
@@ -3432,6 +3622,7 @@ impl Generator {
             defined,
             diagnostics: self.diagnostics[first_diagnostic..].to_vec(),
             needs_julia: self.region_julia,
+            writes_files: self.region_writes_files.get(),
             packages: self.region_packages.iter().cloned().collect(),
             display_unit: self.region_display_unit.take(),
             symbolic_target: self.region_symbolic_target.take(),
@@ -3706,11 +3897,12 @@ impl Generator {
         if let TargetKind::FunctionHead { name, params } = &target.kind {
             let ident = self.bind_sheet(&name.name, &mut defs, false, true);
             let idents: Vec<String> = params.iter().map(|p| local_ident(&p.name)).collect();
-            let list = idents.join(", ");
+            let list = self.parameter_list(params)?;
             let code = if symbolic {
                 self.region_symbolic_target = Some(SymbolicTarget {
                     ident: ident.clone(),
                     params: Some(params.iter().map(|p| p.name.clone()).collect()),
+                    signature: list.clone(),
                     value_function: false,
                 });
                 let error = symbolic_definition_error();
@@ -3775,6 +3967,7 @@ impl Generator {
                 self.region_symbolic_target = Some(SymbolicTarget {
                     ident: ident.clone(),
                     value_function: variable.is_some(),
+                    signature: variable.iter().map(local_ident).collect(),
                     params: variable.map(|name| vec![name]),
                 });
             }
@@ -4237,7 +4430,7 @@ pub fn symbolic_definition_code(target: &SymbolicTarget, result: &Expr) -> Strin
     let generated = match &target.params {
         Some(params) => {
             let idents: Vec<String> = params.iter().map(local_ident).collect();
-            let list = idents.join(", ");
+            let list = &target.signature;
             generator
                 .with_binder(&idents, |g| g.expression(result))
                 .map(|body| {
@@ -4258,12 +4451,8 @@ pub fn symbolic_definition_code(target: &SymbolicTarget, result: &Expr) -> Strin
             error.message
         ));
         match &target.params {
-            Some(params) => {
-                let list = params
-                    .iter()
-                    .map(local_ident)
-                    .collect::<Vec<_>>()
-                    .join(", ");
+            Some(_) => {
+                let list = &target.signature;
                 if target.value_function {
                     format!("{ident} = ({list}) -> eq_error({message})")
                 } else {
@@ -4357,5 +4546,23 @@ mod keyword_tests {
             with_keywords(r#"f("a\"b; c=1")"#.into(), "; b=2"),
             r#"f("a\"b; c=1"; b=2)"#
         );
+    }
+}
+
+#[cfg(test)]
+mod file_writer_tests {
+    use super::{names_file_writer, BUILTINS, FILE_WRITERS};
+
+    #[test]
+    fn every_builtin_that_writes_files_is_a_file_writer() {
+        let writers: Vec<&str> = BUILTINS
+            .iter()
+            .filter(|(name, _)| name.starts_with("WRITE") || name.starts_with("APPEND"))
+            .map(|(_, helper)| *helper)
+            .collect();
+        assert_eq!(writers.len(), FILE_WRITERS.len());
+        assert!(writers.iter().all(|helper| FILE_WRITERS.contains(helper)));
+        assert!(names_file_writer("save(M) := WRITEPRN(\"a.prn\", M)"));
+        assert!(!names_file_writer("READPRN(\"a.prn\") ="));
     }
 }

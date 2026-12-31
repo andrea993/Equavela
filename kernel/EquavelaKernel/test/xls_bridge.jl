@@ -72,7 +72,7 @@ def inspect(path):
             @test read(formula) == original
         end
         worksheet = joinpath(dir, "worksheet.xls")
-        params = JSON3.read(JSON3.write(Dict("worksheet" => "xls-integration", "regions" => [
+        params = JSON3.read(JSON3.write(Dict("worksheet" => "xls-integration", "file_writes" => true, "regions" => [
             Dict("id" => "write", "value" => "eq_WRITEEXCEL($(repr(worksheet)), [20;;])"),
             Dict("id" => "read", "value" => "eq_READFILE($(repr(worksheet)), \"Excel\")")
         ])))

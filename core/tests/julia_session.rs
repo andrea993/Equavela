@@ -637,3 +637,70 @@ fn the_kernel_completes_julia_names_in_characters() {
     );
     assert_eq!((completions.from, completions.to), (8, 12));
 }
+
+/// Without trust no region writes a file, called directly, through a function or under another
+/// name, and reading a file still works.
+#[test]
+fn files_are_written_only_by_a_trusted_worksheet() {
+    let Some(kernel) = kernel() else { return };
+    let sandbox = Sandbox::new("writes");
+    sandbox.write("in.prn", "5 6\n");
+    sandbox.write(
+        "main.eqv",
+        r#"format: equavela-worksheet/3
+regions:
+  - id: read
+    at: [0, 10]
+    math: "max(READPRN(\"in.prn\")) ="
+  - id: write
+    at: [0, 20]
+    math: "WRITEPRN(\"direct.prn\", [1; 2]) ="
+  - id: define
+    at: [0, 30]
+    math: "saved := WRITECSV(\"defined.csv\", [1; 2])"
+  - id: function
+    at: [0, 40]
+    math: "save(M) := WRITEPRN(\"function.prn\", M)"
+  - id: call
+    at: [0, 50]
+    math: "max(save([3; 4])) ="
+  - id: alias
+    at: [0, 60]
+    math: "other := WRITEPRN"
+  - id: aliascall
+    at: [0, 70]
+    math: "max(other(\"alias.prn\", [5; 6])) ="
+"#,
+    );
+    let (mut s, root) = sandbox.session(kernel, "writes-trust");
+    let written = ["direct.prn", "defined.csv", "function.prn", "alias.prn"];
+    let on_disk = |name: &&str| sandbox.dir.join(name).exists();
+
+    recalc(&mut s);
+    assert_eq!(real(&state(&s, &root, "read")), 6.0);
+    for id in ["write", "define", "function", "alias"] {
+        let state = state(&s, &root, id);
+        assert_eq!(failure(&state).kind, FailureKind::NotTrusted, "{id}");
+        assert!(failure(&state).message.contains("writes files"), "{id}");
+    }
+    for id in ["call", "aliascall"] {
+        let state = state(&s, &root, id);
+        assert_eq!(failure(&state).kind, FailureKind::Blocked, "{id}");
+    }
+    assert!(!written.iter().any(on_disk));
+
+    s.set_trusted(true);
+    recalc(&mut s);
+    assert_eq!(real(&state(&s, &root, "call")), 4.0);
+    assert_eq!(real(&state(&s, &root, "aliascall")), 6.0);
+    assert!(written.iter().all(on_disk));
+
+    // Taking the trust back stops the writing again; the function defined before cannot write.
+    for name in written {
+        std::fs::remove_file(sandbox.dir.join(name)).unwrap();
+    }
+    s.set_trusted(false);
+    s.recalculate(RecalcMode::All, &mut |_| {}).unwrap();
+    assert_eq!(real(&state(&s, &root, "read")), 6.0);
+    assert!(!written.iter().any(on_disk));
+}

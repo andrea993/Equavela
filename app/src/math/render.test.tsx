@@ -431,6 +431,34 @@ describe("addressable nodes (math editor)", () => {
     }
   });
 
+  it("draws a default value in the parameter list like an argument definition", () => {
+    const name = (text: string) => ({ segments: [{ text, subscript: false }], label: null });
+    const num = (text: string) => ({ type: "Num", text });
+    const statement = {
+      type: "Define",
+      target: {
+        type: "FunctionHead",
+        name: { name: name("f") },
+        params: [{ name: name("x") }, { name: name("n"), default: num("2") }],
+      },
+      rhs: { type: "Ident", name: name("x") },
+      tail: null,
+    };
+    const draw = (value: unknown) =>
+      render(
+        <div className="math">
+          <MathStatement statement={value as never} path={[]} />
+        </div>,
+      ).container;
+    const stored = draw(statement);
+    expect(stored.textContent).toContain("n←2");
+    const edited = draw(toEditing(statement));
+    // The stored and the edited definition look the same and have the same places for the caret.
+    expect(edited.textContent).toBe(stored.textContent);
+    const paths = (root: HTMLElement) => [...root.querySelectorAll("[data-path]")].map((e) => e.getAttribute("data-path"));
+    expect(paths(stored)).toEqual(paths(edited));
+  });
+
   it("does not draw a name of the unit table as a unit in a value position", () => {
     // `g` is the gram in the unit table; in a value position a plain name is a name, so it is drawn
     // as a variable everywhere — inside a program and outside it — and only `g@unit` is the gram.

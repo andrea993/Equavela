@@ -720,9 +720,13 @@ end
 `relax(A, B, C, D, E, S, U, rjac)`: successive over-relaxation with Chebyshev acceleration for
 `A u[i+1,j] + B u[i-1,j] + C u[i,j+1] + D u[i,j-1] + E u[i,j] = S[i,j]` on the interior of the
 square `U`, whose edge holds the boundary values and the interior the initial guess. `rjac` is
-the spectral radius of the Jacobi iteration. The sweeps and the stopping rule are those of Numerical
-Recipes' `sor` (stop when the summed residual is below `1e-5` of the size of the source with the boundary moved to the right-hand side), which gives
-the reference application's numbers digit for digit.
+the spectral radius of the Jacobi iteration.
+
+The points are coloured like a chessboard, so the equation of a point only reads points of the other
+colour, and the colours are relaxed in turn. The over-relaxation factor changes at every half sweep as
+in Golub and Varga's cyclic Chebyshev method: `w_1 = 1`, `w_2 = 1 / (1 - rjac^2 / 2)`,
+`w_{k+1} = 1 / (1 - rjac^2 w_k / 4)`. The sweeps stop when the residuals of one add up to `1e-5` of the
+right-hand side, with the boundary values moved to it.
 """
 function eq_relax(A, B, C, D, E, S, U, rjac)
     arrays = [A, B, C, D, E, S, U]
@@ -730,90 +734,89 @@ function eq_relax(A, B, C, D, E, S, U, rjac)
         eqerror("relax needs real square matrices")
     n = size(U, 1)
     all(a -> size(a) == (n, n), arrays) && n >= 3 || eqerror("relax: the matrices must be square, of equal size and at least 3 x 3")
-    rho = _real_bare(rjac, "relax")
-    0 < rho < 1 || eqerror("relax: rjac must be between 0 and 1")
-    a, b, c, d, e, s = (Float64.(real.(m)) for m in (A, B, C, D, E, S))
-    u = Float64.(real.(U))
-    # The size of the problem for the stopping rule: the source with the boundary values moved to the
-    # right-hand side (the residual of the interior zeroed); for a zero boundary it is the sum of |S|.
-    anormf = 0.0
-    for i in 2:(n-1), j in 2:(n-1)
-        anormf += abs(a[i, j] * (i + 1 == n ? u[i+1, j] : 0.0) + b[i, j] * (i == 2 ? u[i-1, j] : 0.0) +
-                      c[i, j] * (j + 1 == n ? u[i, j+1] : 0.0) + d[i, j] * (j == 2 ? u[i, j-1] : 0.0) - s[i, j])
-    end
-    omega = 1.0
-    for iteration in 1:20_000
-        anorm = 0.0
-        for parity in (0, 1)
-            for i in 2:(n-1), j in 2:(n-1)
-                (i + j) % 2 == parity || continue
-                residual = a[i, j] * u[i+1, j] + b[i, j] * u[i-1, j] + c[i, j] * u[i, j+1] + d[i, j] * u[i, j-1] + e[i, j] * u[i, j] - s[i, j]
-                anorm += abs(residual)
-                e[i, j] == 0 && eqerror("relax: E has a zero on the interior")
-                u[i, j] -= omega * residual / e[i, j]
+    radius = _real_bare(rjac, "relax")
+    0 < radius < 1 || eqerror("relax: rjac must be between 0 and 1")
+    below, above, right, left, centre, source, u = (Float64.(real.(m)) for m in arrays)
+    neighbours(v, i, j) = below[i, j] * v[i+1, j] + above[i, j] * v[i-1, j] + right[i, j] * v[i, j+1] + left[i, j] * v[i, j-1]
+    interior = [(i, j) for i in 2:(n-1) for j in 2:(n-1)]
+    any(((i, j),) -> iszero(centre[i, j]), interior) && eqerror("relax: E has a zero on the interior")
+    colours = (filter(iseven ∘ sum, interior), filter(isodd ∘ sum, interior))
+
+    boundary = copy(u)
+    boundary[2:(n-1), 2:(n-1)] .= 0
+    allowed = 1e-5 * sum(abs(source[i, j] - neighbours(boundary, i, j)) for (i, j) in interior)
+    factor = 1.0
+    for sweep in 1:20_000
+        residuals = 0.0
+        for (half, points) in enumerate(colours)
+            for (i, j) in points
+                change = (source[i, j] - neighbours(u, i, j)) / centre[i, j] - u[i, j]
+                residuals += abs(centre[i, j] * change)
+                u[i, j] += factor * change
             end
-            omega = iteration == 1 && parity == 0 ? 1 / (1 - rho^2 / 2) : 1 / (1 - rho^2 * omega / 4)
+            factor = 1 / (1 - radius^2 * (sweep == half == 1 ? 1 / 2 : factor / 4))
         end
-        (anorm < 1e-5 * anormf || anorm == 0) && return u
+        residuals <= allowed && return u
     end
     eqerror("relax did not converge")
 end
 
-# Multigrid for the Poisson problem laplacian(u) = f with zero boundary values on the unit square.
-# Numerical Recipes' `mglin` (red-black Gauss-Seidel smoothing, full-weighting restriction, bilinear
-# prolongation, one pre- and one post-smoothing sweep, an exact solve on the 3 x 3 grid), which
-# reproduces the reference application's numbers digit for digit, including the dependence on `ncycle`.
-function _mg_relax!(u, f)
-    n = size(u, 1)
-    h2 = (1 / (n - 1))^2
-    for parity in (0, 1), i in 2:(n-1), j in 2:(n-1)
-        (i + j) % 2 == parity || continue
-        u[i, j] = (u[i+1, j] + u[i-1, j] + u[i, j+1] + u[i, j-1] - h2 * f[i, j]) / 4
+# Multigrid for the Poisson problem laplacian(u) = f on the unit square, with u = 0 on its edge. The
+# grids are square with 2^k + 1 points a side, and a coarser grid has every other point of the finer.
+
+# The five-point Laplacian at an interior point.
+_laplacian(u, i, j) = (u[i-1, j] + u[i+1, j] + u[i, j-1] + u[i, j+1] - 4u[i, j]) * (size(u, 1) - 1)^2
+
+"One Gauss-Seidel sweep in chessboard order: every point takes the value that solves its own equation."
+function _poisson_smooth!(u, f)
+    inside = 2:(size(u, 1)-1)
+    for colour in (0, 1), j in inside, i in (2+mod(colour + j, 2)):2:last(inside)
+        u[i, j] += (_laplacian(u, i, j) - f[i, j]) / (4 * (size(u, 1) - 1)^2)
     end
+    u
 end
 
-function _mg_residual(u, f)
-    n = size(u, 1)
-    h2 = (1 / (n - 1))^2
-    r = zeros(n, n)
-    for i in 2:(n-1), j in 2:(n-1)
-        r[i, j] = f[i, j] - (u[i+1, j] + u[i-1, j] + u[i, j+1] + u[i, j-1] - 4u[i, j]) / h2
-    end
-    r
-end
-
-function _mg_restrict(r)
-    n = size(r, 1)
-    m = (n - 1) ÷ 2 + 1
-    coarse = zeros(m, m)
-    for I in 2:(m-1), J in 2:(m-1)
+"The values on the next coarser grid: half of a point and an eighth of each of its four neighbours."
+function _poisson_coarsen(fine)
+    n = (size(fine, 1) + 1) ÷ 2
+    coarse = zeros(n, n)
+    for J in 2:(n-1), I in 2:(n-1)
         i, j = 2I - 1, 2J - 1
-        coarse[I, J] = r[i, j] / 2 + (r[i+1, j] + r[i-1, j] + r[i, j+1] + r[i, j-1]) / 8
+        coarse[I, J] = fine[i, j] / 2 + (fine[i-1, j] + fine[i+1, j] + fine[i, j-1] + fine[i, j+1]) / 8
     end
     coarse
 end
 
-function _mg_prolong(c)
-    m = size(c, 1)
-    n = 2m - 1
-    fine = zeros(n, n)
-    for I in 1:m, J in 1:m
-        fine[2I-1, 2J-1] = c[I, J]
-    end
-    for I in 1:m, J in 1:(m-1)
-        fine[2I-1, 2J] = (fine[2I-1, 2J+1] + fine[2I-1, 2J-1]) / 2
-    end
-    for I in 1:(m-1), J in 1:n
-        isodd(J) || continue
-        fine[2I, J] = (fine[2I+1, J] + fine[2I-1, J]) / 2
-    end
-    for I in 1:(m-1), J in 1:(m-1)
-        fine[2I, 2J] = (fine[2I, 2J+1] + fine[2I, 2J-1] + fine[2I+1, 2J] + fine[2I-1, 2J]) / 4
-    end
-    fine
+"Puts between every two rows their mean."
+function _with_middle_rows(m)
+    out = zeros(2size(m, 1) - 1, size(m, 2))
+    out[1:2:end, :] = m
+    out[2:2:end, :] = (m[1:(end-1), :] .+ m[2:end, :]) ./ 2
+    out
 end
 
-_mg_coarsest(f) = (u = zeros(3, 3); u[2, 2] = -f[2, 2] / 16; u)
+"The values on the next finer grid by linear interpolation in the two directions."
+_poisson_refine(coarse) = permutedims(_with_middle_rows(permutedims(_with_middle_rows(coarse))))
+
+"The solution on the 3 x 3 grid, which has one unknown: `-4u / (1/2)^2 = f`."
+_poisson_smallest(f) = [i == j == 2 ? -f[2, 2] / 16 : 0.0 for i in 1:3, j in 1:3]
+
+"Improves `u` with one V-cycle: the error left by the smoothing is solved for on the coarser grids."
+function _poisson_cycle(u, f)
+    n = size(f, 1)
+    n == 3 && return _poisson_smallest(f)
+    _poisson_smooth!(u, f)
+    residual = [1 < i < n && 1 < j < n ? f[i, j] - _laplacian(u, i, j) : 0.0 for i in 1:n, j in 1:n]
+    coarse = _poisson_coarsen(residual)
+    _poisson_smooth!(u .+ _poisson_refine(_poisson_cycle(zero(coarse), coarse)), f)
+end
+
+"Solves the coarser problem first, for the initial guess, and then does `cycles` V-cycles."
+function _poisson_solve(f, cycles)
+    size(f, 1) == 3 && return _poisson_smallest(f)
+    guess = _poisson_refine(_poisson_solve(_poisson_coarsen(f), cycles))
+    foldl((u, _) -> _poisson_cycle(u, f), 1:cycles; init=guess)
+end
 
 """
 `multigrid(M, ncycle)`: solves `laplacian(u) = M` on the unit square for a `(2^k + 1)` square
@@ -824,34 +827,7 @@ function eq_multigrid(M, ncycle)
     M isa AbstractMatrix && all(x -> x isa Real && !(x isa Unitful.AbstractQuantity), M) || eqerror("multigrid needs a real matrix")
     n = size(M, 1)
     size(M, 2) == n && n >= 3 && ispow2(n - 1) || eqerror("multigrid: M must be a square matrix of size 2^k + 1")
-    cycles = _smooth_integer(ncycle, "multigrid", "ncycle")
-    levels = Matrix{Float64}[Float64.(real.(M))]
-    while size(levels[end], 1) > 3
-        push!(levels, _mg_restrict(levels[end]))
-    end
-    reverse!(levels)  # coarsest first
-    u = _mg_coarsest(levels[1])
-    for level in 2:length(levels)
-        u = _mg_prolong(u)
-        for _ in 1:cycles
-            # One V-cycle from this level down to the 3 x 3 grid and back.
-            rhs = Vector{Matrix{Float64}}(undef, level)
-            grids = Vector{Matrix{Float64}}(undef, level)
-            rhs[level], grids[level] = levels[level], u
-            for k in level:-1:2
-                _mg_relax!(grids[k], rhs[k])
-                rhs[k-1] = _mg_restrict(_mg_residual(grids[k], rhs[k]))
-                grids[k-1] = zeros(size(rhs[k-1]))
-            end
-            grids[1] = _mg_coarsest(rhs[1])
-            for k in 2:level
-                grids[k] += _mg_prolong(grids[k-1])
-                _mg_relax!(grids[k], rhs[k])
-            end
-            u = grids[level]
-        end
-    end
-    u
+    _poisson_solve(Float64.(real.(M)), _smooth_integer(ncycle, "multigrid", "ncycle"))
 end
 
 # ------------------------------------------------------------------ odesolve

@@ -423,7 +423,11 @@ function targetToExpr(t: Node): Node {
       return {
         type: "Call",
         callee: targetToExpr({ type: "Ident", name: t.name.name }),
-        args: t.params.map((p: Node) => exprArg(targetToExpr({ type: "Ident", name: p.name }))),
+        // An optional parameter `n ← 2` is edited as the argument definition it looks like.
+        args: t.params.map((p: Node) => {
+          const name = targetToExpr({ type: "Ident", name: p.name });
+          return p.default ? { type: "InlineDef", target: name, value: p.default } : exprArg(name);
+        }),
       };
     default:
       return t;
@@ -642,12 +646,19 @@ function exprToTarget(e: Node, functionHead: boolean): Node {
       if (
         functionHead &&
         (e.callee.type === "Ident" || e.callee.type === "Placeholder") &&
-        e.args.every((a: Node) => a.type === "Expr" && (a.expr.type === "Ident" || a.expr.type === "Placeholder"))
+        e.args.every((a: Node) => {
+          const name = a.type === "InlineDef" ? a.target : a.expr;
+          return name.type === "Ident" || name.type === "Placeholder";
+        })
       ) {
         return {
           type: "FunctionHead",
           name: binderIdent(e.callee, "function name"),
-          params: e.args.map((a: Node) => binderIdent(a.expr, "function parameter")),
+          params: e.args.map((a: Node) =>
+            a.type === "InlineDef"
+              ? { ...binderIdent(a.target, "function parameter"), default: toWireExpr(a.value) }
+              : binderIdent(a.expr, "function parameter"),
+          ),
         };
       }
       break;

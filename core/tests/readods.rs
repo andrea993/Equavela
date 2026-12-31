@@ -214,6 +214,7 @@ fn the_evaluate_request_serialises_base_dir_when_the_worksheet_has_a_directory()
         modules: Vec::new(),
         environment: None,
         base_dir: base_dir.map(str::to_owned),
+        file_writes: false,
         module_name: None,
         regions: Vec::new(),
     };

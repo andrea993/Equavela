@@ -432,13 +432,43 @@ function bind_definition!(ctx::Context, definition)
                 isempty(keywords) ? body : run_keywords(ctx, body, keywords)
             end
             symbols = [symbol(ctx, p) for p in params]
-            ctx.funs[key] = (sp.Lambda(pytuple(Tuple(symbols)), value), length(params))
+            # A default value is a function of the parameters before it.
+            defaults = Any[default === nothing ? nothing :
+                sp.Lambda(pytuple(Tuple(symbols[1:i-1])), with_free(() -> tosympy(ctx, default), ctx, keys[1:i-1]))
+                for (i, default) in enumerate(parameter_defaults(definition))]
+            ctx.funs[key] = (sp.Lambda(pytuple(Tuple(symbols)), value), length(params), defaults)
         end
     catch error
         (error isa SymbolicError || error isa PythonCall.PyException) || rethrow()
         params === nothing || (ctx.rawfuns[key] = (definition, captured))
     end
     return nothing
+end
+
+"""The default value of each parameter of a function definition (`nothing`: a required one)."""
+function parameter_defaults(definition)
+    defaults = get(definition, "defaults", nothing)
+    defaults === nothing && return Any[nothing for _ in definition["params"]]
+    return Any[default for default in defaults]
+end
+
+"""Refuses a call with fewer arguments than the required parameters or more than all of them."""
+function check_arity(key, count, defaults)
+    most = length(defaults)
+    least = most - something(findfirst(isnothing, reverse(defaults)), most + 1) + 1
+    least <= count <= most && return nothing
+    expected = least == most ? "$most" : "$least to $most"
+    invalid("the function $key takes $expected arguments, not $count")
+end
+
+"""The arguments of a call completed with the default values of the ones it leaves out."""
+function with_defaults(key, args, defaults)
+    check_arity(key, length(args), defaults)
+    complete = Any[args...]
+    for default in defaults[length(args)+1:end]
+        push!(complete, default(complete...))
+    end
+    return complete
 end
 
 function arguments(ctx::Context, e)
@@ -470,19 +500,18 @@ function call(ctx::Context, e)
     args = arguments(ctx, e)
     if !is_free(ctx, key)
         if haskey(ctx.funs, key)
-            lambda, arity = ctx.funs[key]
-            length(args) == arity ||
-                invalid("the function $key takes $arity arguments, not $(length(args))")
-            return lambda(args...)
+            lambda, _, defaults = ctx.funs[key]
+            return lambda(with_defaults(key, args, defaults)...)
         end
         if haskey(ctx.rawfuns, key)
             definition, captured = ctx.rawfuns[key]
             params = definition["params"]
-            length(args) == length(params) || invalid("the function $key takes $(length(params)) arguments, not $(length(args))")
+            defaults = parameter_defaults(definition)
+            check_arity(key, length(args), defaults)
             localctx = Context(copy(captured.vars), copy(captured.funs), String[], copy(captured.assume),
                 captured.origin, ctx.names, copy(captured.rawfuns), ctx.indexed, copy(captured.ranges), nothing)
-            for (param, arg) in zip(params, args)
-                localctx.vars[name_key(param)] = arg
+            for (i, param) in enumerate(params)
+                localctx.vars[name_key(param)] = i <= length(args) ? args[i] : tosympy(localctx, defaults[i])
             end
             value = tosympy(localctx, definition["body"])
             keywords = get(definition, "keywords", Any[])
@@ -619,10 +648,11 @@ function prime_call(ctx::Context, e)
     order = prime["order"]
     args = arguments(ctx, e)
     if haskey(ctx.funs, key)
-        lambda, arity = ctx.funs[key]
-        arity == 1 || unsupported("the derivative of a function of several variables")
+        lambda, arity, defaults = ctx.funs[key]
+        arity == 1 || (arity > 1 && defaults[2] !== nothing) || unsupported("the derivative of a function of several variables")
         variable = lambda.args[0][0]
-        derived = sp.Lambda(pytuple((variable,)), sp.diff(lambda.expr, variable, order))
+        body = lambda(with_defaults(key, Any[variable], defaults)...)
+        derived = sp.Lambda(pytuple((variable,)), sp.diff(body, variable, order))
         return derived(args...)
     end
     builtin = haskey(ctx.vars, key) ? nothing : get(BUILTINS, key, nothing)

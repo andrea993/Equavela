@@ -118,7 +118,7 @@ function eq_Bspline(m, n)
 end
 
 # Daubechies four-coefficient transform as the reference application evaluates it (saved the reference application results).
-# the periodic Numerical-Recipes pyramid on the first nn entries while nn >= 4, with
+# the periodic pyramid algorithm on the first nn entries while nn >= 4, with
 # the detail half of every level rotated one place towards the end of its block.
 const _DAUB4 = let s3 = sqrt(3.0), k = 4 * sqrt(2.0)
     [(1 + s3) / k, (3 + s3) / k, (3 - s3) / k, (1 - s3) / k]

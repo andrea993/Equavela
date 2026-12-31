@@ -1225,7 +1225,26 @@ where
 
 fn collect_target_reads(target: &Target, locals: &HashSet<NameKey>, out: &mut Vec<Occurrence>) {
     match &target.kind {
-        TargetKind::Ident { .. } | TargetKind::FunctionHead { .. } => {}
+        TargetKind::Ident { .. } => {}
+        // A default value reads the parameters before it, and otherwise the names around the
+        // definition.
+        TargetKind::FunctionHead { name, params } => {
+            if params.iter().all(|param| param.default.is_none()) {
+                return;
+            }
+            let mut locals = locals.clone();
+            if name.name.segments.iter().any(|s| !s.text.is_empty()) {
+                locals.insert(NameKey::new(&name.name, Label::Fn));
+            }
+            for param in params {
+                if let Some(default) = &param.default {
+                    collect_expr(default, &locals, out);
+                }
+                if param.name.segments.iter().any(|s| !s.text.is_empty()) {
+                    locals.insert(NameKey::new(&param.name, Label::Var));
+                }
+            }
+        }
         TargetKind::Invalid { expr } => collect_expr(expr, locals, out),
         TargetKind::Index { base, indices } => {
             record_target_base(base, locals, out);

@@ -224,7 +224,7 @@ export const S = {
       `Remove the reference \`${alias}\`? Worksheets that use ${alias}.… then show undefined names. No file of the referenced project changes.`,
     trustTitle: "Trust referenced project",
     trustMessage: (alias: string) =>
-      `Trust the Julia code of \`${alias}\` and of the projects it uses? It runs in this project's Julia process. Trust is not a sandbox; it is asked again when that code changes.`,
+      `Trust \`${alias}\` and the projects it uses? Their Julia code runs in this project's Julia process, and their regions can write files. Trust is not a sandbox; it is asked again when that code changes.`,
     failed: (message: string) => `Reference command failed: ${message}`,
     signature: (name: string, kind: "value" | "function", arity?: number | null) =>
       kind === "function" ? `${name}(${Array.from({ length: arity ?? 0 }, () => "·").join(", ")})` : name,
@@ -732,6 +732,10 @@ export const S = {
     trustMessage: (name: string) =>
       `${name} contains Julia code, which can do anything on this computer, including changing or deleting files. Run its Julia blocks only if you trust where the worksheet comes from. Equavela remembers your answer for this file.`,
     trust: "Trust and play",
+    trustSheetMessage: (name: string) =>
+      `Trusting ${name} lets it write files on this computer and run its Julia code, which can do anything, including changing or deleting files. Trust it only if you know where the worksheet comes from. Equavela remembers your answer for this file.`,
+    trustSheet: "Trust",
+    alreadyTrusted: "This worksheet is already trusted",
     recoverTitle: "Recovered worksheet",
     recoverMessage: (name: string) =>
       `An automatic backup of ${name} is newer than the saved file (the program may have closed unexpectedly). Do you want to restore it?`,
@@ -974,7 +978,7 @@ export const S = {
       evaluation: "Error",
       blocked: "Depends on a region with an error",
       interrupted: "Calculation interrupted",
-      notTrusted: "This worksheet is not trusted: Julia code was not run",
+      not_trusted: "Not run",
       kernel: "Kernel error",
     },
     errorFallback: "Calculation failed",

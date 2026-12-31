@@ -146,6 +146,23 @@ end
     # A function that refuses dual numbers falls back to finite differences.
     floats_only = x -> sin(Float64(x))
     @test eq_derivative(floats_only, 1.0) ≈ cos(1.0) rtol = 1e-10
+    differences(f, x, n=1; options...) = eq_derivative(f, x, n; derivatives="finite-differences", options...)
+    @test differences(eq_exp, 1.0, 2) ≈ exp(1.0) rtol = 1e-9
+    @test differences(x -> eq_div(1.0, x), 0.1, 3) ≈ -6e4 rtol = 1e-7
+    @test differences(x -> eq_pow(x, 4.0), 2.0, 3) ≈ 48.0 rtol = 1e-9
+    @test differences(x -> 5.0, 3.0) == 0.0
+    # The first steps are longer than a period of the function.
+    @test differences(x -> eq_sin(50x), 1.0) ≈ 50cos(50.0) rtol = 1e-9
+    # Complex values and points, matrices, units, and a function that is complex on one side only.
+    @test differences(x -> eq_exp(eq_mul(1.0im, x)), 0.3) ≈ im * exp(0.3im) rtol = 1e-10
+    @test differences(x -> eq_pow(x, 2.0), 1.0 + 1.0im) ≈ 2.0 + 2.0im rtol = 1e-10
+    @test differences(x -> [x eq_pow(x, 2.0)], 3.0) ≈ [1.0 6.0] rtol = 1e-10
+    @test eltype(differences(x -> [x eq_pow(x, 2.0)], 3.0)) <: Real
+    speed = differences(t -> 3.0u"m" * eq_pow(t, 2.0) / u"s"^2, 2.0u"s")
+    @test unit(speed) == u"m/s"
+    @test ustrip(speed) ≈ 12.0 rtol = 1e-10
+    mixed = differences(x -> real(x) < 1.95 ? complex(x^2) : x^2, 2.0)
+    @test mixed ≈ 4.0 rtol = 1e-10
     @test_throws EqError eq_derivative(x -> x, 1.0; derivatives="magic")
     @test_throws EqError eq_derivative(x -> x, 1.0; derivatives="finite-differences", tolerance=-1)
 end
