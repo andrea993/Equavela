@@ -5,8 +5,8 @@
 use super::{round2, xmcd::windows_1252, ImportError, ImportReport, Imported, Placement};
 use crate::ast::{
     Arg, BinaryOp, BoundGlyph, Bounds, Branch, BranchKind, Expr, ExprKind, Ident, ImagUnit,
-    KeywordGroup, LimitSide, Name, Segment, Span, Statement, StatementKind, Stmt, StmtKind, Tail,
-    Target, TargetKind,
+    KeywordGroup, LimitSide, Name, Param, Segment, Span, Statement, StatementKind, Stmt, StmtKind,
+    Tail, Target, TargetKind,
 };
 use crate::graph::Region;
 use crate::layout::{Margins, PageSetup, TextRegion};
@@ -1594,10 +1594,10 @@ pub(super) fn expr_to_target(expr: Expr) -> Result<Target, String> {
             let params = args
                 .into_iter()
                 .map(|a| match a {
-                    Arg::Expr { expr: e } => expr_to_ident(e),
+                    Arg::Expr { expr: e } => Param::from(expr_to_ident(e)),
                     Arg::InlineDef { target, .. } => match target.kind {
-                        TargetKind::Ident { name } => Ident::new(name),
-                        _ => Ident::new(Name::plain("_")),
+                        TargetKind::Ident { name } => Param::new(name),
+                        _ => Param::new(Name::plain("_")),
                     },
                 })
                 .collect();

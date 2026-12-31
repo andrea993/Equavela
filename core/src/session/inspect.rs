@@ -427,6 +427,7 @@ impl WorksheetSession {
             modules: Vec::new(),
             environment: None,
             base_dir: self.kernel_base_dir(),
+            file_writes: false,
             module_name: None,
             regions: requests.iter().map(|(_, input)| input.clone()).collect(),
         });

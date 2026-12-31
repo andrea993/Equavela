@@ -5,26 +5,21 @@
 
 # ----------------------------------------------------------------- B-splines
 
-# B-spline basis values of degree `deg` at `x` on the knot vector `t` (Cox-de Boor), for the
-# span starting at knot `span`. The caller clamps the span, so values outside the knot range
-# continue the end polynomial pieces.
+"""
+The values at `x` of the `deg + 1` B-splines of degree `deg` that are not zero on the knot interval
+`span`, from the Cox-de Boor formula. With `w[i,p] = (x - t_i) / (t_{i+p} - t_i)`:
+
+    B[i,p] = w[i,p] B[i,p-1] + (1 - w[i+1,p]) B[i+1,p-1]
+
+The caller chooses `span`, so an `x` outside the knots continues the end polynomial pieces.
+"""
 function _bspline_basis(t, deg, span, x)
-    basis = zeros(deg + 1)
-    left = zeros(deg)
-    right = zeros(deg)
-    basis[1] = 1.0
-    for j in 1:deg
-        left[j] = x - t[span+1-j]
-        right[j] = t[span+j] - x
-        saved = 0.0
-        for r in 0:(j-1)
-            temp = basis[r+1] / (right[r+1] + left[j-r])
-            basis[r+1] = saved + right[r+1] * temp
-            saved = left[j-r] * temp
-        end
-        basis[j+1] = saved
+    values = [1.0]
+    for p in 1:deg
+        w = [(x - t[i]) / (t[i+p] - t[i]) for i in (span-p+1):span]
+        values = [0.0; w .* values] .+ [(1 .- w) .* values; 0.0]
     end
-    basis
+    values
 end
 
 function _bspline_span(t, deg, count, x)
@@ -295,83 +290,80 @@ end
 # --------------------------------------------------------------------- predict
 
 """
+Coefficients `a` (with `a[1] = 1`) of the prediction error filter of `order` by Burg's method.
+
+The filter gives a forward error `f_t = x_t + a_2 x_{t-1} + ...` and, applied backwards, a backward
+error `b_t`. An order more combines the two with a reflection coefficient `k`:
+
+    f'_t = f_t + k b_{t-1}        b'_t = b_{t-1} + k f_t        a' = [a; 0] + k [0; reverse(a)]
+
+Burg takes the `k` that makes `sum(f'^2 + b'^2)` smallest, `-2 sum(f b) / sum(f^2 + b^2)`. The sums are
+computed again for every order: updating them loses the digits of a series that is almost predictable.
+"""
+function _burg_filter(series, order)
+    weights = [1.0]
+    forward, backward = series[2:end], series[1:(end-1)]
+    for _ in 1:order
+        energy = sum(abs2, forward) + sum(abs2, backward)
+        # No error is left: the filter already reproduces the series.
+        k = iszero(energy) ? 0.0 : -2 * dot(forward, backward) / energy
+        weights = [weights; 0.0] .+ k .* [0.0; reverse(weights)]
+        forward, backward = (forward .+ k .* backward)[2:end], (backward .+ k .* forward)[1:(end-1)]
+    end
+    weights
+end
+
+"""
 `predict(v, m, n)`: `n` values past the end of `v`, from `m` linear-prediction coefficients
 computed with Burg's method (maximum entropy) on all of `v`.
 """
 function eq_predict(v, m, n)
-    data = _real_column(v, "predict")
+    series = _real_column(v, "predict")
     order = _smooth_integer(m, "predict", "m")
     ahead = _smooth_integer(n, "predict", "n")
-    count = length(data)
-    order < count || eqerror("predict: m must be smaller than the number of data points")
-    # Burg recursion (Numerical Recipes memcof): x_t ~ sum_j d[j] x_{t-j}.
-    d = zeros(order)
-    wk1 = data[1:(count-1)]
-    wk2 = data[2:count]
-    wkm = zeros(order)
-    p = sum(abs2, data) / count
-    p == 0 && return reshape(zeros(ahead), :, 1)
-    for k in 1:order
-        numerator = sum(wk1[j] * wk2[j] for j in 1:(count-k))
-        denominator = sum(wk1[j]^2 + wk2[j]^2 for j in 1:(count-k))
-        d[k] = 2numerator / denominator
-        p *= 1 - d[k]^2
-        for i in 1:(k-1)
-            d[i] = wkm[i] - d[k] * wkm[k-i]
-        end
-        k == order && break
-        wkm[1:k] = d[1:k]
-        for j in 1:(count-k-1)
-            wk1[j] -= wkm[k] * wk2[j]
-            wk2[j] = wk2[j+1] - wkm[k] * wk1[j+1]
-        end
-    end
-    history = copy(data)
+    order < length(series) || eqerror("predict: m must be smaller than the number of data points")
+    weights = -_burg_filter(series, order)[2:end]
     for _ in 1:ahead
-        push!(history, sum(d[j] * history[end+1-j] for j in 1:order))
+        # The next value is the one with no prediction error.
+        push!(series, dot(weights, @view series[end:-1:(end-order+1)]))
     end
-    reshape(history[(count+1):end], :, 1)
+    reshape(series[(end-ahead+1):end], :, 1)
 end
 
 # ------------------------------------------------- polynomial and rational forms
 
 """
-Numerical Recipes' `polint` (verified against saved the reference application results): Neville's algorithm that
-starts at the point nearest to `x` (the first one on a tie) and adds one correction per order,
-choosing the next point on the left or on the right. Returns the `(estimate, correction)` after
-each order, the first being the nearest data value with a correction of 0.
+The polynomial interpolants at `x` of increasing order, as `(value, correction)` pairs.
+
+Let `P[i,j]` be the value at `x` of the polynomial through the points `i` to `j`. Neville's
+recurrence joins two polynomials of one order less:
+
+    P[i,j] = ((x - x_i) P[i+1,j] - (x - x_j) P[i,j-1]) / (x_j - x_i)
+
+The first pair is the data value nearest to `x` (the first one on a tie), with a correction of 0.
+Each following order adds a neighbouring point on the side where more points are left, the left one
+when they are equal. Its correction is the difference from the previous value, which follows from
+the recurrence:
+
+    P[i,j] - P[i,j-1] = (x - x_i) / (x_j - x_i) * (P[i+1,j] - P[i,j-1])
+    P[i,j] - P[i+1,j] = (x - x_j) / (x_j - x_i) * (P[i+1,j] - P[i,j-1])
 """
-function _polint_sequence(xs, ys, x)
-    n = length(xs)
-    c = float.(ys)
-    d = float.(ys)
-    nearest = 1
-    distance = abs(x - xs[1])
-    for i in 2:n
-        if abs(x - xs[i]) < distance
-            nearest, distance = i, abs(x - xs[i])
-        end
+function _neville_sequence(xs, ys, x)
+    count = length(xs)
+    # values[i] is P[i, i+order]
+    values = float.(ys)
+    first = last = argmin(abs.(xs .- x))
+    pairs = [(values[first], 0.0)]
+    for order in 1:(count-1)
+        grows_right = count - last > first - 1
+        grows_right ? (last += 1) : (first -= 1)
+        kept_end = grows_right ? xs[first] : xs[last]
+        correction = (x - kept_end) / (xs[last] - xs[first]) * (values[first+1] - values[first])
+        values = [((x - xs[i]) * values[i+1] - (x - xs[i+order]) * values[i]) / (xs[i+order] - xs[i])
+                  for i in 1:(count-order)]
+        push!(pairs, (values[first], correction))
     end
-    estimate = float(ys[nearest])
-    side = nearest - 1
-    out = [(estimate, 0.0)]
-    for m in 1:(n-1)
-        for i in 1:(n-m)
-            low, high = xs[i] - x, xs[i+m] - x
-            factor = (c[i+1] - d[i]) / (low - high)
-            d[i] = high * factor
-            c[i] = low * factor
-        end
-        if 2side < n - m
-            correction = c[side+1]
-        else
-            correction = d[side]
-            side -= 1
-        end
-        estimate += correction
-        push!(out, (estimate, correction))
-    end
-    out
+    pairs
 end
 
 function _interpolation_data(vx, vy, name)
@@ -388,7 +380,7 @@ estimate is the last correction of the algorithm, with its sign.
 """
 function eq_polyint(vx, vy, x)
     xs, ys = _interpolation_data(vx, vy, "polyint")
-    value, correction = _polint_sequence(xs, ys, _real_bare(x, "polyint"))[end]
+    value, correction = _neville_sequence(xs, ys, _real_bare(x, "polyint"))[end]
     reshape([value, correction], :, 1)
 end
 
@@ -404,7 +396,7 @@ function eq_polyiter(vx, vy, x, N, e)
     maximum_order < length(xs) || eqerror("polyiter: N must be smaller than the number of points")
     tolerance = _real_bare(e, "polyiter")
     tolerance >= 0 || eqerror("polyiter: e must not be negative")
-    steps = _polint_sequence(xs, ys, at)
+    steps = _neville_sequence(xs, ys, at)
     last_order = min(maximum_order, length(xs) - 1)
     for order in 1:last_order
         value, correction = steps[order+1]
@@ -413,34 +405,109 @@ function eq_polyiter(vx, vy, x, N, e)
     reshape([0.0, float(last_order), steps[last_order+1][1]], :, 1)
 end
 
-"`rationalint(vx, vy, x)`: `[value; error estimate]` of the Bulirsch-Stoer rational interpolant; the error estimate keeps its sign."
+"""
+The value at `x` of the rational function through the points and the last correction, by Stoer and
+Bulirsch's recurrence, or `nothing` when the recurrence breaks down.
+
+Let `R[i,j]` be the value at `x` of the rational function through the points `i` to `j`, whose
+denominator has the degree of the numerator or one more, and `R[i,i-1] = 0`. With
+`left = R[i,j-1]`, `right = R[i+1,j]` and `inner = R[i+1,j-1]`:
+
+    R[i,j] = right + (right - left) / ((x - x_i) / (x - x_j) * (1 - (right - left) / (right - inner)) - 1)
+
+Equal values of `inner` and `left` or `right` mean that a function in the middle of the table may not
+pass through its points. The points in use are those of `polyint`: they start from the nearest one,
+so the last one added is the last point, or the first when the nearest is the last.
+"""
+function _rational_recurrence(xs, ys, x)
+    count = length(xs)
+    inner, values = zeros(count - 1), ys
+    for order in 1:(count-1)
+        next = zeros(count - order)
+        for i in eachindex(next)
+            left, right = values[i], values[i+1]
+            (isapprox(left, inner[i]; rtol=1e-15) || isapprox(right, inner[i]; rtol=1e-15)) && return nothing
+            ratio = (x - xs[i]) / (x - xs[i+order])
+            divisor = ratio * (1 - (right - left) / (right - inner[i])) - 1
+            abs(divisor) <= 1e-15 * max(1, abs(ratio)) && return nothing
+            next[i] = right + (right - left) / divisor
+        end
+        order == count - 1 && return next[1], next[1] - (argmin(abs.(xs .- x)) == count ? values[2] : values[1])
+        inner, values = values[2:(end-1)], next
+    end
+end
+
+"""
+A solution, not all zeros, of `matrix * v = 0` for an integer matrix with more columns than rows. The
+elimination stays in whole numbers: after each pivot every entry is divisible by the pivot before it.
+"""
+function _null_vector(matrix)
+    rows = copy(matrix)
+    pivots = Int[]
+    diagonal = one(eltype(rows))
+    for column in axes(rows, 2)
+        row = length(pivots) + 1
+        found = findfirst(!iszero, @view rows[row:end, column])
+        if found === nothing
+            # The unknowns before this column follow from it; the ones after it are zero.
+            solution = zeros(eltype(rows), size(rows, 2))
+            solution[column] = diagonal
+            solution[pivots] = -rows[1:length(pivots), column]
+            return solution
+        end
+        rows[[row, row + found - 1], :] = rows[[row + found - 1, row], :]
+        pivot = rows[row, column]
+        for other in axes(rows, 1)
+            other == row && continue
+            factor = rows[other, column]
+            for k in axes(rows, 2)
+                rows[other, k] = div(pivot * rows[other, k] - factor * rows[row, k], diagonal)
+            end
+        end
+        push!(pivots, column)
+        diagonal = pivot
+    end
+end
+
+"""
+The value at `x` of the rational function through the points, from its definition: the coefficients
+of `p` and `q` with `p(x_i) - y_i q(x_i) = 0`, in exact arithmetic. `nothing` when the function has a
+pole at `x` or when `q` is zero at a point, so that no such function passes through the points.
+"""
+function _rational_interpolant(xs, ys, x)
+    nodes, values = (Rational{BigInt}.(collect(data)) for data in (xs, ys))
+    # Whole numbers on both axes: `x` in units of 1/width, `y` in units of 1/height.
+    width, height = lcm(denominator.(nodes)), lcm(denominator.(values))
+    nodes, values, at = numerator.(nodes .* width), numerator.(values .* height), Rational{BigInt}(x) * width
+    top = (length(nodes) - 1) ÷ 2
+    bottom = length(nodes) - 1 - top
+    coefficients = _null_vector([nodes .^ (0:top)' (-values .* nodes .^ (0:bottom)')])
+    p, q = coefficients[1:(top+1)], coefficients[(top+2):end]
+    any(node -> iszero(evalpoly(node, q)), nodes) && return nothing
+    denominator_at = evalpoly(at, q)
+    iszero(denominator_at) ? nothing : Float64(evalpoly(at, p) / (denominator_at * height))
+end
+
+"""
+`rationalint(vx, vy, x)`: `[value; error estimate]` of the rational function through all points, whose
+denominator has the degree of the numerator or one more; the error estimate is the difference from the
+function through one point less, with its sign.
+"""
 function eq_rationalint(vx, vy, x)
     xs, ys = _interpolation_data(vx, vy, "rationalint")
     at = _real_bare(x, "rationalint")
-    tiny = 1e-25
-    n = length(xs)
-    c = copy(ys)
-    d = ys .+ tiny
+    all(isfinite, xs) && all(isfinite, ys) && isfinite(at) || return reshape([NaN, NaN], :, 1)
     nearest = argmin(abs.(xs .- at))
-    abs(xs[nearest] - at) == 0 && return reshape([ys[nearest], 0.0], :, 1)
-    y = ys[nearest]
-    index = nearest - 1
-    dy = 0.0
-    for m in 1:(n-1)
-        for i in 1:(n-m)
-            w = c[i+1] - d[i]
-            h = xs[i+m] - at
-            t = (xs[i] - at) * d[i] / h
-            dd = t - c[i+1]
-            dd == 0 && eqerror("rationalint: the interpolating function has a pole at x")
-            dd = w / dd
-            d[i] = c[i+1] * dd
-            c[i] = t * dd
-        end
-        dy = 2index < (n - m) ? c[index+1] : (value = d[index]; index -= 1; value)
-        y += dy
+    xs[nearest] == at && return reshape([ys[nearest], 0.0], :, 1)
+    found = _rational_recurrence(xs, ys, at)
+    if found === nothing || !all(isfinite, found)
+        value = _rational_interpolant(xs, ys, at)
+        value === nothing && eqerror("rationalint: the interpolating function has a pole at x, or does not exist")
+        fewer = nearest == length(xs) ? (2:length(xs)) : (1:(length(xs)-1))
+        previous = _rational_interpolant(xs[fewer], ys[fewer], at)
+        found = value, previous === nothing ? Inf : value - previous
     end
-    reshape([y, dy], :, 1)
+    reshape(collect(found), :, 1)
 end
 
 "`Thielecoeff(vx, vy)`: coefficients (inverse differences) of Thiele's continued fraction."

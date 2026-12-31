@@ -11,6 +11,7 @@ using Base.ScopedValues
 import ForwardDiff
 import NLopt
 import NLsolve
+using Richardson: extrapolate
 
 export DEFAULT_ORIGIN,
     EncodedValue,
@@ -545,6 +546,7 @@ export DEFAULT_ORIGIN,
     with_exact_boolean,
     with_origin,
     with_base_dir,
+    with_file_writes,
     with_tol
 
 "Default array origin (ORIGIN)."

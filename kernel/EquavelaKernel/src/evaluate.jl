@@ -593,6 +593,9 @@ function evaluate_request(params, context)
     base_dir = _field(params, :base_dir)
     base_dir === nothing || (base_dir isa AbstractString && !isempty(base_dir)) ||
         throw(KernelFailure(-32602, "`base_dir` must be a non-empty string"))
+    # Whether the built-ins that write files may run; refused unless the client allows it.
+    file_writes = _field(params, :file_writes, false)
+    file_writes isa Bool || throw(KernelFailure(-32602, "`file_writes` must be a boolean"))
     # the name the REPL reaches this worksheet's module by.
     module_name = _field(params, :module_name)
     module_name === nothing || (module_name isa AbstractString && _plain_name(module_name)) ||
@@ -638,6 +641,7 @@ function evaluate_request(params, context)
     exact_boolean === false &&
         (scoped = _scoped(f -> with_exact_boolean(f, false), scoped))
     base_dir === nothing || (scoped = _scoped(f -> with_base_dir(f, base_dir), scoped))
+    scoped = _scoped(f -> with_file_writes(f, file_writes), scoped)
     return origin === nothing ? scoped() : with_origin(scoped, Int(origin))
 end
 

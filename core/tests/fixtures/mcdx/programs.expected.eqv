@@ -42,7 +42,7 @@ regions:
     math: |
       H(a) := program
         try
-          match(a, A)
+          match(a, A, TOL)
         on error
           0
   - id: r5

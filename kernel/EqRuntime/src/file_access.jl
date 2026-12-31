@@ -20,6 +20,20 @@ function _file_path(name, file)
     return joinpath(directory, file)
 end
 
+"""
+    FILE_WRITES
+
+Whether the built-ins that write files may run. The kernel sets it for the duration of an evaluate
+request, `false` for a worksheet that is not trusted. The built-ins that read files ignore it.
+"""
+const FILE_WRITES = ScopedValue(true)
+
+with_file_writes(f, allowed::Bool) = with(f, FILE_WRITES => allowed)
+
+"Every built-in that writes a file calls this before it touches the disk."
+_check_file_write(name) =
+    FILE_WRITES[] || eqerror("$name: the worksheet is not trusted, so it cannot write files")
+
 function _file_integer(name, x, minval)
     x isa Real && !(x isa Unitful.AbstractQuantity) && isfinite(x) && isinteger(x) && minval <= x < 2.0^(8sizeof(Int) - 1) ||
         eqerror("$name must be an integer greater than or equal to $minval")
@@ -46,6 +60,7 @@ _binary_bits(::Type{Float64}) = UInt64
 _binary_swap(endian) = (ENDIAN_BOM == 0x04030201) == (endian == 1)
 
 function _atomic_file(f, name, path)
+    _check_file_write(name)
     temporary = nothing
     try
         temporary, io = mktemp(dirname(path); cleanup=false)
@@ -147,14 +162,107 @@ function _file_indices(name, spec, count)
     return first:last
 end
 
+function _text_number(s, decsymb, thousep)
+    numeric = isempty(thousep) ? s : replace(s, thousep => "")
+    decsymb != "." && (numeric = replace(numeric, decsymb => "."))
+    return tryparse(Float64, numeric)
+end
+
 function _text_value(v, emptyfill, decsymb, thousep)
     v === missing && return emptyfill
     s = strip(String(v))
     isempty(s) && return emptyfill
-    numeric = isempty(thousep) ? s : replace(s, thousep => "")
-    decsymb != "." && (numeric = replace(numeric, decsymb => "."))
-    value = tryparse(Float64, numeric)
+    value = _text_number(s, decsymb, thousep)
     return value === nothing ? String(v) : value
+end
+
+# The fields of one line. The separator ' ' stands for any run of white space, and then the
+# white space at the ends of the line separates nothing.
+function _line_fields(line, separator, quotechar)
+    issep(c) = separator == ' ' ? isspace(c) : c == separator
+    fields = String[]
+    field = IOBuffer()
+    quoted = started = false
+    chars = collect(separator == ' ' ? strip(line) : line)
+    i = 1
+    while i <= length(chars)
+        c = chars[i]
+        if quoted
+            if c == quotechar && i < length(chars) && chars[i+1] == quotechar
+                write(field, c)
+                i += 1
+            elseif c == quotechar
+                quoted = false
+            else
+                write(field, c)
+            end
+        elseif c == quotechar && !started
+            quoted = started = true
+        elseif issep(c)
+            push!(fields, String(take!(field)))
+            started = false
+            separator == ' ' && while issep(chars[i+1])
+                i += 1
+            end
+        else
+            started |= !isspace(c)
+            write(field, c)
+        end
+        i += 1
+    end
+    push!(fields, String(take!(field)))
+    return fields
+end
+
+# Whether a field reads as a number for the choice of the separator. Thousands separators count only
+# between groups of three digits: `1,5` is not the number 15.
+function _is_text_number(s, decsymb, thousep)
+    _text_number(s, decsymb, thousep) === nothing && return false
+    (isempty(thousep) || !occursin(thousep, s)) && return true
+    groups = split(first(split(s, decsymb)), thousep)
+    return !occursin(thousep, join(split(s, decsymb)[2:end])) &&
+        1 <= length(lstrip(groups[1], ('+', '-'))) <= 3 && all(g -> length(g) == 3, groups[2:end])
+end
+
+# The separator most lines agree on, and the number of columns it gives (`nothing`: no line
+# decides). A line decides when a separator splits it into at least two fields and all of them
+# are numbers, or, with `all_numbers=false`, at least one is.
+function _detect_separator(lines, decsymb, thousep, quotechar; all_numbers=true)
+    candidates = [c for c in ('\t', ';', ',', '|', ' ') if string(c) != decsymb && !(c == ' ' && thousep == " ")]
+    votes = Dict{Char,Vector{Int}}()
+    for line in lines
+        isempty(strip(line)) && continue
+        for separator in candidates
+            all_fields = _line_fields(line, separator, quotechar)
+            fields = filter(!isempty, strip.(all_fields))
+            length(fields) >= 2 || continue
+            isnumber(s) = _is_text_number(s, decsymb, thousep)
+            (all_numbers ? all(isnumber, fields) : any(isnumber, fields)) || continue
+            counts = get!(votes, separator, Int[])
+            push!(counts, length(all_fields))
+            break
+        end
+    end
+    isempty(votes) && return nothing
+    separator = argmax(c -> length(get(votes, c, Int[])), candidates)
+    counts = votes[separator]
+    columns = all_numbers ? maximum(counts) : argmax(n -> count(==(n), counts), sort(unique(counts)))
+    return separator, columns
+end
+
+# Text in columns separated by white space. A line with more words than there are columns is a
+# title: it stays whole in the first column.
+function _spaced_text(lines, columns, quotechar, blankrows, value)
+    rows = blankrows == "skip" ? filter(!isempty ∘ strip, lines) : lines
+    result = Matrix{Any}(undef, length(rows), columns)
+    for (r, line) in enumerate(rows)
+        fields = isempty(strip(line)) ? String[] : _line_fields(line, ' ', quotechar)
+        length(fields) > columns && (fields = [String(strip(line))])
+        for c in 1:columns
+            result[r, c] = value(c <= length(fields) ? fields[c] : missing)
+        end
+    end
+    return result
 end
 
 function _read_delimited(file, name; delimiter=',', emptyfill=NaN, decsymb=".", thousep="", blankrows="read", quotechar='"')
@@ -168,6 +276,26 @@ function _read_delimited(file, name; delimiter=',', emptyfill=NaN, decsymb=".", 
         stop !== nothing && (text = join(lines[1:stop-1], '\n'))
     end
     isempty(text) && return Matrix{Any}(undef, 0, 0)
+    value(v) = _text_value(v, emptyfill, decsymb, thousep)
+    parsed(separator) = _csv_text(text, name, separator, blankrows, quotechar, value)
+    delimiter === nothing || return first(parsed(delimiter))
+    lines = readlines(IOBuffer(text))
+    detected = _detect_separator(lines, decsymb, thousep, quotechar)
+    if detected === nothing
+        # No line of numbers only: the guess of the CSV reader, unless its columns do not fit.
+        guess = try parsed(nothing) catch err; err isa EqError || rethrow(); err end
+        guess isa EqError || size(guess[1], 2) < 2 || !guess[2] || return guess[1]
+        detected = _detect_separator(lines, decsymb, thousep, quotechar; all_numbers=false)
+        detected === nothing && return guess isa EqError ? throw(guess) : guess[1]
+    end
+    separator, columns = detected
+    separator == ' ' && return _spaced_text(lines, columns, quotechar, blankrows, value)
+    return first(parsed(separator))
+end
+
+# The cells of a text with one separator (`nothing`: the reader guesses it), and whether no cell is
+# missing.
+function _csv_text(text, name, delimiter, blankrows, quotechar, value)
     table = try
         CSV.File(IOBuffer(text); header=false, delim=delimiter, types=String,
             silencewarnings=true, strict=true, ignoreemptyrows=blankrows == "skip", quotechar=quotechar)
@@ -178,10 +306,13 @@ function _read_delimited(file, name; delimiter=',', emptyfill=NaN, decsymb=".", 
     nrows = length(table)
     names = propertynames(table)
     result = Matrix{Any}(undef, nrows, length(names))
+    complete = true
     for (i, row) in enumerate(table), (j, key) in enumerate(names)
-        result[i,j] = _text_value(getproperty(row, key), emptyfill, decsymb, thousep)
+        cell = getproperty(row, key)
+        complete &= cell !== missing
+        result[i,j] = value(cell)
     end
-    return result
+    return result, complete
 end
 
 function _write_delimited(file, M, name, delimiter, rows=nothing, cols=nothing, decsymb=".")
@@ -564,6 +695,7 @@ function eq_READ_IMAGE(file)
 end
 eq_READBMP(file) = eq_READ_IMAGE(file)
 function _write_image(file, image, name)
+    _check_file_write(name)
     path = _file_path(name,file)
     extension = splitext(path)[2]
     isempty(extension) && eqerror("$name: image file needs an extension")
@@ -653,6 +785,7 @@ function eq_WRITEEXCEL(file,M,args...)
             (XLSX.row_number(z)-XLSX.row_number(a)+1, XLSX.column_number(z)-XLSX.column_number(a)+1) == size(matrix) || eqerror("WRITEEXCEL: range dimensions must match matrix")
         end
     end
+    _check_file_write("WRITEEXCEL")
     if ext == ".xls"
         _XLS_WRITE[] === nothing && eqerror("WRITEEXCEL: legacy Excel codec is unavailable")
         try

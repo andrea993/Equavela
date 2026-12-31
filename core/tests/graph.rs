@@ -312,3 +312,25 @@ fn variable_and_function_share_one_namespace() {
     assert_eq!(sheet.dependencies_of("use_fn").unwrap(), ["x_fn"]);
     assert_eq!(sheet.dependencies_of("use_val").unwrap(), ["x_val"]);
 }
+
+#[test]
+fn optional_parameters_read_the_names_of_their_defaults() {
+    let graph = graph(vec![
+        region("k", 0, 0.0, 0.0, "k := 2"),
+        region("n", 0, 0.0, 1.0, "n := 7"),
+        // `n` in the last default is the parameter before it, not the variable above.
+        region("f", 0, 0.0, 2.0, "f(x, n ← k, m ← n + x) := x^n + m"),
+        region("call", 0, 0.0, 3.0, "f(3) ="),
+        region(
+            "p",
+            0,
+            0.0,
+            4.0,
+            "p := program\n  g(y, z ← k) ← y + z\n  g(1)",
+        ),
+    ]);
+
+    assert_eq!(graph.dependencies_of("f").unwrap(), ["k"]);
+    assert_eq!(graph.dependencies_of("p").unwrap(), ["k"]);
+    assert_eq!(graph.affected_by(["k"]).unwrap(), ["k", "f", "call", "p"]);
+}

@@ -960,3 +960,50 @@ fn odesolve_with_the_symbolic_arrow_gives_the_closed_form_solution() {
     assert!(equivalent(&kernel, &text, "sin(s)"), "{text}");
     assert!((real_value(&session, "numeric") - 1f64.sin()).abs() < 1e-12);
 }
+
+#[test]
+fn optional_parameters_work_through_a_worksheet() {
+    let Some(kernel) = symbolic_kernel() else {
+        return;
+    };
+    let mut sheet = session(
+        Arc::clone(&kernel),
+        &[
+            ("k", "k := 2"),
+            ("f", "f(x, n ← k) := x^n"),
+            ("number", "f(3) ="),
+            ("result", "ⅆ[y] f(y) →"),
+            ("cube", "f(y, 3) →"),
+            ("s", "S(a, b ← 4) := a·y + b == 0 →[solve, y]"),
+            ("applied", "S(2) ="),
+            ("full", "S(2, 6) ="),
+        ],
+    );
+    sheet.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
+    let real = |sheet: &WorksheetSession, id: &str| match region_state(sheet, id) {
+        RegionState::Value {
+            value: Some(KernelValue::Real { value }),
+            ..
+        } => value.as_f64(),
+        other => panic!("region {id}: unexpected {other:?}"),
+    };
+    let equal = |id: &str, expected: &str| {
+        let (text, _) = symbolic_result(&sheet, id);
+        assert!(equivalent(&kernel, &text, expected), "{text}");
+    };
+    assert_eq!(real(&sheet, "number"), 9.0);
+    equal("result", "2·y");
+    equal("cube", "y^3");
+    assert_eq!(real(&sheet, "applied"), -2.0);
+    assert_eq!(real(&sheet, "full"), -3.0);
+
+    // The default reads `k`: its change recalculates the function and every call.
+    sheet
+        .edit_math(&DocumentId::new("/root.eqv").unwrap(), "k", "k := 3")
+        .unwrap();
+    sheet.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
+    assert_eq!(real(&sheet, "number"), 27.0);
+    let (text, _) = symbolic_result(&sheet, "result");
+    assert!(equivalent(&kernel, &text, "3·y^2"), "{text}");
+    kernel.shutdown();
+}

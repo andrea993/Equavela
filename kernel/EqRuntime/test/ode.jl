@@ -132,12 +132,29 @@ end
     @test EqRuntime.eq_multigrid(centred, 2)[5, 5] ≈ -0.007659912109375
     @test EqRuntime.eq_multigrid(centred, 3)[2, 2] ≈ -0.0002586245536804199
     @test EqRuntime.eq_multigrid(centred, 10)[5, 5] ≈ -0.007640165441181068
+    # The smallest grid is solved exactly, and a source without symmetry keeps its orientation.
+    @test EqRuntime.eq_multigrid([0 0 0; 0 8 0; 0 0 0], 1) == [0 0 0; 0 -0.5 0; 0 0 0]
+    corner = zeros(9, 9); corner[3, 6] = 1
+    laplace(u, i, j) = 64 * (u[i+1, j] + u[i-1, j] + u[i, j+1] + u[i, j-1] - 4u[i, j])
+    converged = EqRuntime.eq_multigrid(corner, 40)
+    @test all(isapprox(laplace(converged, i, j), corner[i, j]; atol=1e-10) for i in 2:8, j in 2:8)
     centre5 = zeros(5, 5); centre5[3, 3] = 1
     @test EqRuntime.eq_multigrid(centre5, 1)[3, 3] ≈ -0.0234375
     # And for relax (its stopping rule): rjac = 0.5 and 0.95.
     five = ones(5, 5); source5 = zeros(5, 5); source5[3, 3] = 1
     @test EqRuntime.eq_relax(five, five, five, five, fill(-4.0, 5, 5), source5, zeros(5, 5), 0.5)[3, 3] ≈ -0.3749997583998037
     @test EqRuntime.eq_relax(five, five, five, five, fill(-4.0, 5, 5), source5, zeros(5, 5), 0.95)[3, 3] ≈ -0.3749996721489395
+    # Nothing to solve, and no equation at a point inside.
+    @test EqRuntime.eq_relax(five, five, five, five, fill(-4.0, 5, 5), zeros(5, 5), zeros(5, 5), 0.5) == zeros(5, 5)
+    singular = fill(-4.0, 5, 5); singular[3, 2] = 0
+    @test_throws EqError EqRuntime.eq_relax(five, five, five, five, singular, source5, zeros(5, 5), 0.5)
+    # Different coefficients in every direction: the equations hold at every point inside.
+    west, east, north, south = (fill(k, 5, 5) for k in (1.0, 1.5, 0.5, 2.0))
+    rim = [i == 1 ? 1.0 : j == 5 ? -2.0 : 0.0 for i in 1:5, j in 1:5]
+    uneven = EqRuntime.eq_relax(west, east, north, south, fill(-6.0, 5, 5), source5, rim, 0.7)
+    @test all(abs(uneven[i+1, j] + 1.5uneven[i-1, j] + 0.5uneven[i, j+1] + 2uneven[i, j-1] - 6uneven[i, j] - source5[i, j]) < 1e-4
+              for i in 2:4, j in 2:4)
+    @test uneven[1, :] == rim[1, :] && uneven[:, 5] == rim[:, 5]
     # A nonzero boundary and no source: the reference application stops after 11 sweeps for rjac = 0.8.
     edge = zeros(5, 5); edge[1, :] .= 1
     @test EqRuntime.eq_relax(five, five, five, five, fill(-4.0, 5, 5), zeros(5, 5), edge, 0.8)[3, 3] ≈ 0.25000023592185733

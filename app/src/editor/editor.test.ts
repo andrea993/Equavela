@@ -1221,6 +1221,22 @@ describe.each(["en-US", "it-IT"] as const)("editor on %s", (layout) => {
     expect(JSON.stringify(toWire(operand.root))).toContain('"target":{"type":"Invalid"');
   });
 
+  it("a parameter with a default value is typed with the local assignment", () => {
+    const s = run(layout, [t("f(x,n"), charKey("{", layout), t("2"), named("ArrowRight"), t(":x^n")]);
+    expect(ast(s)).toBe("(:= (call f x (← n 2)) (^ x n))");
+    type Head = { target: { type: string; params: { name: unknown; default?: { type: string; text?: string } }[] } };
+    const wire = toWire(s.root) as unknown as Head;
+    expect(wire.target.type).toBe("FunctionHead");
+    expect(wire.target.params[0].default).toBeUndefined();
+    expect(wire.target.params[1].default).toMatchObject({ type: "Num", text: "2" });
+    // Opened again for editing, and stored without a change.
+    expect(sexpr(toEditing(wire))).toBe("(:= (call f x (← n 2)) (^ x n))");
+    expect(toWire(toEditing(wire))).toEqual(toWire(s.root));
+    // Backspace on the arrow leaves the required parameter.
+    const erased = run(layout, [t("f(x,n"), charKey("{", layout), named("Backspace"), named("ArrowRight"), t(":x^n")]);
+    expect(ast(erased)).toBe("(:= (call f x n) (^ x n))");
+  });
+
   it("Right after the final cell leaves the matrix to its right", () => {
     const fill = (start: EditorState, digits: string) => [...digits].reduce((x, d) => run(layout, [t(d), named("Tab")], x), start);
     let square = fill(insertMatrixSized(initialState(), 2, 2), "123");

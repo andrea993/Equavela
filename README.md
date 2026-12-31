@@ -76,9 +76,9 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for the full setup, the test commands, th
 
 ## Security
 
-A worksheet can contain Julia code. A worksheet file you did not make opens **untrusted**: its Julia code does not run until you trust it, which Equavela asks the first time you press play on a Julia block. Trust is remembered for that file and can be withdrawn with **Stop trusting this worksheet**.
+A worksheet can contain Julia code. A worksheet file you did not make opens **untrusted**: its Julia code does not run, and the built-in functions that write files (`WRITEPRN`, `WRITECSV` and the others) are blocked, until you trust it. Equavela asks the first time you press play on a Julia block, or when you choose **Trust this worksheet…** in the command palette. Trust is remembered for that file and can be withdrawn with **Stop trusting this worksheet**.
 
-Trust is not a sandbox: a trusted worksheet's Julia code runs with your permissions and can read and write your files, use the network and install packages. Mathematics without Julia, including the built-in file functions, calculates in untrusted worksheets too. Details, and how to report a vulnerability privately, are in [SECURITY.md](SECURITY.md).
+Trust is not a sandbox: a trusted worksheet's Julia code runs with your permissions and can read and write your files, use the network and install packages. Mathematics without Julia calculates in untrusted worksheets too, and the built-in functions that read files (`READPRN`, `READCSV` and the others) can still read your files without trust. Details, and how to report a vulnerability privately, are in [SECURITY.md](SECURITY.md).
 
 ## License
 

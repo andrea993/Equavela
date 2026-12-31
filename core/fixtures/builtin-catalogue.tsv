@@ -204,7 +204,7 @@ tr	tr(M)	Array characteristics and linear algebra	Trace (sum of the diagonal) of
 rank	rank(A)	Array characteristics and linear algebra	Number of linearly independent columns.
 eigenvals	eigenvals(M)	Array characteristics and linear algebra	Eigenvalues as a column vector in Julia's order: ascending for a symmetric or Hermitian matrix, otherwise by real part then imaginary part.
 eigenvecs	eigenvecs(M, ["L"])	Array characteristics and linear algebra	All normalized eigenvectors as columns, in eigenvals order, with LAPACK's signs.
-match	match(z, A, [modifier | f])	Sorting, ranking, lookup, convolution	Indices of matching elements, nested array for matrices, column-wise.
+match	match(z, A, [modifier | f], [tol])	Sorting, ranking, lookup, convolution	Indices of matching elements, nested array for matrices, column-wise.
 max	max(A, B, C, …)	Array characteristics and linear algebra	Largest value over arrays, scalars or strings.
 min	min(A, B, C, …)	Array characteristics and linear algebra	Smallest value over the arguments.
 floor	floor(z)	Rounding and truncation	Greatest integer <= z.
@@ -247,10 +247,10 @@ IsFunction	IsFunction(x)	Conditional, type tests and errors	1 if x is a function
 IsRange	IsRange(x)	Conditional, type tests and errors	1 if x is a range.
 SIUnitsOf	SIUnitsOf(x)	Conditional, type tests and errors	Unit of x scaled to SI.
 IsString	IsString(x)	Conditional, type tests and errors	1 if x is a string.
-lookup	lookup(z, A, B, [modifier | f])	Sorting, ranking, lookup, convolution	Finds z in A, returns entries of B at the same positions as a column-wise vector.
-vlookup	vlookup(z, A, c, [modifier | f])	Sorting, ranking, lookup, convolution	Searches the first column of A, returns column c entries.
-hlookup	hlookup(z, A, r, [modifier | f])	Sorting, ranking, lookup, convolution	Searches the first row of A, returns row r entries.
-vhlookup	vhlookup(z1, z2, A, [modifier | f])	Sorting, ranking, lookup, convolution	Entry at intersection of z1 (first column) and z2 (first row).
+lookup	lookup(z, A, B, [modifier | f], [tol])	Sorting, ranking, lookup, convolution	Finds z in A, returns entries of B at the same positions as a column-wise vector.
+vlookup	vlookup(z, A, c, [modifier | f], [tol])	Sorting, ranking, lookup, convolution	Searches the first column of A, returns column c entries.
+hlookup	hlookup(z, A, r, [modifier | f], [tol])	Sorting, ranking, lookup, convolution	Searches the first row of A, returns row r entries.
+vhlookup	vhlookup(z1, z2, A, [modifier | f], [tol])	Sorting, ranking, lookup, convolution	Entry at intersection of z1 (first column) and z2 (first row).
 Rank	Rank(v)	Sorting, ranking, lookup, convolution	Rank positions of the elements of v (ties averaged, first rank is 1).
 order	order(v)	Sorting, ranking, lookup, convolution	Indices (relative to ORIGIN) that sort v.
 norm1	norm1(M)	Array characteristics and linear algebra	L1 norm: maximum absolute column sum (square M).

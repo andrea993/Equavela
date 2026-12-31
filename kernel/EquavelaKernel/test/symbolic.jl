@@ -38,9 +38,11 @@ call(f, args...) = Dict{String,Any}("type" => "Call", "callee" => V(f),
 kw(name, args...) = Dict{String,Any}("keyword" => name, "args" => Any[args...])
 deriv(var, body) = Dict{String,Any}("type" => "Deriv", "var" => Dict{String,Any}("name" => nm(var)),
     "order" => nothing, "body" => body)
-function defn(name, body; params=nothing, keywords=Any[])
-    return Dict{String,Any}("name" => nm(name), "params" => params === nothing ? nothing : Any[nm(p) for p in params],
+function defn(name, body; params=nothing, defaults=nothing, keywords=Any[])
+    definition = Dict{String,Any}("name" => nm(name), "params" => params === nothing ? nothing : Any[nm(p) for p in params],
         "body" => body, "keywords" => keywords)
+    defaults === nothing || (definition["defaults"] = defaults)
+    return definition
 end
 
 run_symbolic(expr; keywords=Any[], definitions=Any[]) = EquavelaKernel.symbolic_request(
@@ -255,6 +257,25 @@ else
             expected = Add(Mul(Pw(V("x"), N("2")), call("cos", V("x"))),
                 Mul(Mul(N("2"), V("x")), call("sin", V("x"))))
             @test same(value_expr(result), expected)
+        end
+
+        @testset "optional parameters" begin
+            # f(x, n ← 2) := x^n
+            f = defn("f", Pw(V("x"), V("n")); params=["x", "n"], defaults=Any[nothing, N("2")])
+            @test same(value_expr(run_symbolic(call("f", V("y")); definitions=Any[f])), Pw(V("y"), N("2")))
+            @test same(value_expr(run_symbolic(call("f", V("y"), N("3")); definitions=Any[f])), Pw(V("y"), N("3")))
+            @test same(value_expr(run_symbolic(deriv("x", call("f", V("x"))); definitions=Any[f])), Mul(N("2"), V("x")))
+            for wrong in (call("f"), call("f", V("y"), N("1"), N("2")))
+                result = run_symbolic(wrong; definitions=Any[f])
+                @test result["status"] == "error"
+                @test occursin("1 to 2 arguments", JSON3.write(result))
+            end
+            # g(x, m ← x + k, p ← m·2) := x + p reads the parameter before and the k above it.
+            g = defn("g", Add(V("x"), V("p")); params=["x", "m", "p"],
+                defaults=Any[nothing, Add(V("x"), V("k")), Mul(V("m"), N("2"))])
+            above = Any[defn("k", N("5")), defn("m", N("100")), g, defn("k", N("9"))]
+            @test same(value_expr(run_symbolic(call("g", V("y")); definitions=above)), Add(Mul(N("3"), V("y")), N("10")))
+            @test same(value_expr(run_symbolic(call("g", V("y"), N("1")); definitions=above)), Add(V("y"), N("2")))
         end
 
         @testset "variable definitions are substituted, binders and keyword variables are not" begin

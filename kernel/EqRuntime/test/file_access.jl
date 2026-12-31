@@ -180,6 +180,51 @@ end
     end
 end
 
+@testset "The separator comes from the lines with numbers" begin
+    mktempdir() do dir
+        file = joinpath(dir, "data.txt")
+        same(a, b) = size(a) == size(b) && all(isequal.(a, b))
+        function reads(text, expected)
+            write(file, text)
+            return same(eq_READFILE(file, "delimited"), expected) && same(eq_READTEXT(file), expected)
+        end
+        for s in ("\t", ";", ",", "|", " ", "   ", " \t ")
+            rows = "35.3$(s)35.4\n36.1$(s)36.2\n"
+            @test reads(rows, [35.3 35.4; 36.1 36.2])
+            @test reads("Test\n" * rows, Any["Test" NaN; 35.3 35.4; 36.1 36.2])
+            @test reads("2\n" * rows, [2 NaN; 35.3 35.4; 36.1 36.2])
+            @test reads(rows * "7\n", [35.3 35.4; 36.1 36.2; 7 NaN])
+            @test reads("1$(s)2\n\n3$(s)4\n", [1 2; NaN NaN; 3 4])
+        end
+        # Fifteen title lines, then the data: the row number is the line number.
+        write(file, repeat("Channel report\n", 15) * "3.53181E+01 3.53181E+01\n3.6E+01 3.7E+01\n")
+        @test eq_READFILE(file, "delimited", [16, 16]) == [35.3181 35.3181]
+        @test reads("Test of 12 March\r\n1 2\r\n3 4\r\n", Any["Test of 12 March" NaN; 1 2; 3 4])
+        @test reads("Time Force\n1 2\n3 4\n", Any["Time" "Force"; 1 2; 3 4])
+        @test reads("   35.3   35.4\n    6.1    6.2  \n", [35.3 35.4; 6.1 6.2])
+        @test reads("1 2\n3 4 5\n", [1 2 NaN; 3 4 5])
+        # A column that is not a number.
+        @test reads("Test\n12:30 1.5\n12:31 1.6\n", Any["Test" NaN; "12:30" 1.5; "12:31" 1.6])
+        @test reads("\"a b\"   1\n\"c\"  2\n", Any["a b" 1; "c" 2])
+        # Shapes the reader already knew.
+        @test reads("1\t\t3\n4\t5\t6\n", [1 NaN 3; 4 5 6])
+        @test reads("a b\nc d\n", ["a" "b"; "c" "d"])
+        @test reads("1\n2\n", [1; 2;;])
+        write(file, "1,5 2,5\n3,5 4,5\n")
+        @test eq_READFILE(file, "delimited", nothing, nothing, NaN, ",") == [1.5 2.5; 3.5 4.5]
+        # Without that option the comma is no decimal symbol: the digits are never joined.
+        @test !(15 in eq_READTEXT(file))
+        write(file, "1,234 5,678\n12,345.5 6\n")
+        @test eq_READTEXT(file) == [1234 5678; 12345.5 6]
+        write(file, "1  2\n\n3  4\n")
+        @test eq_READTEXT(file, "delimited", "auto", nothing, nothing, NaN, "skip") == [1 2; 3 4]
+        @test eq_READTEXT(file, "delimited", "auto", nothing, nothing, NaN, "stop") == [1 2]
+        @test same(eq_READFILE(file, "delimited", nothing, nothing, 0), [1 2; 0 0; 3 4])
+        # A separator that is given is used as it is.
+        @test same(eq_READTEXT(file, "delimited", " ", "1"), [1 NaN 2])
+    end
+end
+
 @testset "Legacy workbook backend routing" begin
     mktempdir() do dir
         path = joinpath(dir, "legacy.xls")
@@ -197,5 +242,51 @@ end
         finally
             EqRuntime.register_xls_backend!(nothing, nothing)
         end
+    end
+end
+
+@testset "files are written only when the worksheet may" begin
+    # Every built-in that writes, so that a new one is added to this list and to the guard.
+    writers = Dict{String,Tuple{String,Any}}(
+        "WRITEFILE" => ("a.txt", f -> EqRuntime.eq_WRITEFILE(f, [1 2])),
+        "WRITETEXT" => ("b.txt", f -> EqRuntime.eq_WRITETEXT(f, [1 2])),
+        "WRITEBIN" => ("c.bin", f -> EqRuntime.eq_WRITEBIN(f, "byte", 0, [1 2])),
+        "WRITECSV" => ("d.csv", f -> EqRuntime.eq_WRITECSV(f, [1 2])),
+        "WRITEPRN" => ("e.prn", f -> EqRuntime.eq_WRITEPRN(f, [1 2])),
+        "APPENDPRN" => ("f.prn", f -> EqRuntime.eq_APPENDPRN(f, [1 2])),
+        "WRITEEXCEL" => ("g.xlsx", f -> EqRuntime.eq_WRITEEXCEL(f, [1 2])),
+        "WRITEBMP" => ("h.bmp", f -> EqRuntime.eq_WRITEBMP(f, [1 2])),
+        "WRITERGB" => ("i.bmp", f -> EqRuntime.eq_WRITERGB(f, [1 2 3])),
+        "WRITE_HLS" => ("j.bmp", f -> EqRuntime.eq_WRITE_HLS(f, [1 2 3])),
+        "WRITE_HSV" => ("k.bmp", f -> EqRuntime.eq_WRITE_HSV(f, [1 2 3])),
+        "WRITEWAV" => ("l.wav", f -> EqRuntime.eq_WRITEWAV(f, 8000, 8, [1; 2;;])),
+        "WRITEODS" => ("m.ods", f -> EqRuntime.eq_WRITEODS(f, [1 2])),
+    )
+    defined = [String(name)[4:end] for name in names(EqRuntime; all=true)
+               if occursin(r"^eq_(WRITE|APPEND)", String(name))]
+    @test sort(defined) == sort(collect(keys(writers)))
+    mktempdir() do dir
+        blocked(f) = EqRuntime.with_file_writes(f, false)
+        for (name, (file, write_file)) in writers
+            path = joinpath(dir, file)
+            error = try
+                blocked(() -> write_file(path))
+            catch exception
+                exception
+            end
+            @test error isa EqRuntime.EqError
+            @test occursin("$name: the worksheet is not trusted", sprint(showerror, error))
+            @test isempty(readdir(dir))
+        end
+        # The legacy Excel format goes through another writer.
+        @test_throws EqRuntime.EqError blocked(() -> EqRuntime.eq_WRITEEXCEL(joinpath(dir, "n.xls"), [1 2]))
+        # An existing file keeps its content, and reading needs no trust.
+        path = joinpath(dir, "data.prn")
+        EqRuntime.eq_WRITEPRN(path, [1 2])
+        @test_throws EqRuntime.EqError blocked(() -> EqRuntime.eq_WRITEPRN(path, [3 4]))
+        @test_throws EqRuntime.EqError blocked(() -> EqRuntime.eq_APPENDPRN(path, [3 4]))
+        @test blocked(() -> EqRuntime.eq_READPRN(path)) == [1 2]
+        @test EqRuntime.with_file_writes(() -> EqRuntime.eq_APPENDPRN(path, [3 4]), true) == [3 4]
+        @test EqRuntime.eq_READPRN(path) == [1 2; 3 4]
     end
 end

@@ -5,8 +5,8 @@
 //! warnings never prevent dependency analysis or numeric evaluation.
 
 use crate::ast::{
-    Arg, Expr, ExprKind, Label, Name, Segment, Span, StatementKind, Stmt, StmtKind, Tail, Target,
-    TargetKind,
+    Arg, Expr, ExprKind, Label, Name, Param, Segment, Span, StatementKind, Stmt, StmtKind, Tail,
+    Target, TargetKind,
 };
 use crate::fasthash::{HashMap, HashSet};
 use crate::graph::{Definition, DependencyGraph, GraphError, Region, Worksheet};
@@ -349,7 +349,7 @@ impl LocalKey {
 #[derive(Debug, Clone)]
 struct FunctionDefinition {
     region_id: String,
-    params: Vec<Name>,
+    params: Vec<Param>,
     body: Expr,
 }
 
@@ -439,7 +439,7 @@ impl<'a> Analyzer<'a> {
                             key,
                             FunctionDefinition {
                                 region_id: region.id.clone(),
-                                params: params.iter().map(|param| param.name.clone()).collect(),
+                                params: params.clone(),
                                 body: rhs.clone(),
                             },
                         );
@@ -459,7 +459,7 @@ impl<'a> Analyzer<'a> {
                             key,
                             FunctionDefinition {
                                 region_id: region.id.clone(),
-                                params: params.iter().map(|param| param.name.clone()).collect(),
+                                params: params.clone(),
                                 body: rhs.clone(),
                             },
                         );
@@ -974,8 +974,19 @@ impl<'a> Analyzer<'a> {
                         return DimensionFact::Unknown;
                     }
                     let mut function_locals = HashMap::default();
-                    for (parameter, fact) in function.params.iter().zip(facts) {
-                        function_locals.insert(LocalKey::variable(parameter), fact);
+                    let mut facts = facts.into_iter();
+                    for parameter in &function.params {
+                        let fact = match (facts.next(), &parameter.default) {
+                            (Some(fact), _) => fact,
+                            (None, Some(default)) => self.infer_expr(
+                                &function.region_id,
+                                default,
+                                &function_locals,
+                                call_stack,
+                            ),
+                            (None, None) => break,
+                        };
+                        function_locals.insert(LocalKey::variable(&parameter.name), fact);
                     }
                     let result = self.infer_expr(
                         &function.region_id,

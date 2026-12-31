@@ -8,11 +8,12 @@
 //! ([`crate::project::Project::analyze`]).
 
 use crate::ast::{Label, Name, Segment, StatementKind, TargetKind};
+use crate::codegen::names_file_writer;
 use crate::graph::Region;
 use crate::project::{DocumentId, DocumentRegion, ProjectDocument};
 use crate::project_directory::MANIFEST_FILE;
 use crate::project_manifest::{ApiEntry, ExportKind, ProjectManifest, ReferenceEntry};
-use crate::syntax::print_name;
+use crate::syntax::{print_name, print_statement};
 use crate::worksheet_file::parse_document;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -546,8 +547,8 @@ fn rename_value(value: &mut Value, rename: &dyn Fn(&Name) -> Option<Name>) {
     }
 }
 
-/// A hash over the provider's `julia/src` files and the Julia regions of its spliced
-/// documents.
+/// A hash over what trust allows: the provider's `julia/src` files, and the regions of its spliced
+/// documents that run Julia or write files.
 fn julia_hash(root: &Path, documents: &[ProjectDocument]) -> String {
     let mut hash: u64 = 0xcbf29ce484222325;
     let mut feed = |bytes: &[u8]| {
@@ -573,6 +574,12 @@ fn julia_hash(root: &Path, documents: &[ProjectDocument]) -> String {
                 if let StatementKind::Julia { block } = &math.statement.kind {
                     feed(document.id.as_str().as_bytes());
                     feed(block.code.as_deref().unwrap_or_default().as_bytes());
+                } else {
+                    let text = print_statement(&math.statement);
+                    if names_file_writer(&text) {
+                        feed(document.id.as_str().as_bytes());
+                        feed(text.as_bytes());
+                    }
                 }
             }
         }

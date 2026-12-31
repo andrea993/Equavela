@@ -123,6 +123,7 @@ fn raw_request(worksheet: &str, regions: Vec<RegionInput>) -> EvaluateRequest {
         modules: Vec::new(),
         environment: None,
         base_dir: None,
+        file_writes: false,
         module_name: None,
         regions,
     }

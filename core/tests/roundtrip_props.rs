@@ -188,9 +188,18 @@ fn any_target(expr: BoxedStrategy<Expr>) -> BoxedStrategy<Target> {
     prop_oneof![
         3 => lvalue(expr.clone()),
         1 => destructure(expr.clone()),
-        1 => nested_destructure(expr),
-        2 => (ident(), proptest::collection::vec(ident(), 0..3))
-            .prop_map(|(name, params)| Target::synth(TargetKind::FunctionHead { name, params })),
+        1 => nested_destructure(expr.clone()),
+        2 => (ident(), proptest::collection::vec((ident(), proptest::option::of(expr)), 0..3))
+            .prop_map(|(name, params)| {
+                let params = params
+                    .into_iter()
+                    .map(|(ident, default)| Param {
+                        default: default.map(b),
+                        ..Param::from(ident)
+                    })
+                    .collect();
+                Target::synth(TargetKind::FunctionHead { name, params })
+            }),
     ]
     .boxed()
 }

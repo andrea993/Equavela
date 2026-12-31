@@ -63,6 +63,22 @@ col(v) = reshape(Float64.(collect(v)), :, 1)
     @test_throws EqError EqRuntime.eq_Spline2(sx, sy, 3, col(ones(12)), col([3, 6, 9]), 1.5)
 end
 
+@testset "Interpolation: B-spline basis" begin
+    # The cubic basis with single knots at the whole numbers: 1/6, 2/3, 1/6 at a knot.
+    uniform = collect(0.0:10)
+    @test EqRuntime._bspline_basis(uniform, 3, 5, 4.0) ≈ [1 / 6, 2 / 3, 1 / 6, 0]
+    @test EqRuntime._bspline_basis(uniform, 2, 5, 4.5) ≈ [1 / 8, 3 / 4, 1 / 8]
+    @test EqRuntime._bspline_basis(uniform, 0, 5, 4.5) == [1]
+    # Without inner knots the basis is Bernstein's, and it continues outside the knots.
+    clamped = [0.0, 0, 0, 0, 1, 1, 1, 1]
+    for x in (0.0, 0.3, 1.0, 1.4, -0.2)
+        @test EqRuntime._bspline_basis(clamped, 3, 4, x) ≈ [binomial(3, k) * x^k * (1 - x)^(3 - k) for k in 0:3]
+    end
+    # The values add up to 1 with uneven and repeated knots.
+    uneven = [0.0, 0, 0, 0.5, 2, 2, 5, 5, 5]
+    @test all(sum(EqRuntime._bspline_basis(uneven, 2, EqRuntime._bspline_span(uneven, 2, 6, x), x)) ≈ 1 for x in -1:0.25:6)
+end
+
 @testset "Interpolation: grids, prediction, polynomial and rational forms" begin
     # Bicubic2D on a 4 x 3 grid (natural spline along both axes).
     z = [0 1 4; 2 3 9; 5 4 6; 9 8 7.0]
@@ -75,6 +91,17 @@ end
     series = col(sin.(0.3 .* (1:60)))
     @test vec(EqRuntime.eq_predict(series, 4, 3)) ≈ sin.(0.3 .* (61:63)) atol = 0.02
     @test_throws EqError EqRuntime.eq_predict(col(1:3), 5, 2)
+    # Burg's coefficients in exact arithmetic: a short series with fractions, and a sine in 400 bits.
+    @test vec(EqRuntime.eq_predict(col([1, 2, 4, 7]), 2, 2)) ≈ [30034 / 4219, 95882698 / 17799961] rtol = 1e-14
+    @test vec(EqRuntime.eq_predict(col([3, 1, 4, 1, 5]), 3, 2)) ≈
+          [622382577337 / 590125178562, 17108385025239335779289575 / 3540518551457129241276414] rtol = 1e-13
+    @test vec(EqRuntime.eq_predict(series, 4, 3)) ≈ [-0.5222093362568593, -0.24650891337681582, 0.05170438084525113] rtol = 1e-11
+    # A series that a short recurrence reproduces almost exactly keeps its digits with a high order.
+    nearly = col((-1.0) .^ (0:59) .+ 1e-6 .* cos.(0:59))
+    @test vec(EqRuntime.eq_predict(nearly, 9, 3)) ≈ [0.9999990475870331, -1.0000002581015628, 1.0000006735073266] rtol = 1e-11
+    # Nothing is left to predict after the first coefficient, or at all.
+    @test vec(EqRuntime.eq_predict(col(fill(2.5, 8)), 3, 2)) ≈ [2.5, 2.5]
+    @test vec(EqRuntime.eq_predict(col(zeros(6)), 2, 3)) == zeros(3)
     xs = col(0:6)
     cubic = col(vec(xs) .^ 3 .- 2 .* vec(xs))
     result = EqRuntime.eq_polyint(xs, cubic, 2.5)
@@ -97,6 +124,18 @@ end
     @test vec(EqRuntime.eq_polyiter(xr, yr, 2.5, 4, 0)) ≈ [0, 4, 0.13051470703125]
     @test vec(EqRuntime.eq_polyiter(xr, yr, 0.5, 4, 1e-6)) ≈ [1, 3, 0.725]
     @test vec(EqRuntime.eq_polyiter(xr, yr, 3.2, 4, 1e-6)) ≈ [1, 3, 0.104]
+    # Every order against the Lagrange form of the polynomial, in exact arithmetic: the points in use
+    # are consecutive and start from the nearest one, and the corrections add up to the values.
+    lagrange(px, py, at) = sum(py[i] * prod((at - px[j]) // (px[i] - px[j]) for j in eachindex(px) if j != i; init=1 // 1)
+                               for i in eachindex(px))
+    px, py = [-2 // 1, -1 // 2, 1 // 1, 3 // 2, 4 // 1, 5 // 1], [3 // 1, -1 // 1, 2 // 1, 7 // 2, -4 // 1, 1 // 3]
+    for (at, windows) in ((5 // 4, (3:3, 3:4, 2:4, 2:5, 1:5, 1:6)), (-3 // 1, (1:1, 1:2, 1:3, 1:4, 1:5, 1:6)),
+                          (6 // 1, (6:6, 5:6, 4:6, 3:6, 2:6, 1:6)))
+        pairs = EqRuntime._neville_sequence(Float64.(px), Float64.(py), Float64(at))
+        exact = [lagrange(px[w], py[w], at) for w in windows]
+        @test first.(pairs) ≈ Float64.(exact)
+        @test last.(pairs) ≈ Float64.([0 // 1; diff(exact)])
+    end
     @test_throws EqError EqRuntime.eq_polyiter(xr, yr, 2.5, 0, 1e-6)
     @test_throws EqError EqRuntime.eq_polyiter(xr, yr, 2.5, 10, 1e-6)
     @test vec(EqRuntime.eq_rationalint(xr, yr, 2.5)) ≈ [0.3076922888313443 * 0 + 0.13793103448275862, 6.31689e-9] rtol = 1e-3
@@ -105,6 +144,32 @@ end
     rational = col(1 ./ (1 .+ vec(nodes)))
     @test EqRuntime.eq_rationalint(nodes, rational, 2.5)[1] ≈ 1 / 3.5
     @test EqRuntime.eq_rationalint(nodes, rational, 3)[1] ≈ 0.25
+    # The saved numbers with their correction, on both sides of the nearest point and outside the data.
+    for (at, value, correction) in ((2.5, 0.13793104079964505, 6.316886430601798e-9), (1.5, 0.3076922888313443, -1.886096340220078e-8),
+                                    (5, 0.03846147559172051, -1.25739293352356e-8), (0.5, 0.8000002125005578, 2.1250055781685262e-7))
+        @test EqRuntime.eq_rationalint(xr, yr, at)[1] ≈ value rtol = 1e-14
+        @test EqRuntime.eq_rationalint(xr, yr, at)[2] ≈ correction rtol = 1e-7
+    end
+    # Equal values and zeros among the data, where the recurrence breaks down.
+    @test vec(EqRuntime.eq_rationalint(xr, col(fill(2.0, 5)), 1.3)) == [2, 0]
+    @test vec(EqRuntime.eq_rationalint(col(0:2), col([1, 0, -1]), 0.3))[1] ≈ 0.7
+    @test vec(EqRuntime.eq_rationalint(col(0:3), col([-1, 1, 1, -1]), 0.3))[1] ≈ -100 / 19
+    @test vec(EqRuntime.eq_rationalint(col(0:3), col([1, -1, 2, 1]), 1.5))[1] ≈ 10
+    # No rational function of these degrees passes through the points, and a pole at x.
+    @test_throws EqError EqRuntime.eq_rationalint(col(0:3), col([0, -1, -1, -1]), 0.3)
+    @test_throws EqError EqRuntime.eq_rationalint(col(0:1), col([2, 1]), -1)
+    @test all(isnan, EqRuntime.eq_rationalint(col(0:2), col([1, NaN, 2]), 0.5))
+    # The function through one point less has its pole at x.
+    @test vec(EqRuntime.eq_rationalint(col(0:2), col([2, 1, 5]), -1)) ≈ [29 / 13, Inf]
+    # Every small table of whole numbers against the rational function solved in exact arithmetic.
+    for values in Iterators.product(fill(-1:2, 4)...), at in (0.25, 1.5, -1)
+        exact = EqRuntime._rational_interpolant(0:3, values, at)
+        if exact === nothing
+            @test_throws EqError EqRuntime.eq_rationalint(col(0:3), col(collect(values)), at)
+        else
+            @test EqRuntime.eq_rationalint(col(0:3), col(collect(values)), at)[1] ≈ exact atol = 1e-12
+        end
+    end
     thiele = EqRuntime.eq_Thielecoeff(col(1:5), col(1 ./ (1 .+ (1:5) .^ 2)))
     @test EqRuntime.eq_Thiele(col(1:5), thiele, 2.5) ≈ 1 / (1 + 2.5^2)
     @test EqRuntime.eq_Thiele(col(1:5), thiele, 3) ≈ 0.1

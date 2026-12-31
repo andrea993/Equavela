@@ -476,7 +476,11 @@ impl<'s> Parser<'s> {
             let mut params = Vec::new();
             if !self.eat(&Tok::RParen) {
                 loop {
-                    params.push(self.binder("a parameter name")?);
+                    let mut param = Param::from(self.binder("a parameter name")?);
+                    if self.eat(&Tok::LArrow) {
+                        param.default = Some(Box::new(self.expression()?));
+                    }
+                    params.push(param);
                     if self.eat(&Tok::Comma) {
                         continue;
                     }

@@ -89,7 +89,10 @@ pub fn sx_target(t: &Target) -> String {
         }
         TargetKind::FunctionHead { name, params } => {
             let mut parts = vec!["fn".to_string(), print_name(&name.name)];
-            parts.extend(params.iter().map(|p| print_name(&p.name)));
+            parts.extend(params.iter().map(|p| match &p.default {
+                Some(default) => format!("(← {} {})", print_name(&p.name), sx_expr(default)),
+                None => print_name(&p.name),
+            }));
             format!("({})", parts.join(" "))
         }
     }

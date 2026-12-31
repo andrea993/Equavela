@@ -1686,6 +1686,9 @@ pub struct EvaluateRequest {
     /// `None` for a worksheet that has no saved file.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub base_dir: Option<String>,
+    /// Whether the built-ins that write files may run. The kernel refuses them without it.
+    #[serde(skip_serializing_if = "is_false")]
+    pub file_writes: bool,
     /// The name the REPL reaches the worksheet's module by; `None` keeps it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub module_name: Option<String>,
@@ -1711,6 +1714,7 @@ impl EvaluateRequest {
             modules: Vec::new(),
             environment: None,
             base_dir: None,
+            file_writes: false,
             module_name: None,
             regions: generated
                 .regions

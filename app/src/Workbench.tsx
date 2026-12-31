@@ -1608,6 +1608,9 @@ export default function Workbench({ backend }: { backend: Backend }) {
         case "insertJulia":
           await actions.addRegion("julia");
           return;
+        case "trustWorksheet":
+          await actions.trust();
+          return;
         case "untrustWorksheet":
           await actions.untrust();
           return;
