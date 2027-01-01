@@ -15,7 +15,7 @@ use crate::plot::{
 };
 use crate::project::DocumentRegion;
 use crate::syntax::{parse_expression, print_expression};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// Relation bits of a tree node: the node is the right child of its parent (else the
 /// left), and the value was computed by the application rather than typed.
@@ -238,7 +238,9 @@ fn xml(tree: &Tree, index: Option<usize>) -> Result<String, String> {
     match node.kind {
         KIND_LEAF => {
             let text = node.text.as_deref().unwrap_or("").trim();
-            if node.rel & 0x3f == NAME_LEAF {
+            // No name starts with a digit: the `1j` of an exponent is marked as one.
+            let digit = text.starts_with(|c: char| c.is_ascii_digit());
+            if node.rel & 0x3f == NAME_LEAF && !digit {
                 // A literal subscript is written after a dot (`y.a`), as it is typed.
                 Ok(match text.split_once('.') {
                     Some((base, sub)) if !base.is_empty() && !sub.is_empty() => {
@@ -715,23 +717,64 @@ fn plot_trace(
     }
 }
 
+/// The y expression of a trace against a vector `x`: one that raises something to a power that
+/// reads the vector, `e^(1j·ω·T)`, has a value per element and is written under a vectorize arrow.
+fn element_by_element(y: String, x: &str, holds_value: &dyn Fn(&Name) -> bool) -> String {
+    let (Ok(expr), Ok(x)) = (parse_expression(&y), parse_expression(x)) else {
+        return y;
+    };
+    let ExprKind::Ident { name } = &x.kind else {
+        return y;
+    };
+    if !holds_value(name) || !has_power_of(&expr, name) {
+        return y;
+    }
+    print_expression(&Expr::synth(ExprKind::Vectorize {
+        expr: Box::new(expr),
+    }))
+}
+
+/// Whether `expr` has, outside a vectorize arrow, a power whose exponent reads `name`.
+fn has_power_of(expr: &Expr, name: &Name) -> bool {
+    match &expr.kind {
+        ExprKind::Vectorize { .. } => false,
+        ExprKind::Pow { left, right } => {
+            has_power_of(left, name) || has_power_of(right, name) || reads(right, name)
+        }
+        other => parts(other).into_iter().any(|e| has_power_of(e, name)),
+    }
+}
+
+fn reads(expr: &Expr, name: &Name) -> bool {
+    match &expr.kind {
+        ExprKind::Ident { name: n } => n == name,
+        // One element of the vector is a number.
+        ExprKind::Index { .. } | ExprKind::Vectorize { .. } => false,
+        other => parts(other).into_iter().any(|e| reads(e, name)),
+    }
+}
+
+fn parts(kind: &ExprKind) -> Vec<&Expr> {
+    match kind {
+        ExprKind::Call { args, .. } => args
+            .iter()
+            .filter_map(|arg| match arg {
+                Arg::Expr { expr } => Some(expr),
+                Arg::InlineDef { .. } => None,
+            })
+            .collect(),
+        other => crate::units::children(other),
+    }
+}
+
 /// The y expression of the error trace two traces of the error type make, `augment(a, b)`:
 /// one row per point, the y values of the two traces as the two ends of its bar. `Err` says why
 /// the two traces make none.
-fn error_bar_ends(a: &str, b: &str, ranges: &HashSet<Name>) -> Result<String, String> {
+fn error_bar_ends(a: &str, b: &str) -> Result<String, String> {
     let parse = |text: &str| {
         parse_expression(text).map_err(|e| format!("the y expression `{text}` does not parse: {e}"))
     };
     let (a, b) = (parse(a)?, parse(b)?);
-    // A range variable makes the engine evaluate the whole expression once per value, so the
-    // `augment` would give one 1 × 2 matrix per value, not the matrix of the bar ends.
-    if [&a, &b].into_iter().any(|e| {
-        super::xmcd::expr_names(e)
-            .iter()
-            .any(|n| ranges.contains(n))
-    }) {
-        return Err("their y expressions use a range variable".into());
-    }
     let call = Expr::synth(ExprKind::Call {
         callee: Box::new(Expr::synth(ExprKind::Ident {
             name: Name::plain("augment"),
@@ -750,7 +793,7 @@ pub(super) fn plot_region(
     page: &PageSetup,
     item: Option<Vec<u8>>,
     units: &std::rc::Rc<HashMap<String, &'static str>>,
-    ranges: &HashSet<Name>,
+    holds_value: &dyn Fn(&Name) -> bool,
     report: &mut ImportReport,
 ) -> Option<DocumentRegion> {
     let fail = |report: &mut ImportReport, message: String| {
@@ -833,6 +876,11 @@ pub(super) fn plot_region(
     let mut dropped = Vec::new();
     let style = |i: usize| format.traces.get(i).cloned().unwrap_or_default();
     let x_of = |i: usize| &xs[i.min(xs.len() - 1)];
+    let ys: Vec<(String, TraceYAxis)> = ys
+        .into_iter()
+        .enumerate()
+        .map(|(i, (y, axis))| (element_by_element(y, x_of(i), holds_value), axis))
+        .collect();
     let shown = !format.hide_legend;
     let mut traces: Vec<PlotTrace> = Vec::new();
     let mut i = 0;
@@ -848,7 +896,7 @@ pub(super) fn plot_region(
             } else if axis != axis_next {
                 Err("they are on different y axes".to_owned())
             } else {
-                error_bar_ends(y, y_next, ranges)
+                error_bar_ends(y, y_next)
             };
             match ends {
                 Ok(ends) => {
@@ -1006,6 +1054,9 @@ pub(super) fn plot_region(
         grid_spacing: None,
         legend_position: crate::plot::LegendPosition::default(),
         legend_font_size: None,
+        title_font_size: None,
+        axis_title_font_size: None,
+        tick_font_size: None,
         traces,
         reference_lines,
     };
@@ -1060,5 +1111,45 @@ mod tests {
         );
         // The limits shown (±1, ±10) were computed by autoscale, so none is the author's.
         assert!(x.min.is_none() && x.max.is_none() && y.min.is_none() && y.max.is_none());
+    }
+
+    /// A leaf that starts with a digit is a number, also when the file marks it as a name.
+    #[test]
+    fn an_imaginary_unit_marked_as_a_name_is_a_number() {
+        let leaf = |text: &str| Tree {
+            nodes: vec![TreeNode {
+                kind: KIND_LEAF,
+                rel: NAME_LEAF,
+                text: Some(text.to_owned()),
+                left: None,
+                right: None,
+            }],
+            root: 0,
+        };
+        let units = std::rc::Rc::new(HashMap::new());
+        for (text, expected) in [("1j", "1j"), ("2.5i", "2.5i"), ("j1", "j1"), ("y.a", "y_a")] {
+            let read = expression_text(&leaf(text), 0, &units).unwrap().unwrap();
+            assert_eq!(read, expected);
+        }
+    }
+
+    #[test]
+    fn a_power_of_the_vector_on_x_is_vectorized() {
+        let against = |y: &str, x: &str, vector: &str| {
+            element_by_element(y.to_owned(), x, &|name| *name == Name::plain(vector))
+        };
+        for (y, expected) in [
+            ("arg(F(e^(1j·ω·T)))", "\\vec(arg(F(e^(1j·ω·T))))"),
+            ("2^ω + 1", "\\vec(2^ω + 1)"),
+            // No power, a power of something else, one element, an arrow already there.
+            ("arg(F(ω))", "arg(F(ω))"),
+            ("ω^2·T^n", "ω^2·T^n"),
+            ("2^ω[i]", "2^ω[i]"),
+            ("\\vec(|F(e^(1j·ω·T))|)", "\\vec(|F(e^(1j·ω·T))|)"),
+        ] {
+            assert_eq!(against(y, "ω", "ω"), expected);
+        }
+        // A range variable or an undefined name on x takes one value at a time.
+        assert_eq!(against("2^t", "t", "ω"), "2^t");
     }
 }

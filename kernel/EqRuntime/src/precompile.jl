@@ -237,6 +237,9 @@ function _precompile_workload()
                   eq_matrix(20, 20, (1.0:400.0)...))
         encode_value(value)
     end
+    # called from the `catch` of a program, also when the stack is at its end
+    precompile(eq_locate, (Any, Any))
+    precompile(eq_caught, (Any,))
     return nothing
 end
 

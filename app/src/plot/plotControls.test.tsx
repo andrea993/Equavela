@@ -131,6 +131,19 @@ describe("the Plot and Trace tabs", () => {
     expect(within(traceTab).getByRole("combobox", { name: S.plot.lineStyle })).toHaveProperty("disabled", true);
   });
 
+  it("changes the size of the plot title, axis titles and numbers from the Plot tab", async () => {
+    await insertPlot();
+    await waitFor(() => expect(selectedTab()).toBe(S.ribbon.tabs.plot));
+    const select = (name: string) => screen.getByRole("combobox", { name }) as HTMLSelectElement;
+    for (const name of [S.plot.plotTitleSize, S.plot.axisTitleSize, S.plot.axisNumberSize]) {
+      expect(select(name).value).toBe("auto");
+      fireEvent.change(select(name), { target: { value: "14" } });
+      await waitFor(() => expect(select(name).value).toBe("14"));
+      fireEvent.change(select(name), { target: { value: "auto" } });
+      await waitFor(() => expect(select(name).value).toBe("auto"));
+    }
+  });
+
   it("changes legend corner position and font size from the Plot tab, one undo step each", async () => {
     await insertPlot();
     await waitFor(() => expect(selectedTab()).toBe(S.ribbon.tabs.plot));
@@ -335,6 +348,38 @@ describe("the Plot and Trace tabs", () => {
     // The plot is still the selection: the tab did not go away while the field was used.
     expect(selectedTab()).toBe(S.ribbon.tabs.trace);
   });
+
+  it("the x field of the tab gives an added trace its own x; the one under the plot changes every trace", async () => {
+    const plot = await insertPlot();
+    const xSlots = () =>
+      [...plot.querySelectorAll<HTMLElement>('.plot-slots.x .expressions [data-testid="plot-slot"]')];
+    const typeKey = async (slot: HTMLElement, key: string) => {
+      await press(slot);
+      const math = await waitFor(() => {
+        const found = slot.querySelector<HTMLElement>("[data-testid=inline-math]");
+        expect(found?.classList.contains("editing")).toBe(true);
+        return found!;
+      });
+      await act(async () => void fireEvent.keyDown(math, { key, code: `Digit${key}` }));
+      await act(async () => void fireEvent.keyDown(math, { key: "Escape", code: "Escape" }));
+    };
+    const xField = () => within(tracePanel()).getByRole("group", { name: S.plot.xExpression });
+
+    await typeKey(xSlots()[0], "3");
+    await waitFor(() => expect(xSlots()[0].textContent).toContain("3"));
+    openTraceTab();
+    fireEvent.click(screen.getByRole("button", { name: S.ribbon.commands.addTrace }));
+    await waitFor(() => expect(traceOptions()).toHaveLength(2));
+    // The added trace starts with the shared x, and one expression is enough for both.
+    expect(xSlots()).toHaveLength(1);
+    await waitFor(() => expect(xField().textContent).toContain("3"));
+
+    await typeKey(xField(), "7");
+    await waitFor(() => expect(xSlots()).toHaveLength(2));
+    expect(xSlots()[0].textContent).toContain("3");
+    expect(xSlots()[0].textContent).not.toContain("7");
+    expect(xSlots()[1].textContent).toContain("7");
+  });
 });
 
 describe("an axis limit is a number or an expression", () => {
@@ -369,6 +414,8 @@ describe("an axis limit is a number or an expression", () => {
     const note = await within(plot).findByTestId("plot-limit-error");
     expect(note.textContent).toContain(S.plot.yMax);
     expect(note.textContent).toContain("L");
+    // It is printed: on paper the plot would look complete.
+    expect(note.closest(".no-print")).toBeNull();
     // The plot keeps drawing: a broken limit is never a plot-data error.
     expect(plot.getAttribute("data-state")).not.toBe("error");
   });

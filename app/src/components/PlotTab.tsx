@@ -5,7 +5,7 @@
 // `plot/edit.ts`, the same ones the placeholders on the plot use.
 
 import { useCallback, useState, type ReactNode } from "react";
-import { PALETTE } from "../plot/adapter";
+import { PALETTE, referenceLineColor } from "../plot/adapter";
 import { ColorPicker } from "./ColorPicker";
 import { MATH_COLORS } from "../math/font";
 import {
@@ -14,19 +14,18 @@ import {
   setAxisUnit,
   setGridSpacing,
   setLegendFontSize,
+  setPlotFontSize,
   setLegendPosition,
   setPlotTitle,
   parseLimit,
   removeReferenceLine,
   setReferenceLine,
   setPlotType,
-  setSharedX,
   setTraceExpression,
   setTraceLegendLabel,
   setTraceLegendVisibility,
   setTraceStyle,
   setYAxis,
-  sharedX,
   shownAxes,
   toggleHideAxisExpressions,
   usesRightAxis,
@@ -54,6 +53,10 @@ export type PlotTabProps = {
 };
 
 const LEGEND_SIZES_PT = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24] as const;
+
+/** The sizes offered for the text of the plot, with a stored size that is not one of them. */
+const textSizes = (stored: number | null | undefined): number[] =>
+  [...new Set([6, 7, ...LEGEND_SIZES_PT, ...(stored != null ? [stored] : [])])].sort((a, b) => a - b);
 
 const LINE_STYLES = [
   ["solid", "Solid"],
@@ -90,7 +93,6 @@ export function PlotTab({ section = "plot", context, onCommand, onPlotSpec, onPl
   const index = spec.traces.findIndex((trace) => trace.id === context.selectedTraceId);
   const trace = index >= 0 ? spec.traces[index] : null;
   const off = trace === null;
-  const xShared = sharedX(spec);
   const color = (i: number) => spec.traces[i].line?.color ?? PALETTE[i % PALETTE.length];
 
   const command = (cmd: PlotCommand, label: string, glyph: ReactNode, active?: boolean) => (
@@ -113,9 +115,10 @@ export function PlotTab({ section = "plot", context, onCommand, onPlotSpec, onPl
     (text: string) => onPlotSpec(setTraceExpression(spec, index, "y", text)),
     [onPlotSpec, spec, index],
   );
+  // Only the selected trace, also while the traces share one x: the expression under the plot is the shared one.
   const commitX = useCallback(
-    (text: string) => onPlotSpec(xShared !== null ? setSharedX(spec, text) : setTraceExpression(spec, index, "x", text)),
-    [onPlotSpec, spec, index, xShared],
+    (text: string) => onPlotSpec(setTraceExpression(spec, index, "x", text)),
+    [onPlotSpec, spec, index],
   );
   const gridValue = spec.grid_spacing == null ? "auto" : String(spec.grid_spacing);
   // The titles of the plot and of the axes, drafted while they are typed.
@@ -186,7 +189,7 @@ export function PlotTab({ section = "plot", context, onCommand, onPlotSpec, onPl
                 <Slot
                   key={`x-${trace.id}`}
                   className="ribbon-expression" fitRow
-                  text={xShared ?? trace.x}
+                  text={trace.x}
                   label={spec.type === "polar" ? P.polarAngle : P.xExpression}
                   onCommit={commitX}
                 />
@@ -452,7 +455,7 @@ export function PlotTab({ section = "plot", context, onCommand, onPlotSpec, onPl
               <ColorPicker label={`${axisName} ${P.lineColor}`} none={P.automaticColor}
                 colors={MATH_COLORS.slice(1).map(({ value, name }) => ({ value, name }))} hideLabel title={P.lineColor}
                 disabled={false}
-                value={line.line?.color ?? PALETTE[i % PALETTE.length]} worksheetColors={worksheetColors}
+                value={referenceLineColor(spec, line.id)} worksheetColors={worksheetColors}
                 onPick={(color) => onPlotSpec(setReferenceLine(spec, line.id, { line: { ...line.line, color } }))} />
               <label><input aria-label={`${axisName} ${P.showInLegend}`} type="checkbox" checked={line.show_in_legend ?? false}
                 onChange={(event) => onPlotSpec(setReferenceLine(spec, line.id, { show_in_legend: event.target.checked }))} />{P.showInLegend}</label>
@@ -529,6 +532,24 @@ export function PlotTab({ section = "plot", context, onCommand, onPlotSpec, onPl
               </div>
             );
           })}
+        </div>
+        <div className="ribbon-fields ribbon-fields-inline">
+          {([
+            ["title_font_size", P.plotTitleSize] as const,
+            ...(shownAxes(spec).length > 0 ? [["axis_title_font_size", P.axisTitleSize] as const] : []),
+            ["tick_font_size", P.axisNumberSize] as const,
+          ]).map(([field, label]) => (
+            <Field label={label} key={field}>
+              <select
+                aria-label={label}
+                value={spec[field] != null ? String(spec[field]) : "auto"}
+                onChange={(event) => onPlotSpec(setPlotFontSize(spec, field, event.target.value === "auto" ? null : Number(event.target.value)))}
+              >
+                <option value="auto">{P.automaticSize}</option>
+                {textSizes(spec[field]).map((pt) => <option key={pt} value={pt}>{pt} pt</option>)}
+              </select>
+            </Field>
+          ))}
         </div>
       </Group>
       <Group title={S.ribbon.groups.region}>

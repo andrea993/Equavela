@@ -32,6 +32,8 @@ const SAME: Array<[string, KeyInput, KeyContext, string]> = [
   ["Ctrl+J", ctrl("KeyJ", "j"), "math", "wordToOperator"],
   ["Ctrl+Shift+M", shift("KeyM", "M"), "sheet", "insertMath"],
   ["Ctrl+N", ctrl("KeyN", "n"), "sheet", "newDocument"],
+  ["Ctrl+Shift+N", shift("KeyN", "N"), "sheet", "newWindow"],
+  ["Ctrl+Shift+N (math)", shift("KeyN", "N"), "math", "newWindow"],
   ["Ctrl+O", ctrl("KeyO", "o"), "math", "openDocument"],
   ["Ctrl+S", ctrl("KeyS", "s"), "sheet", "save"],
   ["Ctrl+Shift+S", shift("KeyS", "S"), "sheet", "saveAs"],

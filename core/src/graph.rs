@@ -12,8 +12,8 @@
 //! genuine undefined-name errors.
 
 use crate::ast::{
-    Arg, Bounds, Expr, ExprKind, Label, Name, Segment, Span, Statement, StatementKind, Stmt,
-    StmtKind, Tail, Target, TargetKind,
+    Arg, Bounds, Expr, ExprKind, KeywordGroup, Label, Name, NumberTail, Segment, Span, Statement,
+    StatementKind, Stmt, StmtKind, Tail, Target, TargetKind,
 };
 use crate::fasthash::{HashMap, HashSet};
 use serde::{Deserialize, Serialize};
@@ -334,6 +334,21 @@ impl DependencyGraph {
         let mut visible = globals;
         for &index in &ordinary_order {
             let region = &worksheet.regions[index];
+            if let Some(name) = forgotten_name(&region.statement) {
+                for label in [Label::Var, Label::Fn] {
+                    visible.remove(&NameKey {
+                        segments: name.segments.clone(),
+                        label,
+                    });
+                }
+                // Forgetting reads nothing; `K := K =` also evaluates what is left of the name.
+                if matches!(
+                    region.statement.kind,
+                    StatementKind::Define { tail: None, .. }
+                ) {
+                    continue;
+                }
+            }
             analyse_region(
                 region,
                 index,
@@ -544,7 +559,7 @@ pub fn blocked_message(blocker: &str) -> String {
     format!("depends on failed region {blocker}")
 }
 
-fn compare_regions(a: &Region, b: &Region) -> std::cmp::Ordering {
+pub(crate) fn compare_regions(a: &Region, b: &Region) -> std::cmp::Ordering {
     a.page
         .cmp(&b.page)
         .then_with(|| a.y.total_cmp(&b.y))
@@ -626,6 +641,35 @@ pub(crate) fn odesolve_names(statement: &Statement) -> Vec<Name> {
     names
 }
 
+/// The names of the worksheet a statement reads as a variable or a function, and where each one is
+/// written. Parameters, bound variables and the locals of a program are not among them.
+pub(crate) fn worksheet_names_read(statement: &Statement) -> Vec<(Name, Span)> {
+    let mut occurrences = Vec::new();
+    collect_statement_references(statement, &mut occurrences);
+    occurrences
+        .into_iter()
+        .filter(|occurrence| {
+            let values = [Label::Var, Label::Fn];
+            occurrence
+                .keys
+                .iter()
+                .any(|key| values.contains(&key.label))
+        })
+        .map(|occurrence| (occurrence.name, occurrence.span))
+        .collect()
+}
+
+/// The names a statement defines in the worksheet, by segments.
+pub(crate) fn worksheet_names_defined(statement: &Statement) -> Vec<Vec<Segment>> {
+    let mut names = Vec::new();
+    if let StatementKind::Define { target, .. } | StatementKind::GlobalDefine { target, .. } =
+        &statement.kind
+    {
+        target_defined_names(target, &mut names);
+    }
+    names.into_iter().map(|name| name.name.segments).collect()
+}
+
 /// Every occurrence of a name read by `expr`, with repeats, in no particular order.
 pub(crate) fn expr_name_occurrences(expr: &Expr) -> Vec<Name> {
     let mut occurrences = Vec::new();
@@ -646,6 +690,25 @@ pub(crate) fn expr_mentions(expr: &Expr, name: &Name) -> bool {
         .any(|occurrence| crate::syntax::print_name(&occurrence.name) == wanted)
 }
 
+/// The name that `K := K` makes the worksheet forget: a definition whose right side is only the
+/// name it defines. The regions below read the name as if it had never been defined.
+pub fn forgotten_name(statement: &Statement) -> Option<&Name> {
+    let StatementKind::Define { target, rhs, tail } = &statement.kind else {
+        return None;
+    };
+    let (TargetKind::Ident { name }, ExprKind::Ident { name: read }) = (&target.kind, &rhs.kind)
+    else {
+        return None;
+    };
+    let plain = |name: &Name| matches!(name.label, None | Some(Label::Var) | Some(Label::Fn));
+    (!target.has_placeholder()
+        && !matches!(tail, Some(Tail::Sym { .. }))
+        && name.segments == read.segments
+        && plain(name)
+        && plain(read))
+    .then_some(name)
+}
+
 /// The statement that defines or evaluates: the call statement of a solve block, else the
 /// statement itself.
 fn solving_statement(statement: &Statement) -> &Statement {
@@ -663,6 +726,9 @@ fn install_definitions(
     versions: &mut HashMap<NameKey, u32>,
     definitions: &mut Vec<Definition>,
 ) {
+    if forgotten_name(&region.statement).is_some() {
+        return;
+    }
     let mut names = Vec::new();
     match &solving_statement(&region.statement).kind {
         StatementKind::Define { target, .. } | StatementKind::GlobalDefine { target, .. } => {
@@ -847,13 +913,13 @@ fn collect_statement_occurrences(statement: &Statement, out: &mut Vec<Occurrence
                 collect_expr(unit, &locals, out);
             }
         }
-        StatementKind::Symbolic { expr, keywords } => {
+        StatementKind::Symbolic {
+            expr,
+            keywords,
+            number,
+        } => {
             collect_expr(expr, &locals, out);
-            for group in keywords {
-                for arg in &group.args {
-                    collect_expr(arg, &locals, out);
-                }
-            }
+            collect_symbolic_tail(keywords, number.as_ref(), &locals, out);
         }
         // The `Given` keyword is not a name.
         StatementKind::ExprRegion { .. } if is_given_statement(statement) => {}
@@ -927,14 +993,24 @@ fn collect_statement_occurrences(statement: &Statement, out: &mut Vec<Occurrence
 fn collect_tail(tail: Option<&Tail>, locals: &HashSet<NameKey>, out: &mut Vec<Occurrence>) {
     match tail {
         Some(Tail::Eval { unit: Some(unit) }) => collect_expr(unit, locals, out),
-        Some(Tail::Sym { keywords }) => {
-            for group in keywords {
-                for arg in &group.args {
-                    collect_expr(arg, locals, out);
-                }
-            }
+        Some(Tail::Sym { keywords, number }) => {
+            collect_symbolic_tail(keywords, number.as_ref(), locals, out)
         }
         _ => {}
+    }
+}
+
+fn collect_symbolic_tail(
+    keywords: &[KeywordGroup],
+    number: Option<&NumberTail>,
+    locals: &HashSet<NameKey>,
+    out: &mut Vec<Occurrence>,
+) {
+    for arg in keywords.iter().flat_map(|group| &group.args) {
+        collect_expr(arg, locals, out);
+    }
+    if let Some(unit) = number.and_then(|number| number.unit.as_ref()) {
+        collect_expr(unit, locals, out);
     }
 }
 

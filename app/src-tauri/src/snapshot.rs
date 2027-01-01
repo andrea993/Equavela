@@ -49,6 +49,13 @@ pub fn write_clipboard_linux(
     }
 }
 
+/// Asks the GTK clipboard for its text, `None` when it holds none. Must run on the GTK main thread.
+#[cfg(target_os = "linux")]
+pub fn read_clipboard_linux(answer: impl FnOnce(Option<String>) + 'static) {
+    gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD)
+        .request_text(move |_, text| answer(text.map(str::to_owned)));
+}
+
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;

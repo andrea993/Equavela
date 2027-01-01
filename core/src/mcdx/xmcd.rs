@@ -109,8 +109,10 @@ fn import_xmcd_in(bytes: &[u8], name: &str, base: Option<&Path>) -> Result<Impor
         .unwrap_or_default();
 
     let mut resources = crate::image::Resources::new();
-    let (regions, page_breaks) =
+    let (mut regions, page_breaks) =
         convert_regions(root, base, &page, &items, &mut report, &mut resources);
+    super::syms::free_symbolic_names(&mut regions, false, &mut report);
+    super::redefine::rename_redefined_functions(&mut regions, &mut report);
 
     let document = ProjectDocument {
         id: DocumentId::new("Imported.eqv").expect("a plain file name is a valid id"),
@@ -562,7 +564,7 @@ fn convert_regions(
                     page,
                     item,
                     &definitions.units(),
-                    &definitions.range_names(),
+                    &|name| definitions.holds_value(name),
                     report,
                 )
             }
@@ -822,7 +824,7 @@ fn other_region(source: &Source, report: &mut ImportReport) {
 // ---- math --------------------------------------------------------------------------------
 
 /// The names the worksheet defines, for the implicit units.
-struct Definitions {
+pub(super) struct Definitions {
     /// The unlabelled names that receive `@unit` or `@const`: our unit table (except `g`) and
     /// standard gravity `g`, less what the worksheet defines anywhere (a definition, a function
     /// head, an element assignment, a parameter, a local variable, a range variable).
@@ -834,6 +836,31 @@ struct Definitions {
 }
 
 impl Definitions {
+    /// The ranges of a worksheet whose units are labelled apart.
+    pub(super) fn without_units() -> Definitions {
+        Definitions {
+            units: Default::default(),
+            ranges: Default::default(),
+            valued: Default::default(),
+        }
+    }
+
+    /// [`loop_ranges`](Self::loop_ranges), and whether the statement became a loop. A definition
+    /// that is not calculated gives no value to the regions below it.
+    pub(super) fn with_loops(&self, statement: Statement, enabled: bool) -> (Statement, bool) {
+        LOOPED_DEFINITION.with(|c| c.set(false));
+        let statement = if enabled {
+            self.loop_ranges(statement)
+        } else {
+            let (ranges, valued) = (self.ranges.clone(), self.valued.clone());
+            let statement = self.loop_ranges(statement);
+            self.ranges.swap(&ranges);
+            self.valued.swap(&valued);
+            statement
+        };
+        (statement, LOOPED_DEFINITION.with(|c| c.get()))
+    }
+
     fn of(sources: &[Source]) -> Definitions {
         let mut everywhere = HashSet::new();
         for source in sources {
@@ -870,18 +897,14 @@ impl Definitions {
         self.units()
     }
 
+    /// Whether an earlier region gives `name` a value that is not a range.
+    fn holds_value(&self, name: &Name) -> bool {
+        self.valued.borrow().contains(name) && !self.ranges.borrow().iter().any(|(n, _)| n == name)
+    }
+
     /// The unlabelled names the worksheet leaves as units or constants.
     fn units(&self) -> std::rc::Rc<HashMap<String, &'static str>> {
         self.units.clone()
-    }
-
-    /// The range variables defined so far.
-    fn range_names(&self) -> HashSet<Name> {
-        self.ranges
-            .borrow()
-            .iter()
-            .map(|(n, _)| n.clone())
-            .collect()
     }
 
     /// records a range variable, and turns a definition whose index uses range variables

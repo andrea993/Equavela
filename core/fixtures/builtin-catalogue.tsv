@@ -312,6 +312,7 @@ Her	Her(n, x)	Special functions	Hermite polynomial.
 Lag	Lag(n, x)	Special functions	Laguerre polynomial.
 δ	δ(m, n)	Special functions	Kronecker delta: 1 if m = n, else 0.
 δ_ℝ	δ_ℝ(t)	Special functions	Dirac delta: 0 for real t ≠ 0, no value at 0; sifted in definite integrals.
+impulses	impulses(f, a, b)	Special functions	Dirac impulses of the function f between a and b: one row (position, weight) each.
 δ_ℤ	δ_ℤ(n)	Special functions	Kronecker delta at 0: 1 if n = 0, else 0.
 Φ	Φ(x)	Special functions	Heaviside step: 0 for x < 0, 1 for x > 0, 0.5 at 0.
 ε	ε(i, j, k)	Special functions	Antisymmetric tensor of rank 3 (indices ORIGIN..ORIGIN+2).

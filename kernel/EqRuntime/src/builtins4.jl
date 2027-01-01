@@ -292,6 +292,8 @@ eq_dirac(value) = _elementwise_map(value) do t
     t isa Number || eqerror("δ_ℝ needs a number")
     bare = t isa Unitful.AbstractQuantity ? ustrip(t) : t
     imag(bare) == 0 || eqerror("δ_ℝ needs a real number")
+    recorder = _IMPULSES[]
+    recorder === nothing || return _record_impulse(recorder, t)
     real(bare) == 0 && eqerror("the Dirac delta δ_ℝ has no value at 0")
     zero(1 / float(real(t)))
 end

@@ -30,6 +30,8 @@ import {
   type FlowSetup,
   WORKSHEET_LINE_PT,
 } from "../layout/lines";
+import { readClipboard, setNativeClipboardReader } from "../clipboard";
+import { copiedExpression } from "../mathPaste";
 import { S } from "../strings";
 import { enterPrint, leavePrint, printReady, withPrintView } from "../print/printMode";
 import { apply as applyEditor, breakWires, initialState as initialEditor, placeCaret, type Caret, type EditorState, type Side } from "../editor/model";
@@ -2180,6 +2182,11 @@ export function useWorkbench(backend: Backend) {
   }, [commitEdit]);
 
 
+  useEffect(() => {
+    setNativeClipboardReader(() => backend.readClipboardText());
+    return () => setNativeClipboardReader(null);
+  }, [backend]);
+
   const applyFastSymbolic = useCallback(async (operation: FastSymbolicOperation, options: FastSymbolicOptions) => {
     const current = stateRef.current;
     const source = current.editing;
@@ -2188,6 +2195,8 @@ export function useWorkbench(backend: Backend) {
     const { entries, variable, collectExpression } = fastSymbolicContext(source.editor);
     const entry = entries.find(item => item.id === operation);
     if (!entry?.enabled) return;
+    // Read at once: the web view allows it during the click or key press only.
+    const copied = operation === "substitute" ? readClipboard() : null;
     const sourceRect = layoutRef.current.find(r => r.id === (source.regionId ?? DRAFT_REGION));
     const unchanged = () => {
       const now = stateRef.current;
@@ -2196,9 +2205,12 @@ export function useWorkbench(backend: Backend) {
     };
     try {
       const statement = toWire(source.editor.root);
+      const wire = (expr: Node) => toWire({ type: "ExprRegion", expr }).expr;
+      const replacement = copied && await copiedExpression(await copied, text => backend.parseMath(text));
       const output = await backend.fastSymbolic(doc.id, {
         statement, operation, variable: entry.needs === "expression" || entry.needs === "scalar" ? null : variable,
-        ...(operation === "collect" && collectExpression ? { collectExpression: toWire({ type: "ExprRegion", expr: collectExpression }).expr } : {}),
+        ...(operation === "collect" && collectExpression ? { collectExpression: wire(collectExpression) } : {}),
+        ...(operation === "substitute" && collectExpression && replacement ? { substitution: [wire(collectExpression), replacement] as [unknown, unknown] } : {}),
         worksheetVariables: options.worksheetVariables, regionId: source.regionId,
         page: source.page, x: source.x, y: storedAt(current, doc.id, source.page, source.y),
       });
@@ -3401,6 +3413,15 @@ export function useWorkbench(backend: Backend) {
     [backend],
   );
 
+  /** New Window: another window of this application, with a new worksheet; this one stays as it is. */
+  const newWindow = useCallback(async () => {
+    try {
+      await backend.newWindow();
+    } catch (error) {
+      dispatch({ type: "message", text: S.documents.newWindowFailed(describeError(error)), level: "error" });
+    }
+  }, [backend]);
+
   /**
    * Move to New Window: the worksheet leaves this window and becomes the only tab of a new one, with
    * its edits, history, results and modified mark. A window's only worksheet stays.
@@ -3785,6 +3806,7 @@ export function useWorkbench(backend: Backend) {
     createFromTemplate,
     saveAsTemplate,
     close,
+    newWindow,
     moveToNewWindow,
     requestClose,
     requestCloseAll,

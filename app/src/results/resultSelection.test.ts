@@ -172,3 +172,12 @@ describe("matrix result geometry and cell selection", () => {
     expect(inner.querySelector(".result-selected")).toBeNull();
   });
 });
+
+describe("a symbolic result with its number", () => {
+  const value: KernelValue = { type: "symbolic", expr: {}, text: "3/2", number: real(1.5) };
+
+  it("copies the number from the number, and the formula from the formula", () => {
+    expect(valueText(selectedValue(value, { regionId: "r", kind: "value" })!)).toBe("1.5");
+    expect(selectionOf("r", { kind: "symbolic", path: [0] }, { kind: "value" })).toEqual({ regionId: "r", kind: "symbolic", path: [] });
+  });
+});

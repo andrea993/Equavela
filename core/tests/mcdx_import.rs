@@ -814,11 +814,8 @@ fn an_empty_mcdx_header_and_footer_write_no_page_line() {
     assert!(document.page.header.is_empty() && document.page.footer.is_empty());
     assert!(!imported.text.contains("header:"), "{}", imported.text);
     assert!(!imported.text.contains("footer:"), "{}", imported.text);
-    assert!(
-        imported.report.notes.is_empty(),
-        "{:?}",
-        imported.report.notes
-    );
+    let notes = imported.report.notes.iter().map(|note| &note.code);
+    assert_eq!(notes.collect::<Vec<_>>(), ["grid-step-rounded"]);
 }
 
 /// A sum or product whose bound variable is an expression is imported as a
@@ -1178,6 +1175,7 @@ fn display_settings_become_worksheet_settings() {
     let imported = import("displaysettings");
     check_golden("displaysettings", &imported);
     for line in [
+        "grid: {step: 15, show: true}",
         "format.precision: 6",
         "format.trailing-zeros: true",
         "format.radix: hexadecimal",
@@ -1192,6 +1190,11 @@ fn display_settings_become_worksheet_settings() {
     ] {
         assert!(imported.text.contains(line), "{line}\n{}", imported.text);
     }
+    let notes = &imported.report.notes;
+    assert!(
+        notes.iter().any(|n| n.code == "grid-step-rounded"),
+        "{notes:?}"
+    );
     for absent in [
         "format.complex-threshold",
         "format.expand-nested",

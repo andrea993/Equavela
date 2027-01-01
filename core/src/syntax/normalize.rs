@@ -17,6 +17,12 @@
 use super::prec::{ends_in_big_op, fits, Pos};
 use crate::ast::*;
 
+fn normalize_number(number: Option<&mut NumberTail>) {
+    if let Some(unit) = number.and_then(|number| number.unit.as_mut()) {
+        normalize_expr(unit);
+    }
+}
+
 /// Normalizes a region statement in place.
 pub fn normalize_statement(s: &mut Statement) {
     match &mut s.kind {
@@ -25,7 +31,10 @@ pub fn normalize_statement(s: &mut Statement) {
             normalize_expr(rhs);
             match tail {
                 Some(Tail::Eval { unit: Some(u) }) => normalize_expr(u),
-                Some(Tail::Sym { keywords }) => normalize_keywords(keywords),
+                Some(Tail::Sym { keywords, number }) => {
+                    normalize_keywords(keywords);
+                    normalize_number(number.as_mut());
+                }
                 _ => {}
             }
         }
@@ -39,9 +48,14 @@ pub fn normalize_statement(s: &mut Statement) {
                 normalize_expr(u);
             }
         }
-        StatementKind::Symbolic { expr, keywords } => {
+        StatementKind::Symbolic {
+            expr,
+            keywords,
+            number,
+        } => {
             normalize_expr(expr);
             normalize_keywords(keywords);
+            normalize_number(number.as_mut());
         }
         StatementKind::ExprRegion { expr } => normalize_expr(expr),
         StatementKind::Table { grid, .. } => normalize_expr(grid),

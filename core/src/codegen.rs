@@ -37,8 +37,8 @@
 //! the session has the result, then [`symbolic_definition_code`] generates its numeric code.
 
 use crate::ast::{
-    Arg, BranchKind, Expr, ExprKind, Ident, JuliaBlock, Label, Name, Param, Segment, Span,
-    Statement, StatementKind, Stmt, StmtKind, Tail, Target, TargetKind,
+    Arg, BranchKind, Expr, ExprKind, Ident, JuliaBlock, Label, Name, NumberTail, Param, Segment,
+    Span, Statement, StatementKind, Stmt, StmtKind, Tail, Target, TargetKind,
 };
 use crate::fasthash::{HashMap, HashSet};
 use crate::graph::{DependencyGraph, GraphError, Worksheet};
@@ -96,6 +96,9 @@ pub struct GenOptions {
     /// The numeric choices of math regions (solver algorithm and options, derivative method),
     /// keyed by the id of the region in the generated worksheet.
     pub numeric: std::sync::Arc<HashMap<String, std::collections::BTreeMap<String, String>>>,
+    /// The regions that are the y expression of a plot trace, by the id of the region in the
+    /// generated worksheet: their Dirac impulses are values too.
+    pub plot_curves: std::sync::Arc<HashSet<String>>,
 }
 
 /// Where a program statement came from: the id that `eq_locate` attaches to an error.
@@ -157,6 +160,8 @@ pub struct GeneratedRegion {
     /// The name this region defines by a symbolic result (`g(x) := e →`): the session
     /// replaces its placeholder with code generated from the result ([`symbolic_definition_code`]).
     pub symbolic_target: Option<SymbolicTarget>,
+    /// A symbolic evaluation that also shows the number of its result (`e → =`).
+    pub symbolic_number: bool,
     /// A `julia` cell: its output, duration and trace are recorded.
     pub julia_cell: bool,
 }
@@ -664,6 +669,7 @@ pub const BUILTINS: &[(&str, &str)] = &[
     ("Lag", "eq_Lag"),
     ("δ", "eq_δ"),
     ("δ_ℝ", "eq_dirac"),
+    ("impulses", "eq_impulses"),
     ("δ_ℤ", "eq_kronecker0"),
     ("Φ", "eq_Φ"),
     ("ε", "eq_ε"),
@@ -1268,6 +1274,8 @@ pub struct Generator {
     /// The frames of `captures` opened by `whole_operand`, which are not closures.
     whole_frames: Vec<usize>,
     used_ranges: Vec<String>,
+    /// The region being generated is one of `GenOptions::plot_curves`.
+    plot_curve: bool,
     diagnostics: Vec<Diagnostic>,
     statements: Vec<StatementLocation>,
     next_statement: i64,
@@ -3042,7 +3050,7 @@ impl Generator {
         self.frames.pop();
         let statements = statements?;
 
-        let mut lines = Vec::new();
+        let mut lines = vec!["eq_enter()".to_string()];
         for ident in &declared {
             lines.push(format!("local {ident} = nothing"));
         }
@@ -3060,7 +3068,7 @@ impl Generator {
         lines.push(indent(&statements.join("\n")));
         lines.push(indent("return eq_result(__v)"));
         lines.push("catch __e".to_string());
-        lines.push(indent("throw(eq_locate(__e, __s))"));
+        lines.push(indent("rethrow(eq_locate(__e, __s))"));
         lines.push("end".to_string());
         Ok(lines)
     }
@@ -3563,6 +3571,7 @@ impl Generator {
             .unwrap_or_default();
         self.unit_context = false;
         self.used_ranges.clear();
+        self.plot_curve = self.options.plot_curves.contains(id);
         self.frames.clear();
         self.captures.clear();
         self.whole_frames.clear();
@@ -3592,6 +3601,8 @@ impl Generator {
                 let message = julia_string(&error.message);
                 let mut roots = Vec::new();
                 match &statement.kind {
+                    // `K := K =` defines nothing, whatever its evaluation does.
+                    _ if crate::graph::forgotten_name(statement).is_some() => {}
                     StatementKind::Define { target, .. }
                     | StatementKind::GlobalDefine { target, .. } => {
                         target_roots(target, &mut roots)
@@ -3626,6 +3637,7 @@ impl Generator {
             packages: self.region_packages.iter().cloned().collect(),
             display_unit: self.region_display_unit.take(),
             symbolic_target: self.region_symbolic_target.take(),
+            symbolic_number: shows_symbolic_number(statement),
             julia_cell: matches!(statement.kind, StatementKind::Julia { .. }),
         }
     }
@@ -3634,6 +3646,23 @@ impl Generator {
         &mut self,
         statement: &Statement,
     ) -> Result<(String, Option<String>, Vec<String>), CodegenError> {
+        if let Some(name) = crate::graph::forgotten_name(statement) {
+            self.visible.remove(&mangle(name));
+            return match &statement.kind {
+                StatementKind::Define {
+                    rhs,
+                    tail: Some(Tail::Eval { unit }),
+                    ..
+                } => {
+                    let value = self.evaluation(rhs)?;
+                    if let Some(unit) = unit {
+                        self.display_unit(unit)?;
+                    }
+                    Ok((String::new(), Some(value), Vec::new()))
+                }
+                _ => Ok((String::new(), None, Vec::new())),
+            };
+        }
         match &statement.kind {
             StatementKind::Define { target, rhs, tail } => {
                 self.define(target, rhs, tail.as_ref(), statement.span)
@@ -3650,7 +3679,12 @@ impl Generator {
             }
             // Symbolic regions are evaluated by the `symbolic` kernel request,
             // not by generated Julia: there is nothing to run here.
-            StatementKind::Symbolic { .. } => Ok((String::new(), None, Vec::new())),
+            StatementKind::Symbolic { number, .. } => {
+                if let Some(unit) = number.as_ref().and_then(|number| number.unit.as_ref()) {
+                    self.display_unit(unit)?;
+                }
+                Ok((String::new(), None, Vec::new()))
+            }
             StatementKind::ExprRegion { .. } => Ok((String::new(), None, Vec::new())),
             // A table defines through the column definitions it expands to.
             StatementKind::Table { .. } => Ok((String::new(), None, Vec::new())),
@@ -3801,7 +3835,14 @@ impl Generator {
         }
         match ranges.as_slice() {
             [] => Ok(code),
-            [range] => Ok(format!("eq_map_range({range} -> {code}, {range})")),
+            [range] => {
+                let map = if self.plot_curve {
+                    "eq_plot_curve"
+                } else {
+                    "eq_map_range"
+                };
+                Ok(format!("{map}({range} -> {code}, {range})"))
+            }
             _ => Ok(self.unsupported(expr.span, "an expression of several range variables")),
         }
     }
@@ -3997,10 +4038,13 @@ impl Generator {
             }
             self.sheet_assign(target, value, &mut defs, &mut out, &mut defined, is_range)?;
         }
-        if let Some(Tail::Eval { unit: Some(unit) }) = tail {
-            if !symbolic {
-                self.display_unit(unit)?;
-            }
+        match tail {
+            Some(Tail::Eval { unit: Some(unit) })
+            | Some(Tail::Sym {
+                number: Some(NumberTail { unit: Some(unit) }),
+                ..
+            }) => self.display_unit(unit)?,
+            _ => {}
         }
         let value = if shown.is_some() {
             shown
@@ -4424,8 +4468,61 @@ fn odesolve_variable_of(expr: &Expr) -> Option<Name> {
     }
 }
 
-pub fn symbolic_definition_code(target: &SymbolicTarget, result: &Expr) -> String {
+/// The worksheet definitions a symbolic result may name: each name with the identifier of its
+/// value, and whether it is a function.
+pub type SymbolicScope = Vec<(Name, String, bool)>;
+
+/// Whether `statement` shows the number of its symbolic result: a function has none.
+fn shows_symbolic_number(statement: &Statement) -> bool {
+    match &statement.kind {
+        StatementKind::Symbolic { number, .. } => number.is_some(),
+        StatementKind::Define {
+            target,
+            tail: Some(Tail::Sym { number, .. }),
+            ..
+        } => number.is_some() && !matches!(target.kind, TargetKind::FunctionHead { .. }),
+        _ => false,
+    }
+}
+
+/// A generator that reads the names left in a symbolic result from `scope`.
+fn symbolic_generator(scope: &SymbolicScope) -> Generator {
     let mut generator = Generator::default();
+    for (name, ident, function) in scope {
+        generator.visible.insert(
+            mangle(name),
+            WorksheetBinding {
+                ident: ident.clone(),
+                range: false,
+                function: *function,
+            },
+        );
+    }
+    generator
+}
+
+/// The numeric code of a symbolic result, for an evaluation that shows its number.
+pub fn symbolic_number_code(result: &Expr, scope: &SymbolicScope) -> String {
+    match symbolic_generator(scope).definition_value(result) {
+        Ok((code, _)) => code,
+        Err(error) => format!(
+            "eq_error({})",
+            julia_string(&format!(
+                "the symbolic result cannot be evaluated numerically: {}",
+                error.message
+            ))
+        ),
+    }
+}
+
+/// The numeric code of a definition by a symbolic result. A name left in the result is a
+/// parameter, else the definition of `scope`, else a built-in, a constant or undefined.
+pub fn symbolic_definition_code(
+    target: &SymbolicTarget,
+    result: &Expr,
+    scope: &SymbolicScope,
+) -> String {
+    let mut generator = symbolic_generator(scope);
     let ident = &target.ident;
     let generated = match &target.params {
         Some(params) => {

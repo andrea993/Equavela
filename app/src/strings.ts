@@ -417,6 +417,10 @@ export const S = {
     yUnit: "Y-axis unit",
     y2Unit: "Right Y-axis unit",
     labels: "Labels",
+    plotTitleSize: "Plot title size",
+    axisTitleSize: "Axis titles size",
+    axisNumberSize: "Axis numbers size",
+    automaticSize: "Automatic",
     automaticGridSpacing: "Auto",
     badLimit: "The minimum must be less than the maximum",
     /** A limit expression that the calculation could not use. */
@@ -713,6 +717,7 @@ export const S = {
     showInFolder: "Show in folder",
     copyPath: "Copy path",
     moveToNewWindow: "Move to New Window",
+    newWindowFailed: (message: string) => `Could not open a new window: ${message}`,
     moveFailed: (message: string) => `Could not move the worksheet to a new window: ${message}`,
     revealFailed: (message: string) => `Could not open the file manager: ${message}`,
     label: "Open worksheets",
@@ -1238,6 +1243,8 @@ export const S = {
     noTarget: "Select an expression or an empty box to paste into",
     argumentsNeedCall: "Paste a list of arguments into an argument of a function call",
     denied: "The clipboard could not be read here; use Ctrl+V",
+    unreadable: "The clipboard could not be read",
+    copyReplacement: "copy the expression to put in place of the selection first, then choose Substitute",
     writeFailed: "The clipboard could not be written",
     // the region was copied, but not as a picture for other applications.
     pictureNotCopied: (reason?: string) =>

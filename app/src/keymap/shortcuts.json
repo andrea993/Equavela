@@ -43,6 +43,7 @@
   {"key": "k", "ctx": "global", "cmd": "commandPalette", "label": "Ctrl+K"},
   {"key": "y", "ctx": "global", "cmd": "redo", "label": "Ctrl+Y"},
   {"key": "n", "ctx": "global", "cmd": "newDocument", "label": "Ctrl+N"},
+  {"key": "n", "shift": true, "ctx": "global", "cmd": "newWindow", "label": "Ctrl+Shift+N"},
   {"key": "o", "ctx": "global", "cmd": "openDocument", "label": "Ctrl+O"},
   {"key": "s", "ctx": "global", "cmd": "save", "label": "Ctrl+S"},
   {"key": "s", "shift": true, "ctx": "global", "cmd": "saveAs", "label": "Ctrl+Shift+S"},

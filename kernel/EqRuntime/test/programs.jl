@@ -613,6 +613,30 @@ end
     @test value_of_body(0.0) == 10.0
 end
 
+@testset "calls nested too deep" begin
+    # every level catches, as programs do: the error comes while a `catch` still has room
+    function endless(x)
+        eq_enter()
+        try
+            eq_add(endless(x), 1.0)
+        catch e
+            rethrow(eq_locate(e, 7))
+        end
+    end
+    endless_try(x) = eq_try(() -> eq_add(endless_try(x), 1.0), () -> 0.0)
+    nested(n) = (eq_enter(); n <= 0 ? 0.0 : eq_add(nested(n - 1), 1.0))
+    EqRuntime.watch_stack()
+    for _ in 1:3
+        error = try endless(1.0) catch e; e end
+        @test error isa EqError && error.statement == 7
+        @test occursin("too many nested calls", error.message)
+    end
+    @test endless_try(1.0) > 1000   # the deepest call fails, and its handler gives 0
+    @test nested(5000) == 5000.0
+    # another task has its own stack, which is not the watched one
+    @test fetch(@async nested(5000)) == 5000.0
+end
+
 @testset "error location" begin
     e = EqError("m")
     @test e.statement === nothing
@@ -625,6 +649,9 @@ end
     @test not_fn.message == "cannot call a value that is not a function"
     interrupt = InterruptException()
     @test eq_locate(interrupt, 1) === interrupt
+    # the end of the stack passes unchanged, through a method that is already compiled
+    @test eq_locate(StackOverflowError(), 1) isa StackOverflowError
+    @test length(methods(eq_locate)) == 1
     @test occursin("statement 3", sprint(showerror, eq_locate(e, 3)))
     @test !occursin("statement", sprint(showerror, e))
 
@@ -641,7 +668,7 @@ end
             __v = eq_add(x, y)
             return eq_result(__v)
         catch __e
-            throw(eq_locate(__e, __s))
+            rethrow(eq_locate(__e, __s))
         end
     end
     @test located(1.0) == 3.0
@@ -663,11 +690,11 @@ end
                     __s = 1
                     eq_error("inner")
                 catch __e
-                    throw(eq_locate(__e, __s))
+                    rethrow(eq_locate(__e, __s))
                 end
             end)()
         catch __e
-            throw(eq_locate(__e, __s))
+            rethrow(eq_locate(__e, __s))
         end
     end
     err = try

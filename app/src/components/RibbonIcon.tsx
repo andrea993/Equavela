@@ -1,5 +1,6 @@
 // Line drawings for the ribbon. Mathematical notation still uses its own glyphs.
 const drawings = {
+  newWindow: "M2.5 3.5h11v9h-11z M2.5 6h11 M6.5 12.5v4h11v-9h-4 M12 10.5v4 M10 12.5h4",
   newSheet: "M4 2.5h8l4 4v11H4z M12 2.5v4h4 M7 12h6 M10 9v6",
   openSheet: "M4 2.5h8l4 4V9 M4 2.5v7 M12 2.5v4h4 M2.5 10.5h15l-2 7h-11z",
   saveSheet: "M5 3h10v5 M5 3v5 M3 10v7h14v-7 M10 7v7 M7.5 11.5 10 14l2.5-2.5",

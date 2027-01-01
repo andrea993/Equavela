@@ -362,7 +362,11 @@ impl<'s> Parser<'s> {
         }
         let kind = match self.tail()? {
             Some(Tail::Eval { unit }) => StatementKind::Evaluate { expr, unit },
-            Some(Tail::Sym { keywords }) => StatementKind::Symbolic { expr, keywords },
+            Some(Tail::Sym { keywords, number }) => StatementKind::Symbolic {
+                expr,
+                keywords,
+                number,
+            },
             None => StatementKind::ExprRegion { expr },
         };
         Ok(Statement::new(kind, self.span_from(start)))
@@ -389,15 +393,7 @@ impl<'s> Parser<'s> {
     fn tail(&mut self) -> PResult<Option<Tail>> {
         match self.peek().tok {
             Tok::Equals => {
-                self.bump();
-                let unit = if self.eat(&Tok::Ellipsis) {
-                    if matches!(self.peek().tok, Tok::Eof | Tok::Newline(_)) {
-                        return Err(self.err_expected(&["a unit after `…`"]));
-                    }
-                    Some(self.expression()?)
-                } else {
-                    None
-                };
+                let unit = self.number_tail()?;
                 Ok(Some(Tail::Eval { unit }))
             }
             Tok::Arrow => {
@@ -421,10 +417,28 @@ impl<'s> Parser<'s> {
                         span: self.span_from(start),
                     });
                 }
-                Ok(Some(Tail::Sym { keywords }))
+                let number = if self.at(&Tok::Equals) {
+                    let unit = self.number_tail()?;
+                    Some(NumberTail { unit })
+                } else {
+                    None
+                };
+                Ok(Some(Tail::Sym { keywords, number }))
             }
             _ => Ok(None),
         }
+    }
+
+    /// `=` with its optional unit, `= … m/s`.
+    fn number_tail(&mut self) -> PResult<Option<Expr>> {
+        self.bump(); // `=`
+        if !self.eat(&Tok::Ellipsis) {
+            return Ok(None);
+        }
+        if matches!(self.peek().tok, Tok::Eof | Tok::Newline(_)) {
+            return Err(self.err_expected(&["a unit after `…`"]));
+        }
+        Ok(Some(self.expression()?))
     }
 
     fn ident(&mut self, what: &str) -> PResult<Ident> {

@@ -1,5 +1,5 @@
 use super::*;
-use crate::ast::{Expr, ExprKind, Name, Statement, StatementKind};
+use crate::ast::{Expr, ExprKind, Ident, KeywordGroup, Name, Statement, StatementKind};
 use crate::symbolic::{region_request, SymbolicKeyword, SymbolicOperation};
 use serde::Deserialize;
 
@@ -14,6 +14,7 @@ pub enum FastSymbolicOperation {
     Integrate,
     PartialFractions,
     Solve,
+    Substitute,
     Float,
     Combine,
     Rectangular,
@@ -40,6 +41,9 @@ pub struct FastSymbolicInput {
     pub operation: FastSymbolicOperation,
     pub variable: Option<Name>,
     pub collect_expression: Option<Expr>,
+    /// What Substitute replaces, and what it puts in its place.
+    #[serde(default)]
+    pub substitution: Option<(Expr, Expr)>,
     pub worksheet_variables: bool,
 }
 
@@ -110,6 +114,22 @@ impl WorksheetSession {
                 }
                 keyword("worksheet_solve_for", Some(variable()?))
             }
+            Fast::Substitute => {
+                let (target, replacement) = input
+                    .substitution
+                    .clone()
+                    .ok_or("Substitute needs a selection and its replacement")?;
+                SymbolicRequest::new(
+                    expr.clone(),
+                    vec![SymbolicKeyword {
+                        keyword: "worksheet_substitute".into(),
+                        args: vec![Expr::synth(ExprKind::Eq {
+                            left: Box::new(target),
+                            right: Box::new(replacement),
+                        })],
+                    }],
+                )
+            }
             Fast::Float => SymbolicOperation::Float { digits: None }.request(expr),
             Fast::Combine => keyword("combine", None),
             Fast::Rectangular => keyword("rectangular", None),
@@ -170,7 +190,16 @@ impl WorksheetSession {
         source.enabled = true;
         source.statement = Arc::new(Statement::synth(StatementKind::Symbolic {
             expr: request.expr.clone(),
-            keywords: Vec::new(),
+            // The replacement reads the worksheet too.
+            keywords: match input.operation {
+                Fast::Substitute => vec![KeywordGroup {
+                    keyword: Ident::new(Name::plain("substitute")),
+                    args: request.keywords[0].args.clone(),
+                    span: Default::default(),
+                }],
+                _ => Vec::new(),
+            },
+            number: None,
         }));
         let region = Arc::new(DocumentRegion::Math(Box::new(source)));
         if let Some(index) = shadow.regions.iter().position(|r| r.id() == id) {

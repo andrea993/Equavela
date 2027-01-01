@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   barWidth,
   buildFigure,
+  ARROW_HEAD_PT,
   ERROR_CAP_PT,
   axisLimits,
   axisRange,
@@ -12,6 +13,8 @@ import {
   MARGIN,
   plotBands,
   plotMargin,
+  referenceLineColor,
+  referenceLineShapes,
   reduceForPrint,
   renderMode,
   SVG_POINT_LIMIT,
@@ -268,6 +271,47 @@ describe("trace types: lines, stems, bars, steps and error bars", () => {
     expect(decodePlotFrame(encodePlotFrame(frame())).traces[0]).not.toHaveProperty("y_end");
   });
 
+  const impulseFrame = (impulses = [{ x: 1, weight: 2 }, { x: 2.5, weight: -3 }]) =>
+    frame([{ ...makeTrace("trace-1", [0, 1, 2, 3], [0, 1, 1, 1]), impulses }]);
+
+  it("draws a Dirac impulse as an arrow from zero to its weight, over the curve", () => {
+    for (const type of ["lines", "stems", "bars", "steps"] as const) {
+      const plot = kind(type);
+      plot.traces[0].line = { style: "dash", width: 2, color: "#123ABC" };
+      const figure = drawn(plot, false, impulseFrame());
+      expect(figure.data).toHaveLength(2);
+      const arrow = figure.data[1];
+      expect(x(arrow)).toEqual([1, 1, null, 2.5, 2.5, null]);
+      expect(y(arrow)).toEqual([0, 2, null, 0, -3, null]);
+      expect(arrow).toMatchObject({ type: "scatter", yaxis: "y", line: { color: "#123ABC", dash: "solid", width: 2 * 4 / 3 } });
+      // The head points along the line, has its size in points and no outline, and its tip is the weight.
+      const head = ARROW_HEAD_PT * 4 / 3;
+      expect(arrow.marker).toEqual({
+        symbol: "arrow", angleref: "previous", size: [0, head, 0, 0, head, 0], color: "#123ABC", opacity: 1, line: { width: 0 },
+      });
+      // A click on an arrow selects its trace.
+      expect(figure.owners[1]).toEqual({ layer: "scatterlayer", traceId: "trace-1" });
+      expect(drawn(plot, true, impulseFrame()).data).toEqual(figure.data);
+    }
+    expect(drawn(kind("lines")).data).toHaveLength(1);
+  });
+
+  it("leaves out an arrow that a logarithmic axis cannot show, and starts the others at its bottom", () => {
+    const plot = kind("lines");
+    plot.axes.y.scale = "log10";
+    const arrow = drawn(plot, false, impulseFrame()).data[1];
+    expect(x(arrow)).toEqual([1, 1, null]);
+    expect(y(arrow)).toEqual([1, 2, null]);
+    plot.axes.x.scale = "log10";
+    expect(drawn(plot, false, impulseFrame([{ x: 0, weight: 1 }])).data).toHaveLength(1);
+  });
+
+  it("carries the impulses in the frame", () => {
+    const decoded = decodePlotFrame(encodePlotFrame(impulseFrame()));
+    expect(decoded.traces[0].impulses).toEqual([{ x: 1, weight: 2 }, { x: 2.5, weight: -3 }]);
+    expect(decodePlotFrame(encodePlotFrame(frame())).traces[0]).not.toHaveProperty("impulses");
+  });
+
   it("draws every type the same on screen and in print (WYSIWYG)", () => {
     for (const type of ["lines", "stems", "bars", "steps"] as const) {
       const plot = kind(type);
@@ -308,6 +352,19 @@ describe("trace types: lines, stems, bars, steps and error bars", () => {
 });
 
 describe("fixed XY reference lines", () => {
+  it("draws a line without a colour in the colour its legend entry and its picker show", () => {
+    const plot = spec();
+    plot.reference_lines = [
+      { id: "v", axis: "x", value: 1 },
+      { id: "h", axis: "y", value: 2, show_in_legend: true },
+    ];
+    const decoded = { ...decodePlotFrame(encodePlotFrame(frame())), reference_lines: [{ id: "v", axis: "x" as const, value: 1 }, { id: "h", axis: "y" as const, value: 2 }] };
+    const drawn = referenceLineShapes(plot, decoded).map((shape) => (shape.line as { color: string }).color);
+    expect(drawn).toEqual([referenceLineColor(plot, "v"), referenceLineColor(plot, "h")]);
+    expect(legendEntries(plot, decoded).find((entry) => entry.referenceLineId === "h")?.color).toBe(drawn[1]);
+    expect(drawn[0]).not.toBe(drawn[1]);
+  });
+
   it("draws data-anchored lines across the paper area, with styles and legend entries, on screen and print", () => {
     const plot = spec();
     plot.reference_lines = [

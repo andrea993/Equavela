@@ -63,6 +63,7 @@ const WINDOW_COMMANDS: ReadonlyArray<[string, string, string]> = [
   ["codeMoveLineDown", "Code: Move line down", "text file editor reorder julia"],
   ["fileReveal", "Code: Show file in folder", "text image file explorer reveal"],
   ["newDocument", "New worksheet", "file create"],
+  ["newWindow", "New window", "file create open second another window side by side"],
   ["newFromTemplate", "New from template…", "file create template eqvt"],
   ["openDocument", "Open worksheet", "file load"],
   ["save", "Save worksheet", "file write store"],

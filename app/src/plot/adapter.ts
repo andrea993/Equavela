@@ -61,9 +61,45 @@ export type PlotVerticalExpansion = { overhang: number; top: number; bottom: num
 
 export const NO_VERTICAL_EXPANSION: PlotVerticalExpansion = { overhang: 0, top: 0, bottom: 0 };
 
+/** The size of the axis titles, units and numbers of a plot that stores none, CSS px. */
+export const PLOT_TEXT_PX = 11;
+
+/** The size of the plot title of a plot that stores none, CSS px. */
+const PLOT_TITLE_PX = 16;
+
+/** The drawn size of the plot title, CSS px. */
+export const plotTitlePx = (spec: PlotSpec): number =>
+  spec.title_font_size != null ? ptToPx(spec.title_font_size) : PLOT_TITLE_PX;
+
+/** The drawn size of the axis titles and units, CSS px. */
+export const axisTitlePx = (spec: PlotSpec): number =>
+  spec.axis_title_font_size != null ? ptToPx(spec.axis_title_font_size) : PLOT_TEXT_PX;
+
+/** The drawn size of the numbers along the axes, CSS px. */
+export const tickPx = (spec: PlotSpec): number =>
+  spec.tick_font_size != null ? ptToPx(spec.tick_font_size) : PLOT_TEXT_PX;
+
 /**
- * Room one title band takes, CSS px: one line of the label font at the fixed plot text size
- * . A band exists only while its fields hold text, so a plot without titles and
+ * Room the axis numbers need beyond the base margins, CSS px: the margins hold numbers of the
+ * default size. Smaller numbers give room back on the left and at the bottom only, where the
+ * margin keeps a gap for them.
+ */
+function tickRoom(spec: PlotSpec): { l: number; r: number; t: number; b: number } {
+  const px = tickPx(spec);
+  const scale = px / PLOT_TEXT_PX - 1;
+  const right = usesRightAxis(spec) ? Y_COLUMN.gap : NO_RIGHT_AXIS_MARGIN;
+  return {
+    l: Math.round(Y_COLUMN.gap * scale),
+    r: Math.max(0, Math.round(right * scale)),
+    // Half of the top number overhangs the plot area.
+    t: Math.max(0, Math.ceil(px * 0.7) - MARGIN.t),
+    b: Math.round((px - PLOT_TEXT_PX) * 1.3),
+  };
+}
+
+/**
+ * Room one title band takes, CSS px: one line of its font at the default size; the
+ * band grows and shrinks with a stored size. A band exists only while its fields hold text, so a plot without titles and
  * units keeps the margins above.
  */
 export const TITLE_BAND = 18;
@@ -72,8 +108,10 @@ export const TITLE_BAND = 18;
 export type PlotMargin = { l: number; r: number; t: number; b: number };
 
 /** Whether a band is drawn for one axis: it holds text, or the axis carries a unit. */
-const axisBand = (axis: { title?: string; unit?: string | null } | undefined): number =>
-  axis && ((axis.title ?? "").trim() !== "" || (axis.unit ?? "").trim() !== "") ? TITLE_BAND : 0;
+const axisBand = (spec: PlotSpec, axis: { title?: string; unit?: string | null } | undefined): number =>
+  axis && ((axis.title ?? "").trim() !== "" || (axis.unit ?? "").trim() !== "")
+    ? Math.round((TITLE_BAND * axisTitlePx(spec)) / PLOT_TEXT_PX)
+    : 0;
 
 /** The four title bands of one plot, in CSS px: 0 when the band holds no text. */
 export type PlotBands = { plot: number; x: number; y: number; y2: number };
@@ -90,11 +128,11 @@ export const NO_TEXT_WIDTHS: PlotTextWidths = { y: 0, y2: 0, x: 0 };
 /** The title bands of one plot: only the fields that hold text take room. */
 export function plotBands(spec: PlotSpec): PlotBands {
   return {
-    plot: (spec.title ?? "").trim() === "" ? 0 : TITLE_BAND,
-    x: axisBand(spec.axes.x),
-    y: axisBand(spec.axes.y),
+    plot: (spec.title ?? "").trim() === "" ? 0 : Math.round((TITLE_BAND * plotTitlePx(spec)) / PLOT_TITLE_PX),
+    x: axisBand(spec, spec.axes.x),
+    y: axisBand(spec, spec.axes.y),
     // The right y axis has its own title and unit: an unused or unset one draws no band.
-    y2: usesRightAxis(spec) ? axisBand(spec.axes.y2) : 0,
+    y2: usesRightAxis(spec) ? axisBand(spec, spec.axes.y2) : 0,
   };
 }
 
@@ -109,6 +147,7 @@ export function plotMargin(
   extraY: { top?: number; bottom?: number } = NO_VERTICAL_EXPANSION,
 ): PlotMargin {
   const bands = plotBands(spec);
+  const ticks = tickRoom(spec);
   const hideY = Boolean(spec.axes.y.hide_expressions);
   const hideX = Boolean(spec.axes.x.hide_expressions);
   // the left column keeps the width its widest placeholder needs, and the plot area shifts
@@ -117,10 +156,10 @@ export function plotMargin(
   const y2 = Math.max(Y2_COLUMN.width, widths.y2);
   const bottomBase = hideX ? MARGIN.b - X_ROW.height : MARGIN.b + Math.max(0, widths.x - X_ROW.height);
   return {
-    l: bands.y + Y_COLUMN.left + y + Y_COLUMN.gap,
-    r: usesRightAxis(spec) ? bands.y2 + Y2_COLUMN.right + y2 + Y2_COLUMN.gap : NO_RIGHT_AXIS_MARGIN,
-    t: MARGIN.t + bands.plot + (extraY.top ?? 0),
-    b: bottomBase + bands.x + (extraY.bottom ?? 0),
+    l: bands.y + Y_COLUMN.left + y + Y_COLUMN.gap + ticks.l,
+    r: (usesRightAxis(spec) ? bands.y2 + Y2_COLUMN.right + y2 + Y2_COLUMN.gap : NO_RIGHT_AXIS_MARGIN) + ticks.r,
+    t: MARGIN.t + bands.plot + ticks.t + (extraY.top ?? 0),
+    b: bottomBase + bands.x + ticks.b + (extraY.bottom ?? 0),
   };
 }
 
@@ -152,8 +191,10 @@ export function fitTextWidths(
   widths: PlotTextWidths,
 ): PlotTextWidths {
   const bands = plotBands(spec);
+  const ticks = tickRoom(spec);
   const right = usesRightAxis(spec);
-  let room = Math.max(0, widthPx - (MARGIN.l + bands.y) - (right ? MARGIN.r + bands.y2 : NO_RIGHT_AXIS_MARGIN) - MIN_PLOT_AREA);
+  const base = MARGIN.l + bands.y + ticks.l + (right ? MARGIN.r + bands.y2 : NO_RIGHT_AXIS_MARGIN) + ticks.r;
+  let room = Math.max(0, widthPx - base - MIN_PLOT_AREA);
   const fit = (wanted: number, base: number): number => {
     const extra = Math.min(Math.max(0, wanted - base), room);
     room -= extra;
@@ -392,12 +433,18 @@ export function legendEntries(spec: PlotSpec, frame: PlotFrame | null): LegendEn
       entries.push({
         referenceLineId: line.id,
         label: custom ? { kind: "text", text: custom } : { kind: "math", text: `${line.axis} = ${value}` },
-        color: line.line?.color ?? PALETTE[(spec.traces.length + entries.length) % PALETTE.length],
+        color: referenceLineColor(spec, line.id),
         dash: (line.line?.style ?? "solid") as TraceSample["dash"],
       });
     }
   }
   return entries;
+}
+
+/** The colour a reference line is drawn in: its own, or the one after the colours of the traces. */
+export function referenceLineColor(spec: PlotSpec, id: string): string {
+  const index = (spec.reference_lines ?? []).findIndex((line) => line.id === id);
+  return spec.reference_lines?.[index]?.line?.color ?? PALETTE[(spec.traces.length + Math.max(index, 0)) % PALETTE.length];
 }
 
 const plotlyDash = (style: string | undefined): string => ({ dash: "dash", dot: "dot", dashdot: "dashdot" }[style ?? ""] ?? "solid");
@@ -430,7 +477,7 @@ export function referenceLineShapes(spec: PlotSpec, frame: PlotFrame | null, ran
   return (frame.reference_lines ?? []).flatMap((item) => {
     const line = spec.reference_lines?.find((candidate) => candidate.id === item.id);
     if (!line || !resolved.has(item.id)) return [];
-    const color = line.line?.color ?? PALETTE[(spec.traces.length + (spec.reference_lines?.indexOf(line) ?? 0)) % PALETTE.length];
+    const color = referenceLineColor(spec, line.id);
     const at = fraction(item.axis, item.value);
     return [{
       type: "line",
@@ -468,6 +515,16 @@ export const BAR_FILL = 0.8;
 
 /** The width of the cap at each end of an error bar, points: fixed, whatever the zoom or the scale. */
 export const ERROR_CAP_PT = 6;
+
+/** The size of the head of an impulse arrow, points: fixed, whatever the zoom or the scale. */
+export const ARROW_HEAD_PT = 9;
+
+/** The y values a trace draws: of an error trace both ends, of a curve the heights of its arrows too. */
+const drawnY = (trace: TraceFrame): Float64Array[] => [
+  trace.y,
+  ...(trace.y_end ? [trace.y_end] : []),
+  ...(trace.impulses ? [Float64Array.of(0, ...trace.impulses.map((impulse) => impulse.weight))] : []),
+];
 
 /**
  * The width of the bars of one trace: 0.8 of the smallest spacing between neighbouring x values,
@@ -530,8 +587,8 @@ export function plotlyTraces(
         const assignment = spec.traces.find((item) => item.id === baseTraceId(trace.id))?.y_axis;
         return which === "y2" ? assignment === "right" : assignment !== "right";
       })
-      .flatMap((trace) => (trace.y_end ? [trace.y, trace.y_end] : [trace.y]));
-  return traces.flatMap((trace, index) => {
+      .flatMap(drawnY);
+  const curve = (trace: TraceFrame, index: number): PlotlyTrace[] => {
     const baseId = baseTraceId(trace.id);
     const traceSpec = spec.traces.find((item) => item.id === baseId);
     const presentation = traceSpec?.presentation ?? "line";
@@ -737,7 +794,48 @@ export function plotlyTraces(
         },
       },
     ];
-  });
+  };
+  /** One arrow per Dirac impulse, from the base of the plot to the weight, over the curve. */
+  const arrows = (trace: TraceFrame, index: number): PlotlyTrace[] => {
+    const traceId = baseTraceId(trace.id);
+    const traceSpec = spec.traces.find((item) => item.id === traceId);
+    const assignment = traceSpec?.y_axis === "right" ? "y2" : "y";
+    const yLog = spec.axes[assignment]?.scale === "log10";
+    const xLog = spec.axes.x.scale === "log10";
+    const shown = (trace.impulses ?? []).filter(({ x, weight }) => (!xLog || x > 0) && (!yLog || weight > 0));
+    if (shown.length === 0) return [];
+    const base = traceBase(frame, assignment, spec.axes[assignment]?.scale ?? "linear", onAxis(assignment));
+    const style = traceStyle(spec, trace.id, index);
+    const selected = !printing && (selectedTraceId === trace.id || selectedTraceId === traceId);
+    const color = traceSpec?.presentation === "markers" ? style.markerColor : style.lineColor;
+    return [
+      {
+        layer: "scatterlayer",
+        traceId,
+        data: {
+          type: "scatter",
+          mode: "lines+markers",
+          x: shown.flatMap(({ x }) => [x, x, null]),
+          y: shown.flatMap(({ weight }) => [base, weight, null]),
+          yaxis: assignment,
+          connectgaps: false,
+          // The line stops under the head, whose tip is the weight.
+          line: { color, width: ptToPx(selected ? style.lineWidth + 1.5 : style.lineWidth), dash: "solid", backoff: "auto" },
+          marker: {
+            symbol: "arrow",
+            angleref: "previous",
+            size: shown.flatMap(() => [0, ptToPx(ARROW_HEAD_PT), 0]),
+            color,
+            // Markers of different sizes get a white outline and transparency by default.
+            opacity: 1,
+            line: { width: 0 },
+          },
+          hoverinfo: "skip",
+        },
+      },
+    ];
+  };
+  return traces.flatMap((trace, index) => [...curve(trace, index), ...arrows(trace, index)]);
 }
 
 /**
@@ -774,7 +872,7 @@ export function buildFigure(
   /** The range an axis draws with because its limits are stored; `undefined` is autorange. */
   const storedRange = (which: "x" | "y" | "y2") => {
     const settings = settingsOf(which);
-    return axisRange(axisLimits(frame, which), settings.scale, tracesOf(which).map((t) => t[which === "y2" ? "y" : which]));
+    return axisRange(axisLimits(frame, which), settings.scale, tracesOf(which).flatMap((t) => (which === "x" ? [t.x] : drawnY(t))));
   };
   /**
    * The range an axis is showing: the stored limits, else the range the last draw settled
@@ -833,7 +931,7 @@ export function buildFigure(
       // plain text labels and a click on it would toggle the trace.
       showlegend: false,
       shapes: referenceLineShapes(spec, frame, ranges),
-      font: { family: "Noto Sans, sans-serif", size: 11, color: "#1d2330" },
+      font: { family: "Noto Sans, sans-serif", size: tickPx(spec), color: "#1d2330" },
       // Plotly preserves user-driven axis ranges across react() calls (including region resizes
       // and the screen/print transition) while this key stays stable. Print uses the same view.
       // The resolved limits are part of it: a limit that changes value re-ranges the axis even

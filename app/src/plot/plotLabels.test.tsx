@@ -8,9 +8,9 @@ import { describe, expect, it, vi } from "vitest";
 import { toEditing, type Node } from "../editor/tree";
 import type { PlotAxis, PlotSpec } from "../equavelaApi";
 import { enterPrint, leavePrint } from "../print/printMode";
-import { BASE_MARGIN, MARGIN, NO_RIGHT_AXIS_MARGIN, plotBands, plotMargin, TITLE_BAND } from "./adapter";
+import { BASE_MARGIN, buildFigure, fitTextWidths, MARGIN, NO_RIGHT_AXIS_MARGIN, plotBands, plotMargin, TITLE_BAND } from "./adapter";
 import { makeTrace, type PlotFrame } from "./frame";
-import { setAxisTitle, setAxisUnit, setPlotTitle } from "./edit";
+import { setAxisTitle, setAxisUnit, setPlotFontSize, setPlotTitle } from "./edit";
 
 vi.mock("./plotlyBundle", () => ({ default: { react: vi.fn(async () => undefined), purge: vi.fn() } }));
 
@@ -164,6 +164,12 @@ describe("the bands of a plot title and of the axis titles", () => {
     expect(band.textContent?.replace(/\s/g, "")).toBe("Speedm/s");
     // The unit sits between the drawn parentheses of math, not between text parentheses.
     expect(band.querySelectorAll(".unit-fence.paren > .fence-side")).toHaveLength(2);
+    // The line is laid out horizontally and turned as a whole: it is as long as the plot area.
+    const line = band.querySelector<HTMLElement>(".plot-label-line")!;
+    const margin = plotMargin(plot);
+    const height = container.querySelector<HTMLElement>(".plot-region")!.style.height;
+    expect(line.style.width).toBe(`${parseFloat(height) - margin.t - margin.b}px`);
+    expect(line.style.height).toBe(band.style.width);
     // Its title, the literal text, is not math.
     expect(band.querySelector(".axis-title")?.querySelector(".math")).toBeNull();
   });
@@ -328,5 +334,72 @@ describe("a unit the calculation could not use", () => {
     expect(note.textContent).toContain("Y-axis unit");
     // The data and the traces are untouched: only the note is added.
     expect(container.querySelector(".plot-region")).not.toBeNull();
+  });
+});
+
+describe("the size of the axis titles and numbers", () => {
+  const titled = (fields: Partial<PlotSpec> = {}) =>
+    spec({ title: "Run", axes: { x: axis({ title: "Time" }), y: axis({ title: "Speed", unit: "m/s" }) }, ...fields });
+
+  it("keeps today's margins and font when no size is stored", () => {
+    expect(plotMargin(titled({ axis_title_font_size: 8.25, tick_font_size: 8.25 }))).toEqual(plotMargin(titled()));
+    expect(buildFigure(titled(), frame, { width: 480, height: 300 }, false).layout.font).toMatchObject({ size: 11 });
+  });
+
+  it("grows the bands of the axis titles and not the band of the plot title", async () => {
+    // 16.5 pt is 22 CSS px, twice the default.
+    const plot = titled({ axis_title_font_size: 16.5 });
+    expect(plotBands(plot)).toEqual({ plot: TITLE_BAND, x: 2 * TITLE_BAND, y: 2 * TITLE_BAND, y2: 0 });
+    expect(plotMargin(plot).l).toBe(plotMargin(titled()).l + TITLE_BAND);
+    expect(plotMargin(plot).b).toBe(plotMargin(titled()).b + TITLE_BAND);
+    const { container } = renderPlot(plot, env({ saved: [], selectRegion: [] }));
+    await waitFor(() => expect(bands(container)).toHaveLength(3));
+    const [title, x, y] = bands(container);
+    expect(title.style.height).toBe(`${TITLE_BAND}px`);
+    expect(title.style.getPropertyValue("--axis-title-fs")).toBe("");
+    expect(x.style.height).toBe(`${2 * TITLE_BAND}px`);
+    expect(y.style.width).toBe(`${2 * TITLE_BAND}px`);
+    expect(x.style.getPropertyValue("--axis-title-fs")).toBe("22px");
+    expect(y.style.getPropertyValue("--axis-title-fs")).toBe("22px");
+  });
+
+  it("grows the band of the plot title alone with its size", async () => {
+    // 24 pt is 32 CSS px, twice the default.
+    const plot = titled({ title_font_size: 24 });
+    expect(plotBands(plot)).toEqual({ plot: 2 * TITLE_BAND, x: TITLE_BAND, y: TITLE_BAND, y2: 0 });
+    expect(plotMargin(plot).t).toBe(plotMargin(titled()).t + TITLE_BAND);
+    const { container } = renderPlot(plot, env({ saved: [], selectRegion: [] }));
+    await waitFor(() => expect(bands(container)).toHaveLength(3));
+    expect(bands(container)[0].style.height).toBe(`${2 * TITLE_BAND}px`);
+    expect(bands(container)[0].style.fontSize).toBe("32px");
+    // A plot title without text takes no room, whatever its size.
+    expect(plotBands(spec({ title_font_size: 24 })).plot).toBe(0);
+  });
+
+  it("draws the numbers at their size and gives them room on every side", () => {
+    const plot = titled({ tick_font_size: 24 });
+    const figure = buildFigure(plot, frame, { width: 480, height: 300 }, true);
+    expect(figure.layout.font).toMatchObject({ size: 32 });
+    expect(figure.layout.margin).toEqual(plotMargin(plot));
+    const base = plotMargin(titled());
+    const large = plotMargin(plot);
+    for (const side of ["l", "r", "t", "b"] as const) expect(large[side]).toBeGreaterThan(base[side]);
+    // Smaller numbers never make the right or the top margin smaller.
+    const small = plotMargin(titled({ tick_font_size: 6 }));
+    expect([small.r, small.t]).toEqual([base.r, base.t]);
+    expect(small.l).toBeLessThan(base.l);
+  });
+
+  it("keeps the smallest plot area beside wide expressions", () => {
+    const plot = titled({ tick_font_size: 24, axis_title_font_size: 24 });
+    const margin = plotMargin(plot, fitTextWidths(plot, 480, { y: 1000, y2: 0, x: 0 }));
+    expect(480 - margin.l - margin.r).toBe(48);
+  });
+
+  it("stores each size, and Automatic removes it", () => {
+    const sized = setPlotFontSize(spec(), "tick_font_size", 14);
+    expect(sized.tick_font_size).toBe(14);
+    expect(setPlotFontSize(spec(), "axis_title_font_size", 100).axis_title_font_size).toBe(36);
+    expect(setPlotFontSize(sized, "tick_font_size", null)).toEqual(spec());
   });
 });

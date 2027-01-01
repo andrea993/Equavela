@@ -217,3 +217,49 @@ describe("inline math of a text region that is open in the editor", () => {
     expect(shown(container)).toBeUndefined();
   });
 });
+
+describe("an arrow followed by an equal sign", () => {
+  const region: ViewRegion = {
+    id: "s1",
+    page: 1,
+    x: 54,
+    y: 72,
+    enabled: true,
+    kind: "math",
+    text: "a → =",
+    statement: { type: "Symbolic", expr: { type: "Ident", name: name("a") }, keywords: [], number: { unit: null } },
+  } as never;
+  const key: RegionKey = { document: "/demo/demo.eqv", region_id: "s1", instance: 0 };
+  const draw = (value: object) =>
+    render(
+      <RegionEditContext.Provider value={createRegionEditStore()}>
+        <RegionView
+          region={region}
+          setup={SETUP}
+          left={0}
+          top={0}
+          dragOffset={null}
+          selected={false}
+          entry={{ key, state: "value", value: { type: "symbolic", expr: { type: "Num", text: "3" }, text: "3", ...value } } as never}
+          inlineEntries={NO_ENTRIES}
+          format={formatFromSettings()}
+          diagnostics={[]}
+          onPointerDown={noop}
+          onSize={noop}
+        />
+      </RegionEditContext.Provider>,
+    ).container;
+
+  it("draws the formula and then its number", () => {
+    const container = draw({ number: { type: "real", value: 1.5 } });
+    const results = [...container.querySelectorAll(".result")];
+    expect(results.map((r) => r.textContent)).toEqual(["3", "1.5"]);
+    expect(container.querySelector(".op.evaluate")).not.toBeNull();
+  });
+
+  it("keeps the formula when it has no number, and says why", () => {
+    const container = draw({ number_error: "q is undefined" });
+    expect(container.querySelector(".result")?.textContent).toBe("3");
+    expect(container.querySelector('[data-testid="number-error"]')?.getAttribute("title")).toBe("q is undefined");
+  });
+});

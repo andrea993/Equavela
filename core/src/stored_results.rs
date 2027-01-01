@@ -115,6 +115,10 @@ pub fn results_path(worksheet: &Path, project: Option<&Path>) -> PathBuf {
     }
 }
 
+fn relative_document(document: &DocumentId, root: &DocumentId) -> DocumentId {
+    DocumentId::new(&document.relative_to(root)).unwrap_or_else(|_| document.clone())
+}
+
 /// The bytes of a results file holding `results` of the worksheet `root`. The document of each key
 /// is written relative to the worksheet's folder, so the results still match when the worksheet and
 /// its includes are moved, copied or opened through another spelling of their path. The state table
@@ -153,7 +157,13 @@ pub fn encode(results: &StoredResults, root: &DocumentId) -> Vec<u8> {
                     value_ref: None,
                 },
             },
-            error => error.clone(),
+            StoredState::Error { failure } => {
+                let mut failure = failure.clone();
+                if let Some(blocker) = &mut failure.blocked_by {
+                    blocker.document = relative_document(&blocker.document, root);
+                }
+                StoredState::Error { failure }
+            }
         };
         let restore = entry.restore.as_ref().and_then(|restore| {
             let bindings = restore
@@ -170,8 +180,7 @@ pub fn encode(results: &StoredResults, root: &DocumentId) -> Vec<u8> {
             state,
             restore,
             key: RegionKey {
-                document: DocumentId::new(&entry.key.document.relative_to(root))
-                    .unwrap_or_else(|_| entry.key.document.clone()),
+                document: relative_document(&entry.key.document, root),
                 ..entry.key.clone()
             },
             ..entry.clone()
@@ -269,6 +278,14 @@ pub fn decode(bytes: &[u8], root: &DocumentId) -> Result<StoredResults, String> 
                     display_unit,
                     value_ref: None,
                 },
+                StoredState::Error { mut failure } => {
+                    if let Some(blocker) = &mut failure.blocked_by {
+                        blocker.document = root
+                            .resolve(blocker.document.as_str())
+                            .map_err(|error| error.to_string())?;
+                    }
+                    StoredState::Error { failure }
+                }
                 other => other,
             };
             let restore = entry.restore.filter(|restore| {
@@ -804,6 +821,17 @@ mod tests {
             },
             ..entry("r", value.clone())
         };
+        // An error that names the region it depends on, in the include.
+        let failure = RegionFailure {
+            kind: FailureKind::Blocked,
+            message: "depends on r".into(),
+            span: None,
+            blocked_by: Some(at("E:/Users/me/project/lib/x.eqv").key),
+            julia_type: None,
+            package: None,
+        };
+        let mut blocked = at("E:/Users/me/project/worksheets/notes.eqv");
+        blocked.state = StoredState::Error { failure };
         // The worksheet and an include beside it in another folder: the file names them relatively.
         let original = DocumentId::new("E:/Users/me/project/worksheets/notes.eqv").unwrap();
         let bytes = encode(
@@ -811,6 +839,7 @@ mod tests {
                 entries: vec![
                     at("E:/Users/me/project/worksheets/notes.eqv"),
                     at("E:/Users/me/project/lib/x.eqv"),
+                    blocked,
                 ],
                 state: Vec::new(),
             },
@@ -826,6 +855,12 @@ mod tests {
             "/home/me/copy/worksheets/notes.eqv"
         );
         assert_eq!(read[1].key.document.as_str(), "/home/me/copy/lib/x.eqv");
+        assert!(
+            matches!(&read[2].state, StoredState::Error { failure }
+                if failure.blocked_by.as_ref() == Some(&read[1].key)),
+            "{:?}",
+            read[2].state
+        );
     }
 
     #[test]

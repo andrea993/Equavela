@@ -1,2 +1,3 @@
 total 5 imported 5 page-breaks 3
+note grid-step-rounded - the grid step of 2.5 mm became 6 pt, the nearest multiple of 3 pt
 note page-break-clamped 6 the worksheet stores the break below the printable area of page 4; it ends that page at its printable bottom, where it frees no space

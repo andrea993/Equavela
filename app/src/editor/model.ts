@@ -626,12 +626,17 @@ function wrapBox(s: EditorState, make: (operand: Node) => Node, box: number): Ed
 
 // ---- statements ---------------------------------------------------------------------------
 
+/** The tail a symbolic evaluation leaves to the definition made from it, and back. */
+const symbolicTail = (r: Node): Node => ({ type: "Sym", keywords: r.keywords, ...(r.number && { number: r.number }) });
+const symbolicOf = (expr: Node, tail: Node): Node =>
+  ({ type: "Symbolic", expr, keywords: tail.keywords, ...(tail.number && { number: tail.number }) });
+
 function define(s: EditorState, type: "Define" | "GlobalDefine"): EditorState {
   const r = s.root;
   // An evaluation `e =` or a symbolic evaluation `e →` keeps what follows its expression as the tail
   // of the definition; a global definition shows no result, so it takes neither.
   const tail: Node | null =
-    r.type === "Evaluate" ? { type: "Eval", unit: r.unit } : r.type === "Symbolic" ? { type: "Sym", keywords: r.keywords } : null;
+    r.type === "Evaluate" ? { type: "Eval", unit: r.unit } : r.type === "Symbolic" ? symbolicTail(r) : null;
   if (r.type !== "ExprRegion" && !(tail && type === "Define")) return s;
   const x = r.expr;
   const first = leafPaths(s.root, [0])[0];
@@ -671,6 +676,13 @@ function evaluate(s: EditorState, symbolic: boolean): EditorState {
     // A numeric evaluation comes with its empty unit slot after the result.
     const tail = symbolic ? { type: "Sym", keywords: [emptyKeywordGroup()] } : { type: "Eval", unit: ph() };
     return { ...s, root: { ...r, tail }, growOrigin: null };
+  }
+  // `=` after an arrow: the symbolic result and its number.
+  if (!symbolic && r.type === "Symbolic" && !r.number) {
+    return { ...s, root: { ...r, number: { unit: ph() } }, growOrigin: null };
+  }
+  if (!symbolic && r.type === "Define" && r.tail?.type === "Sym" && !r.tail.number) {
+    return { ...s, root: { ...r, tail: { ...r.tail, number: { unit: ph() } } }, growOrigin: null };
   }
   return s;
 }
@@ -1264,7 +1276,7 @@ function deleteAssignmentOrEquality(s: EditorState, p: Path, side: Side): Editor
       tail?.type === "Eval"
         ? { type: "Evaluate", expr, unit: tail.unit }
         : tail?.type === "Sym"
-          ? { type: "Symbolic", expr, keywords: tail.keywords }
+          ? symbolicOf(expr, tail)
           : { type: "ExprRegion", expr };
     base = [0];
   }
@@ -1362,7 +1374,7 @@ function equalsForProduct(s: EditorState, type: "Define" | "GlobalDefine" | "Eq"
   } else if (r.type === "Evaluate") {
     root = { type, target: m.left, rhs: m.right, tail: { type: "Eval", unit: r.unit } };
   } else if (r.type === "Symbolic") {
-    root = { type, target: m.left, rhs: m.right, tail: { type: "Sym", keywords: r.keywords } };
+    root = { type, target: m.left, rhs: m.right, tail: symbolicTail(r) };
   } else {
     return null;
   }
@@ -1551,6 +1563,15 @@ function deleteEvaluation(s: EditorState, dir: "back" | "forward"): EditorState 
   const before = (p: Path) => dir === "forward"
     ? gapIndex(sequence, s) === gapSpan(sequence, p)?.[1]
     : samePath(s.focus, p) && s.side === "R" && !s.caret;
+  // The `=` after an arrow goes first, then the arrow.
+  if (region && r.type === "Symbolic" && r.number) {
+    const { number: _, ...root } = r;
+    return { ...s, root: root as Node, growOrigin: null };
+  }
+  if (region && r.type === "Define" && r.tail?.number) {
+    const { number: _, ...tail } = r.tail;
+    return { ...s, root: { ...r, tail }, growOrigin: null };
+  }
   if ((r.type === "Evaluate" || r.type === "Symbolic") && (region || before([0]))) {
     return { ...s, root: { type: "ExprRegion", expr: r.expr }, growOrigin: null };
   }

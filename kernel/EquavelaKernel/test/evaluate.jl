@@ -76,7 +76,7 @@ ok_value(result, i) = JSON3.read(JSON3.write(result.result["regions"][i]["value"
                 __s = 3
                 __v = x
             catch __e
-                throw(eq_locate(__e, __s))
+                rethrow(eq_locate(__e, __s))
             end
             __v
         end
@@ -120,6 +120,49 @@ ok_value(result, i) = JSON3.read(JSON3.write(result.result["regions"][i]["value"
         @test regions[11]["error"]["message"] == "mod needs 2 arguments but is applied to 1"
         @test regions[9]["status"] == "error"
         @test occursin("cannot display", regions[9]["error"]["message"])
+    end
+
+    @testset "a recursion without an end is a worksheet error" begin
+        result, _ = evaluate(Dict(
+            "worksheet" => "endless",
+            "regions" => [
+                region("def"; code="c_v1 = (x) -> eq_add(c_v1(x), 1.0)"),
+                region("call"; value="c_v1(1.0)"),
+                region("program"; code="""
+                p_v1 = (x) -> begin
+                    eq_enter()
+                    local __s
+                    try
+                        __s = 1
+                        p_v1(x)
+                    catch __e
+                        rethrow(eq_locate(__e, __s))
+                    end
+                end
+                """, value="p_v1(1.0)"),
+                region("after"; value="eq_add(1.0, 1.0)"),
+                region("deep"; code="""
+                d_v1 = (n) -> begin
+                    eq_enter()
+                    local __s
+                    try
+                        __s = 1
+                        eq_if(eq_le(n, 0.0), () -> 0.0, () -> eq_add(d_v1(eq_sub(n, 1.0)), 1.0))
+                    catch __e
+                        rethrow(eq_locate(__e, __s))
+                    end
+                end
+                """, value="d_v1(5000.0)"),
+            ]))
+        regions = result.result["regions"]
+        @test regions[5]["value"]["value"] == 5000.0
+        @test regions[3]["error"]["statement"] == 1
+        for index in (2, 3)
+            @test regions[index]["status"] == "error"
+            @test regions[index]["error"]["message"] ==
+                  "too many nested calls: check that the function has a case where it stops calling itself"
+        end
+        @test regions[4]["value"]["value"] == 2.0
     end
 
     @testset "calling a non-function value reports a clean error" begin

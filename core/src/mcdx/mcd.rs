@@ -51,7 +51,8 @@ pub fn detect_mcd_format(bytes: &[u8]) -> McdFormat {
                 .and_then(|s| s.parse::<u64>().ok())
                 .unwrap_or(0);
             let after = rest.get(digits_len).copied();
-            if after == Some(b' ') {
+            // Later versions are encrypted, whatever byte follows the version.
+            if after == Some(b' ') && version < 306_000_000 {
                 return McdFormat::Text;
             }
             if after == Some(0x0c) && version <= 310_000_000 {
@@ -98,8 +99,21 @@ fn decode_latin1(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| b as char).collect()
 }
 
+/// The character of a byte of a `.MCD` file, which was written under DOS (code page 437): Greek
+/// letters, accented letters and the line drawing signs. Four codes are operators in a formula and
+/// keep the meaning they have in the other text files: the caller decodes names and texts only.
+fn dos_char(ch: char) -> char {
+    const HIGH: &str = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αβΓπΣσμτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u{a0}";
+    match u32::from(ch) {
+        code @ 0x80..=0xff => HIGH.chars().nth(code as usize - 0x80).unwrap_or(ch),
+        _ => ch,
+    }
+}
+
 fn import_text_mcd(bytes: &[u8], _name: &str) -> Result<Imported, ImportError> {
     let raw = decode_latin1(bytes);
+    // Names and texts of a `.MCD` file are in the DOS code page; the operators are not.
+    let dos = bytes.starts_with(b".MCD ");
     let lines: Vec<&str> = raw.split('\n').map(|l| l.trim_end_matches('\r')).collect();
     let mut report = ImportReport::default();
     let mut page = PageSetup::default();
@@ -111,22 +125,37 @@ fn import_text_mcd(bytes: &[u8], _name: &str) -> Result<Imported, ImportError> {
     let mut cum_x: i64 = 0;
     let mut cum_y: i64 = 0;
     let mut next_id: u32 = 1;
-    let mut in_att = false;
+    let mut known = KnownRanges::default();
+    let mut resources = crate::image::Resources::new();
     let mut i = 0usize;
 
     while i < lines.len() {
         let line = lines[i];
-        if line.starts_with(".ATT_END") {
-            in_att = false;
+        // The attributes of the next region, `.ATT` to `.ATT_END`: a link to another document, and
+        // the text the status bar shows over it.
+        if let Some(target) = [".GOTO ", ".LINK ", ".POPUP "]
+            .iter()
+            .find_map(|command| line.strip_prefix(command))
+        {
+            report.issue(
+                "link-not-imported",
+                None,
+                format!("the hyperlink to `{}` is not imported", target.trim()),
+            );
             i += 1;
             continue;
         }
-        if line.starts_with(".ATT") {
-            in_att = true;
-            i += 1;
-            continue;
-        }
-        if in_att {
+        if let Some(rest) = line.strip_prefix(".INC ") {
+            // The region after it is placed from this one.
+            let (dy, dx, _) = parse_region_coords(rest);
+            cum_y += dy;
+            cum_x += dx;
+            report.regions_total += 1;
+            report.issue(
+                "region-not-imported",
+                None,
+                "the reference to another worksheet is not imported",
+            );
             i += 1;
             continue;
         }
@@ -138,6 +167,7 @@ fn import_text_mcd(bytes: &[u8], _name: &str) -> Result<Imported, ImportError> {
                 &mut tol,
                 &mut precision,
             );
+            known.origin = origin.unwrap_or(0);
             i += 1;
             continue;
         }
@@ -156,6 +186,11 @@ fn import_text_mcd(bytes: &[u8], _name: &str) -> Result<Imported, ImportError> {
             let rich = if text_body.trim_start().starts_with("{\\rtf") {
                 rtf_rich_text(&text_body)
             } else {
+                let text_body: String = if dos {
+                    text_body.chars().map(dos_char).collect()
+                } else {
+                    text_body
+                };
                 let paragraphs: Vec<Paragraph> = text_body
                     .split('\n')
                     .map(|p| Paragraph {
@@ -216,6 +251,12 @@ fn import_text_mcd(bytes: &[u8], _name: &str) -> Result<Imported, ImportError> {
                 }
                 joined.push_str(l);
             }
+            if dos {
+                joined = joined
+                    .chars()
+                    .map(|c| if is_operator_code(c) { c } else { dos_char(c) })
+                    .collect();
+            }
             let mut expr_raw = joined.trim_end();
             let enabled = if let Some(stripped) = expr_raw.strip_prefix('\x1f') {
                 expr_raw = stripped;
@@ -230,14 +271,36 @@ fn import_text_mcd(bytes: &[u8], _name: &str) -> Result<Imported, ImportError> {
             let id = make_region_id(explicit_id, &mut next_id, &regions);
             let placed = place_grid(&page, cum_x, cum_y);
 
-            // Picture / OLE / 3D plot placeholders
-            if expr_raw.contains("{61}\x1b") || expr_raw.contains("{66}\x1b") {
-                report.issue(
-                    "picture-not-imported",
-                    Some(&id),
-                    "embedded picture or object was not imported",
-                );
-                continue;
+            match super::picture::read(&eqn_lines) {
+                Some(Ok(picture)) => {
+                    if picture.embedded {
+                        report.note(
+                            "embedded-object-as-picture",
+                            Some(&id),
+                            "the embedded object is imported as the picture it shows, and cannot be edited",
+                        );
+                    }
+                    regions.push(DocumentRegion::Image(crate::image::ImageRegion {
+                        id,
+                        page: placed.page,
+                        x: placed.x,
+                        y: placed.y,
+                        enabled,
+                        resource: super::picture::store(&mut resources, picture.resource),
+                        size: picture.size,
+                    }));
+                    report.regions_imported += 1;
+                    continue;
+                }
+                Some(Err(reason)) => {
+                    report.issue(
+                        "picture-not-imported",
+                        Some(&id),
+                        format!("the picture was not imported: {reason}"),
+                    );
+                    continue;
+                }
+                None => {}
             }
             if expr_raw.contains("{57}\x1b") {
                 report.issue(
@@ -263,8 +326,11 @@ fn import_text_mcd(bytes: &[u8], _name: &str) -> Result<Imported, ImportError> {
                 continue;
             }
 
-            match parse_mcd_equation(expr_raw) {
+            match parse_mcd_equation(expr_raw, &known) {
                 Ok(mut stmt) => {
+                    if enabled {
+                        known.note(&stmt);
+                    }
                     // The parser drops the parentheses: normalization puts back those the
                     // grouping needs.
                     crate::syntax::normalize_statement(&mut stmt);
@@ -313,6 +379,9 @@ fn import_text_mcd(bytes: &[u8], _name: &str) -> Result<Imported, ImportError> {
         settings_map.insert("format.precision".into(), p.to_string());
     }
 
+    super::implicit::complete(&mut regions, &mut report);
+    super::syms::free_symbolic_names(&mut regions, false, &mut report);
+    super::redefine::rename_redefined_functions(&mut regions, &mut report);
     let document = ProjectDocument {
         id: DocumentId::new("Imported.eqv").expect("a plain file name is a valid id"),
         content_hash: "import".into(),
@@ -324,7 +393,7 @@ fn import_text_mcd(bytes: &[u8], _name: &str) -> Result<Imported, ImportError> {
         result_formats: Default::default(),
         numeric_options: Default::default(),
         math_breaks: Default::default(),
-        resources: crate::image::Resources::new(),
+        resources,
         assets: Default::default(),
         page_breaks: Vec::new(),
         regions: regions.into_iter().map(Arc::new).collect(),
@@ -645,6 +714,8 @@ enum Tok {
     LParen,
     RParen,
     LBracket,
+    /// The complex conjugate, written after its operand.
+    RBracket,
     Pipe,
     Backslash,
     Dollar,
@@ -668,11 +739,11 @@ pub(super) fn symbol_font_char(ch: char) -> Option<&'static str> {
         'c' => Some("χ"),
         'd' => Some("δ"),
         'e' => Some("ε"),
-        'f' => Some("ϕ"),
+        'f' => Some("φ"),
         'g' => Some("γ"),
         'h' => Some("η"),
         'i' => Some("ι"),
-        'j' => Some("φ"),
+        'j' => Some("ϕ"),
         'k' => Some("κ"),
         'l' => Some("λ"),
         'm' => Some("μ"),
@@ -748,12 +819,14 @@ pub(super) fn decode_mcd_name(raw: &str) -> Name {
             i += 1;
             continue;
         }
-        if ch == '\'' {
-            current.push('′');
+        if ch == '.' && subscript {
+            current.push('.');
+        } else if ch == '\'' {
+            current.push('\'');
         } else if ch == '\u{00a5}' {
             current.push('∞');
         } else if ch == '\u{00a3}' {
-            current.push('′');
+            current.push('\'');
         } else if ch.is_alphanumeric() || ch == '_' || ch == '′' || ch == '%' || ch == '°' {
             current.push(ch);
         } else {
@@ -787,6 +860,12 @@ pub(super) fn decode_mcd_name(raw: &str) -> Name {
         segments,
         label: None,
     }
+}
+
+/// The codes above ASCII that are operators in a formula: `ö` separates the cells of a matrix,
+/// `÷` is the Boolean equality, `ó` is `≤` and `ò` is `≥`.
+fn is_operator_code(ch: char) -> bool {
+    matches!(ch, '\u{00f6}' | '\u{00f7}' | '\u{00f3}' | '\u{00f2}')
 }
 
 fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
@@ -867,7 +946,7 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
                 && (chars[i] == 'i' || chars[i] == 'j')
                 && !chars
                     .get(i + 1)
-                    .is_some_and(|c| c.is_alphanumeric() || *c == '_')
+                    .is_some_and(|c| c.is_ascii_alphanumeric() || *c == '_')
             {
                 let unit = if chars[i] == 'j' {
                     ImagUnit::J
@@ -881,10 +960,10 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
             }
             continue;
         }
-        if ch.is_ascii_alphabetic() || ch == '_' {
+        if (ch.is_alphabetic() || ch == '_' || ch == '∞') && !is_operator_code(ch) {
             let start = i;
             while i < chars.len()
-                && (chars[i].is_ascii_alphanumeric()
+                && ((chars[i].is_alphanumeric() && !is_operator_code(chars[i]))
                     || chars[i] == '_'
                     || chars[i] == '.'
                     || chars[i] == '\'')
@@ -920,6 +999,7 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
             '(' => Tok::LParen,
             ')' => Tok::RParen,
             '[' => Tok::LBracket,
+            ']' => Tok::RBracket,
             '|' => Tok::Pipe,
             '\\' => Tok::Backslash,
             '$' => Tok::Dollar,
@@ -938,14 +1018,17 @@ fn tokenize(input: &str) -> Result<Vec<Tok>, String> {
     Ok(out)
 }
 
-fn parse_mcd_equation(raw: &str) -> Result<Statement, String> {
+fn parse_mcd_equation(raw: &str, known: &KnownRanges) -> Result<Statement, String> {
     let toks = tokenize(raw)?;
     let mut p = Parser {
         toks,
         pos: 0,
         depth: 0,
+        known: known.clone(),
     };
-    p.parse_statement()
+    let statement = p.parse_statement()?;
+    p.expect_end()?;
+    Ok(statement)
 }
 
 fn parse_mcd_expr(raw: &str) -> Result<Expr, String> {
@@ -954,14 +1037,83 @@ fn parse_mcd_expr(raw: &str) -> Result<Expr, String> {
         toks,
         pos: 0,
         depth: 0,
+        known: KnownRanges::default(),
     };
-    p.parse_expr()
+    let expr = p.parse_expr()?;
+    p.expect_end()?;
+    Ok(expr)
+}
+
+/// The sum of the elements of a vector, drawn as a summation without an index.
+pub(super) fn vector_sum(vector: Expr) -> Expr {
+    Expr::synth(ExprKind::Call {
+        callee: Box::new(Expr::synth(ExprKind::Ident {
+            name: Name::plain("vsum"),
+        })),
+        args: vec![Arg::Expr { expr: vector }],
+    })
 }
 
 struct Parser {
     toks: Vec<Tok>,
     pos: usize,
     depth: usize,
+    known: KnownRanges,
+}
+
+/// What the definitions above a region say about the indices it uses.
+#[derive(Clone, Default)]
+struct KnownRanges {
+    /// `ORIGIN`, the index of the first element of an array.
+    origin: i64,
+    /// The first value of each range variable whose range starts at a whole number, step 1.
+    starts: std::collections::HashMap<Name, i64>,
+}
+
+impl KnownRanges {
+    fn note(&mut self, statement: &Statement) {
+        let (StatementKind::Define { target, rhs, .. }
+        | StatementKind::GlobalDefine { target, rhs }) = &statement.kind
+        else {
+            return;
+        };
+        let TargetKind::Ident { name } = &target.kind else {
+            return;
+        };
+        if name.as_simple() == Some("ORIGIN") {
+            if let Some(value) = whole_number(rhs) {
+                self.origin = value;
+            }
+            return;
+        }
+        let start = match &rhs.kind {
+            ExprKind::Range {
+                first,
+                second: None,
+                ..
+            } => match &first.kind {
+                ExprKind::Ident { name } if name.as_simple() == Some("ORIGIN") => Some(self.origin),
+                _ => whole_number(first),
+            },
+            _ => None,
+        };
+        match start {
+            Some(start) => {
+                self.starts.insert(name.clone(), start);
+            }
+            None => {
+                self.starts.remove(name);
+            }
+        }
+    }
+}
+
+fn whole_number(expr: &Expr) -> Option<i64> {
+    match &expr.kind {
+        ExprKind::Num { text } => text.parse().ok(),
+        ExprKind::Neg { expr } => whole_number(expr).map(|v| -v),
+        _ => None,
+    }
 }
 
 impl Parser {
@@ -985,6 +1137,20 @@ impl Parser {
         }
         t
     }
+    /// What follows the part that was read is an error: an expression is never cut short.
+    fn expect_end(&self) -> Result<(), String> {
+        match self.peek() {
+            Tok::Eof => Ok(()),
+            other => Err(format!("unexpected {other:?} after the expression")),
+        }
+    }
+    fn expect_rparen(&mut self) -> Result<(), String> {
+        if self.eat(&Tok::RParen) {
+            Ok(())
+        } else {
+            Err(format!("expected `)`, found {:?}", self.peek()))
+        }
+    }
     fn eat(&mut self, expected: &Tok) -> bool {
         if self.peek() == expected {
             self.bump();
@@ -997,9 +1163,14 @@ impl Parser {
     fn parse_statement(&mut self) -> Result<Statement, String> {
         let lhs = self.parse_expr()?;
         match self.peek() {
-            Tok::Colon | Tok::Esc(53) => {
+            Tok::Colon => {
                 self.bump();
-                let rhs = unwrap_range_parens(self.parse_expr()?);
+                let first = self.parse_expr()?;
+                let rhs = if matches!(self.peek(), Tok::Comma) {
+                    self.parse_value_table(&lhs, first)?
+                } else {
+                    unwrap_range_parens(first)
+                };
                 let target = expr_to_target(lhs)?;
                 let tail = if self.eat(&Tok::Eq) {
                     let unit = self.parse_optional_unit()?;
@@ -1008,6 +1179,7 @@ impl Parser {
                     let _ = self.parse_expr().ok();
                     Some(Tail::Sym {
                         keywords: Vec::<KeywordGroup>::new(),
+                        number: None,
                     })
                 } else {
                     None
@@ -1041,10 +1213,57 @@ impl Parser {
                 Ok(Statement::synth(StatementKind::Symbolic {
                     expr: lhs,
                     keywords: Vec::<KeywordGroup>::new(),
+                    number: None,
                 }))
             }
             _ => Ok(Statement::synth(StatementKind::ExprRegion { expr: lhs })),
         }
+    }
+
+    /// `x[i := a, b, c`: a table of values, one for each value of the range `i`. The value for `i`
+    /// is the element of the list at the distance of `i` from the first value of the range.
+    fn parse_value_table(&mut self, target: &Expr, first: Expr) -> Result<Expr, String> {
+        let mut cells = vec![first];
+        while self.eat(&Tok::Comma) {
+            cells.push(self.parse_expr()?);
+        }
+        let ExprKind::Index { indices, .. } = &target.kind else {
+            return Err("a list of values needs an indexed name on its left".into());
+        };
+        let mut ranges = indices.iter().filter_map(|index| match &index.kind {
+            ExprKind::Ident { name } => {
+                let start = self.known.starts.get(name)?;
+                Some((index, *start))
+            }
+            _ => None,
+        });
+        let (Some((index, start)), None) = (ranges.next(), ranges.next()) else {
+            return Err(
+                "a list of values needs one range with a known first value as index".into(),
+            );
+        };
+        let shift = start - self.known.origin;
+        let position = if shift == 0 {
+            index.clone()
+        } else {
+            let op = if shift > 0 {
+                BinaryOp::Sub
+            } else {
+                BinaryOp::Add
+            };
+            let distance = Expr::synth(ExprKind::Num {
+                text: shift.abs().to_string(),
+            });
+            Expr::synth(ExprKind::binary(op, index.clone(), distance, false))
+        };
+        Ok(Expr::synth(ExprKind::Index {
+            base: Box::new(Expr::synth(ExprKind::Matrix {
+                rows: cells.len(),
+                cols: 1,
+                cells,
+            })),
+            indices: vec![position],
+        }))
     }
 
     fn parse_optional_unit(&mut self) -> Result<Option<Expr>, String> {
@@ -1057,6 +1276,10 @@ impl Parser {
                 return Ok(None);
             }
             return Ok(Some(self.parse_expr()?));
+        }
+        // `e=_n_u_l_l_`: nothing was written in the unit's place.
+        if matches!(self.peek(), Tok::Ident(n) if n.as_simple() == Some("_n_u_l_l_")) {
+            self.bump();
         }
         Ok(None)
     }
@@ -1074,16 +1297,39 @@ impl Parser {
         if !matches!(self.peek(), Tok::Esc(71)) {
             return Ok(first);
         }
-        let mut body = vec![expr_to_program_stmt(first)];
+        // The lines above are a group of their own: `((a | b) | c)`.
+        let mut body = match first.kind {
+            ExprKind::Program { body } => body,
+            _ => vec![expr_to_program_stmt(first)],
+        };
         while self.eat(&Tok::Esc(71)) {
+            let otherwise = matches!(self.peek(), Tok::Esc(78));
             let next = self.parse_program_stmt()?;
+            // `otherwise v` right after an `if` line is that line's `otherwise` branch.
+            if otherwise {
+                if let Some(Stmt {
+                    kind:
+                        StmtKind::If {
+                            else_body: else_body @ None,
+                            ..
+                        },
+                    ..
+                }) = body.last_mut()
+                {
+                    *else_body = Some(expr_to_body(next));
+                    continue;
+                }
+            }
             body.push(expr_to_program_stmt(next));
         }
         Ok(Expr::synth(ExprKind::Program { body }))
     }
 
-    /// Program control operators: `{72}\x1b` (local assign), `{73}\x1b` (if), `{78}\x1b` (otherwise), `{79}\x1b` (for).
+    /// Program control operators: `{72}\x1b` (local assign), `{73}\x1b` (if), `{74}\x1b` (while), `{78}\x1b` (otherwise, before its value), `{79}\x1b` (for).
     fn parse_program_stmt(&mut self) -> Result<Expr, String> {
+        if self.eat(&Tok::Esc(78)) {
+            return self.parse_program_stmt();
+        }
         let lhs = self.parse_range()?;
         match self.peek() {
             Tok::Esc(72) => {
@@ -1119,9 +1365,15 @@ impl Parser {
                     body: vec![Stmt::synth(StmtKind::For { var, source, body })],
                 }))
             }
-            Tok::Esc(78) => {
+            Tok::Esc(74) => {
                 self.bump();
-                Ok(lhs)
+                let cond = self.parse_program_stmt()?;
+                Ok(Expr::synth(ExprKind::Program {
+                    body: vec![Stmt::synth(StmtKind::While {
+                        cond,
+                        body: expr_to_body(lhs),
+                    })],
+                }))
             }
             _ => Ok(lhs),
         }
@@ -1178,30 +1430,42 @@ impl Parser {
     fn parse_additive(&mut self) -> Result<Expr, String> {
         let mut lhs = self.parse_multiplicative()?;
         loop {
-            let op = match self.peek() {
-                Tok::Plus => BinaryOp::Add,
-                Tok::Minus => BinaryOp::Sub,
+            // `{54}\x1b` is the addition that continues on the next line.
+            let (op, split) = match self.peek() {
+                Tok::Plus => (BinaryOp::Add, false),
+                Tok::Esc(54) => (BinaryOp::Add, true),
+                Tok::Minus => (BinaryOp::Sub, false),
                 _ => break,
             };
             self.bump();
             let rhs = self.parse_multiplicative()?;
-            lhs = Expr::synth(ExprKind::binary(op, lhs, rhs, false));
+            lhs = Expr::synth(ExprKind::binary(op, lhs, rhs, split));
         }
         Ok(lhs)
     }
 
     fn parse_multiplicative(&mut self) -> Result<Expr, String> {
-        let mut lhs = self.parse_unary()?;
+        let mut lhs = self.parse_quotient()?;
         loop {
+            // `{53}\x1b` is a multiplication with a display style of its own.
             let op = match self.peek() {
-                Tok::Star => BinaryOp::Mul,
-                Tok::Slash => BinaryOp::Div,
+                Tok::Star | Tok::Esc(53) => BinaryOp::Mul,
                 Tok::Esc(50) => BinaryOp::Cross,
                 _ => break,
             };
             self.bump();
-            let rhs = self.parse_unary()?;
+            let rhs = self.parse_quotient()?;
             lhs = Expr::synth(ExprKind::binary(op, lhs, rhs, false));
+        }
+        Ok(lhs)
+    }
+
+    /// A fraction binds tighter than a product: `a*b/c` is `a` times the fraction `b/c`.
+    fn parse_quotient(&mut self) -> Result<Expr, String> {
+        let mut lhs = self.parse_unary()?;
+        while self.eat(&Tok::Slash) {
+            let rhs = self.parse_unary()?;
+            lhs = Expr::synth(ExprKind::binary(BinaryOp::Div, lhs, rhs, false));
         }
         Ok(lhs)
     }
@@ -1237,13 +1501,7 @@ impl Parser {
             Tok::Esc(55) => {
                 // Vector sum `∑ v`
                 self.bump();
-                let body = self.parse_power()?;
-                Ok(Expr::synth(ExprKind::Sum {
-                    var: Ident::new(Name::plain("")),
-                    index: None,
-                    bounds: None,
-                    body: Box::new(body),
-                }))
+                Ok(vector_sum(self.parse_power()?))
             }
             Tok::Esc(77) => {
                 self.bump();
@@ -1255,13 +1513,14 @@ impl Parser {
         }
     }
 
-    /// Range sum `i$body`, range prod `i#body`, 1st derivative `x"body`, or power.
+    /// Range sum `i$body`, range prod `i#body`, 1st derivative `x"body`, or power. The body is the
+    /// whole product that follows: `i$a*b/c` sums `a*b/c`.
     fn parse_binder_or_power(&mut self) -> Result<Expr, String> {
         let lhs = self.parse_power()?;
         match self.peek() {
             Tok::Dollar => {
                 self.bump();
-                let body = self.parse_unary()?;
+                let body = self.parse_multiplicative()?;
                 let var = expr_to_ident(lhs);
                 Ok(Expr::synth(ExprKind::Sum {
                     var,
@@ -1272,7 +1531,7 @@ impl Parser {
             }
             Tok::Hash => {
                 self.bump();
-                let body = self.parse_unary()?;
+                let body = self.parse_multiplicative()?;
                 let var = expr_to_ident(lhs);
                 Ok(Expr::synth(ExprKind::Prod {
                     var,
@@ -1283,7 +1542,7 @@ impl Parser {
             }
             Tok::Quote => {
                 self.bump();
-                let body = self.parse_unary()?;
+                let body = self.parse_multiplicative()?;
                 let var = expr_to_ident(lhs);
                 Ok(Expr::synth(ExprKind::Deriv {
                     var,
@@ -1306,6 +1565,15 @@ impl Parser {
             });
         }
         Ok(base)
+    }
+
+    /// Expressions separated by commas.
+    fn parse_list(&mut self, out: &mut Vec<Expr>) -> Result<(), String> {
+        out.push(self.parse_expr()?);
+        while self.eat(&Tok::Comma) {
+            out.push(self.parse_expr()?);
+        }
+        Ok(())
     }
 
     fn parse_postfix(&mut self) -> Result<Expr, String> {
@@ -1336,15 +1604,19 @@ impl Parser {
                     self.bump();
                     let mut indices = Vec::new();
                     if self.eat(&Tok::LParen) {
-                        loop {
-                            indices.push(self.parse_expr()?);
-                            if !self.eat(&Tok::Comma) {
-                                break;
-                            }
+                        // `a[((i,j))`: the list has parentheses of its own.
+                        let start = self.pos;
+                        let own = self.eat(&Tok::LParen);
+                        self.parse_list(&mut indices)?;
+                        if own && (indices.len() < 2 || !self.eat(&Tok::RParen)) {
+                            indices.clear();
+                            self.pos = start;
+                            self.parse_list(&mut indices)?;
                         }
-                        self.eat(&Tok::RParen);
+                        self.expect_rparen()?;
                     } else {
-                        indices.push(self.parse_expr()?);
+                        // Without parentheses the index is one name or number: `y[l-z[l` is a difference.
+                        indices.push(self.parse_primary()?);
                     }
                     expr = Expr::synth(ExprKind::Index {
                         base: Box::new(expr),
@@ -1383,19 +1655,11 @@ impl Parser {
                         index: Box::new(index),
                     });
                 }
-                Tok::Esc(54) => {
+                Tok::RBracket => {
                     self.bump();
-                    if matches!(self.peek(), Tok::LParen | Tok::Num(_) | Tok::Ident(_)) {
-                        let idx = self.parse_primary()?;
-                        expr = Expr::synth(ExprKind::Root {
-                            index: Some(Box::new(idx)),
-                            radicand: Box::new(expr),
-                        });
-                    } else {
-                        expr = Expr::synth(ExprKind::Conj {
-                            expr: Box::new(expr),
-                        });
-                    }
+                    expr = Expr::synth(ExprKind::Conj {
+                        expr: Box::new(expr),
+                    });
                 }
                 _ => break,
             }
@@ -1421,7 +1685,9 @@ impl Parser {
             while self.eat(&Tok::MatrixSep) {
                 cells.push(self.parse_expr()?);
             }
-            self.eat(&Tok::RParen);
+            self.expect_rparen()?;
+            // The cells are written in the reverse of column-major order.
+            cells.reverse();
             let mut row_major = Vec::with_capacity(rows * cols);
             for r in 0..rows {
                 for c in 0..cols {
@@ -1450,7 +1716,7 @@ impl Parser {
                 let body = self.parse_expr()?;
                 self.eat(&Tok::Amp);
                 let var_expr = self.parse_expr()?;
-                self.eat(&Tok::RParen);
+                self.expect_rparen()?;
                 return Ok(Expr::synth(ExprKind::Integral {
                     var: expr_to_ident(var_expr),
                     bounds: Some(Bounds {
@@ -1463,7 +1729,7 @@ impl Parser {
                     body: Box::new(body),
                 }));
             }
-            self.eat(&Tok::RParen);
+            self.expect_rparen()?;
             return Ok(first);
         }
 
@@ -1473,7 +1739,7 @@ impl Parser {
             while self.eat(&Tok::Comma) {
                 items.push(self.parse_expr()?);
             }
-            self.eat(&Tok::RParen);
+            self.expect_rparen()?;
             match self.peek() {
                 Tok::Esc(62) if items.len() == 3 => {
                     self.bump();
@@ -1499,7 +1765,7 @@ impl Parser {
                         bounds: Some(Bounds {
                             lo: Box::new(lo),
                             hi: Box::new(hi),
-                            glyph: BoundGlyph::Equals,
+                            glyph: BoundGlyph::In,
                         }),
                         body: Box::new(body),
                     }));
@@ -1516,7 +1782,7 @@ impl Parser {
                         bounds: Some(Bounds {
                             lo: Box::new(lo),
                             hi: Box::new(hi),
-                            glyph: BoundGlyph::Equals,
+                            glyph: BoundGlyph::In,
                         }),
                         body: Box::new(body),
                     }));
@@ -1545,11 +1811,16 @@ impl Parser {
                         body: Box::new(body),
                     }));
                 }
-                _ => return Ok(items.into_iter().next().unwrap()),
+                other => {
+                    return Err(format!(
+                        "a list of {} expressions before {other:?}",
+                        items.len()
+                    ))
+                }
             }
         }
 
-        self.eat(&Tok::RParen);
+        self.expect_rparen()?;
         // Text `.mcd` wraps almost every sub-expression in grouping parentheses;
         // returning the inner expression avoids redundant nested `Paren` nodes, and
         // normalization adds back the ones the grouping needs.
@@ -2076,5 +2347,195 @@ mod tests {
             "{}",
             imported.text
         );
+    }
+
+    /// The formulas of a text file made of `equations`, as the worksheet writes them.
+    fn maths(header: &str, equations: &[&str]) -> Vec<String> {
+        let mut bytes = format!("{header}\r\n").into_bytes();
+        for equation in equations {
+            bytes.extend_from_slice(b".EQN 4 0 0 0 0\r\n");
+            bytes.extend(equation.chars().map(|c| c as u8));
+            bytes.extend_from_slice(b"\x11\r\n");
+        }
+        let imported = import_mcd_bytes(&bytes, "sample.mcd").unwrap();
+        assert!(
+            imported
+                .report
+                .issues
+                .iter()
+                .all(|issue| !issue.code.ends_with("unsupported")),
+            "{:?}",
+            imported.report.issues
+        );
+        let id = DocumentId::new("sample.eqv").unwrap();
+        let parsed = crate::worksheet_file::parse_document(id, &imported.text).unwrap();
+        let regions = parsed.document.regions.iter();
+        regions
+            .filter_map(|region| match region.as_ref() {
+                DocumentRegion::Math(math) => Some(print_statement(&math.statement)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    const TEXT: &str = ".MCAD 304020000 1 76";
+
+    #[test]
+    fn reads_the_cells_of_a_matrix_from_the_last() {
+        let read = maths(
+            TEXT,
+            &[
+                "{0:v}NAME:({3,1}\u{f6}3\u{f6}2\u{f6}1)",
+                "{0:A}NAME:({2,2}\u{f6}4\u{f6}2\u{f6}3\u{f6}1)",
+                "{0:z}NAME:({2,1}\u{f6}0.5-0.25i\u{f6}2i)",
+            ],
+        );
+        assert_eq!(
+            read,
+            [
+                "v := [1; 2; 3]",
+                "A := [1, 2; 3, 4]",
+                "z := [2i; 0.5 - 0.25i]"
+            ]
+        );
+    }
+
+    #[test]
+    fn a_fraction_binds_tighter_than_the_product_before_it() {
+        let read = maths(
+            TEXT,
+            &[
+                "{0:y}NAME:{0:a}NAME*{0:b}NAME/{0:c}NAME",
+                "{0:y}NAME:({0:i}NAME${0:a}NAME*{0:b}NAME)+1",
+                "{0:y}NAME:{0:a}NAME{54}\u{1b}-{0:b}NAME",
+                "{0:y}NAME:{0:a}NAME{53}\u{1b}{0:b}NAME",
+            ],
+        );
+        assert_eq!(read[0], "y := a·b/c");
+        assert_eq!(read[1], "y := ∑[i] a·b + 1");
+        assert!(
+            read[2].contains('+') && read[2].contains("-b"),
+            "{}",
+            read[2]
+        );
+        assert_eq!(read[3], "y := a·b");
+    }
+
+    #[test]
+    fn reads_the_conjugate_the_vector_sum_and_the_empty_unit() {
+        let read = maths(
+            TEXT,
+            &[
+                "{0:y}NAME:({0:a}NAME)]*{0:b}NAME",
+                "{0:y}NAME:{55}\u{1b}({0:v}NAME)",
+                "{0:M}NAME=_n_u_l_l_",
+                "{0:y}NAME:({0:Kx}NAME)[(({0:i}NAME,{0:j}NAME))",
+                "{0:\\j}NAME:{0:\\f}NAME+{0:L'}NAME",
+            ],
+        );
+        assert_eq!(
+            read,
+            [
+                "y := \\conj(a)·b",
+                "y := vsum(v)",
+                "M =",
+                "y := Kx[i, j]",
+                "ϕ := φ + L'"
+            ]
+        );
+    }
+
+    #[test]
+    fn reads_the_lines_of_a_program() {
+        let read = maths(
+            TEXT,
+            &[
+                "{0:f}NAME({0:x}NAME):((({0:y}NAME{72}\u{1b}0){71}\u{1b}({0:y}NAME{72}\u{1b}1){73}\u{1b}({0:x}NAME>0)){71}\u{1b}{78}\u{1b}({0:y}NAME{72}\u{1b}2)){71}\u{1b}{0:y}NAME",
+                "{0:g}NAME({0:x}NAME):(({0:x}NAME{72}\u{1b}{0:x}NAME\u{2d}1){74}\u{1b}({0:x}NAME>0)){71}\u{1b}{0:x}NAME",
+            ],
+        );
+        assert_eq!(
+            read[0],
+            "f(x) := program\n  y ← 0\n  if x > 0\n    y ← 1\n  else\n    y ← 2\n  y"
+        );
+        assert_eq!(
+            read[1],
+            "g(x) := program\n  while x > 0\n    x ← x - 1\n  x"
+        );
+    }
+
+    #[test]
+    fn a_list_of_values_gives_one_to_each_value_of_the_range() {
+        let read = maths(
+            TEXT,
+            &[
+                "{0:i}NAME:0;2",
+                "({0:x}NAME)[({0:i}NAME):5,7,9",
+                "{0:k}NAME:1;3",
+                "({0:y}NAME)[({0:k}NAME):5,7,9",
+            ],
+        );
+        assert_eq!(read[1], "x[i] := [5; 7; 9][i]");
+        assert_eq!(read[3], "y[k] := [5; 7; 9][k - 1]");
+    }
+
+    #[test]
+    fn writes_out_the_units_and_the_loops() {
+        let read = maths(
+            TEXT,
+            &[
+                "{0:F}NAME:2*{0:kg}NAME*{0:g}NAME",
+                "{0:L}NAME:3",
+                "{0:V}NAME:{0:L}NAME*{0:m}NAME",
+                "{0:k}NAME:0;4",
+                "({0:d}NAME)[({0:k}NAME+1):({0:d}NAME)[({0:k}NAME)*2",
+            ],
+        );
+        assert_eq!(read[0], "F := 2·kg@unit·g@const");
+        assert_eq!(read[2], "V := L·m@unit");
+        assert_eq!(
+            read[4],
+            "d := program\n  for k ∈ 0..4\n    d[k + 1] ← d[k]·2\n  d"
+        );
+    }
+
+    #[test]
+    fn reads_the_greek_letters_of_a_dos_file() {
+        // `ã` is π and `å` is σ in the code page of the file; `ó` is still ≤.
+        let read = maths(
+            ".MCD 25000 0",
+            &["\u{e5}:2*\u{e3}", "{0:y}NAME:{0:if}NAME(\u{e5}\u{f3}1,0,1)"],
+        );
+        assert_eq!(read, ["σ := 2·π", "y := if(σ ≤ 1, 0, 1)"]);
+    }
+
+    #[test]
+    fn reports_what_it_does_not_understand_whole() {
+        let sample = concat!(
+            ".MCAD 304020000 1 76\r\n",
+            ".ATT\r\n.LINK other.mcd\r\n.ATT_END\r\n",
+            ".EQN 4 0 11 0 0\r\n({0:x}NAME,{0:y}NAME)\x11\r\n",
+            ".EQN 4 0 12 0 0\r\n{0:a}NAME:1 )\x11\r\n",
+        );
+        let imported = import_mcd_bytes(sample.as_bytes(), "sample.mcd").unwrap();
+        let codes: Vec<&str> = imported
+            .report
+            .issues
+            .iter()
+            .map(|i| i.code.as_str())
+            .collect();
+        assert_eq!(
+            codes,
+            ["link-not-imported", "math-unsupported", "math-unsupported"]
+        );
+        assert_eq!(imported.report.regions_imported, 0);
+    }
+
+    #[test]
+    fn an_encrypted_file_is_refused_whatever_follows_its_version() {
+        for version in ["310050000", "311000000", "312000000"] {
+            let file = format!(".MCAD {version} abc");
+            assert_eq!(detect_mcd_format(file.as_bytes()), McdFormat::Encrypted);
+        }
     }
 }

@@ -227,6 +227,23 @@ pub fn label_value_units(statement: &mut Statement, defined: &HashSet<String>) {
             defined,
             bound: &bound,
             rebind: None,
+            gravity: false,
+        },
+    );
+}
+
+/// [`label_value_units`] for a worksheet where `g` is the standard gravity and not the gram: a `g`
+/// that nothing defines takes the constant label.
+pub(crate) fn label_units_and_gravity(statement: &mut Statement, defined: &HashSet<String>) {
+    let mut bound = HashSet::default();
+    collect_bound_names(statement, &mut bound);
+    label_statement(
+        statement,
+        &LabelCtx {
+            defined,
+            bound: &bound,
+            rebind: None,
+            gravity: true,
         },
     );
 }
@@ -239,6 +256,8 @@ struct LabelCtx<'a> {
     /// `Some`: do not label any name as a unit; a plain unit-table name in this set is the explicit
     /// variable of that spelling.
     rebind: Option<&'a HashSet<String>>,
+    /// An undefined `g` is the standard gravity.
+    gravity: bool,
 }
 
 /// Importer: a plain name of the unit table in a value position is not a unit (an imported
@@ -255,6 +274,7 @@ pub fn rebind_plain_names_to_variables(statement: &mut Statement, variables: &Ha
             defined: &defined,
             bound: &bound,
             rebind: Some(variables),
+            gravity: false,
         },
     );
 }
@@ -283,7 +303,11 @@ fn label_name(name: &mut Name, ctx: &LabelCtx) {
         }
         None => {
             if !ctx.defined.contains(&text) {
-                name.label = Some(Label::Unit);
+                name.label = Some(if ctx.gravity && text == "g" {
+                    Label::Const
+                } else {
+                    Label::Unit
+                });
             }
         }
     }
@@ -602,7 +626,7 @@ fn label_statement(statement: &mut Statement, ctx: &LabelCtx) {
         StatementKind::Define { target, rhs, tail } => {
             label_target_indices(target, ctx);
             label_expr(rhs, ctx);
-            if let Some(Tail::Sym { keywords }) = tail {
+            if let Some(Tail::Sym { keywords, .. }) = tail {
                 for group in keywords {
                     for arg in &mut group.args {
                         label_expr(arg, ctx);
@@ -616,7 +640,7 @@ fn label_statement(statement: &mut Statement, ctx: &LabelCtx) {
             label_expr(rhs, ctx);
         }
         StatementKind::Evaluate { expr, .. } => label_expr(expr, ctx),
-        StatementKind::Symbolic { expr, keywords } => {
+        StatementKind::Symbolic { expr, keywords, .. } => {
             label_expr(expr, ctx);
             for group in keywords {
                 for arg in &mut group.args {

@@ -232,11 +232,32 @@ export function PlotView({
     save(next);
   };
 
+  const notes: { key: string; testId: string; text: string }[] = [
+    ...(frame?.state === "error" && frame.error
+      ? [{ key: "error", testId: "plot-error", text: S.plot.error(frame.error.trace, frame.error.axis, frame.error.expression, frame.error.message) }]
+      : []),
+    ...(frame?.limit_errors ?? []).map((error) => ({
+      key: `${error.axis}-${error.bound}`,
+      testId: "plot-limit-error",
+      text: S.plot.limitError(limitLabel(error.axis, error.bound), error.expression, error.message),
+    })),
+    ...(frame?.unit_errors ?? []).map((error) => ({
+      key: `unit-${error.axis}`,
+      testId: "plot-unit-error",
+      text: S.plot.unitError(unitLabel(error.axis), error.expression, error.message),
+    })),
+    ...(frame?.reference_line_errors ?? []).map((error) => ({
+      key: `reference-${error.id}`,
+      testId: "plot-reference-line-error",
+      text: S.plot.referenceLineError(error.axis, error.expression, error.message),
+    })),
+  ];
   const first = frame?.traces[0];
   const reduced = frame?.traces.find((trace) => trace.downsampled_from !== null);
   const xShared = sharedX(spec);
   // while the plot is not selected and nothing in it has the keyboard focus, only the plot is drawn.
   const showEditingChrome = selected || editing;
+  const badLimit = showEditingChrome && limitError;
   const classes = ["plot-region", frame?.state === "stale" ? "stale" : "", frame?.state === "error" ? "failed" : "", showEditingChrome ? "editing" : ""]
     .filter(Boolean)
     .join(" ");
@@ -317,6 +338,7 @@ export function PlotView({
       <PlotLabels
         spec={spec}
         margin={margin}
+        height={renderHeight}
         extraTop={vertical.top}
         extraBottom={vertical.bottom}
         onTitle={setTitle}
@@ -439,48 +461,26 @@ export function PlotView({
           />
         )}
       </div>
-      {frame?.state === "error" && frame.error && (
-        <div className="plot-note error-text no-print" role="status">
-          {S.plot.error(frame.error.trace, frame.error.axis, frame.error.expression, frame.error.message)}
+      {/* Why a part of the plot is missing: printed like the plot, which would otherwise look complete.
+          The traces still draw when a limit (automatic then), an axis unit (the SI base then) or a
+          reference line could not be used. */}
+      {(notes.length > 0 || badLimit) && (
+        <div className="plot-notes">
+          {notes.map((note) => (
+            <div className="plot-note error-text" role="status" key={note.key} data-testid={note.testId}>
+              {note.text}
+            </div>
+          ))}
+          {badLimit && (
+            <div className="plot-note warning-text no-print" role="status">
+              {S.plot.badLimit}
+            </div>
+          )}
         </div>
       )}
-      {/* A limit expression the calculation could not use: the traces still draw and the
-          axis end falls back to automatic range. */}
-      {(frame?.limit_errors ?? []).map((error) => (
-        <div
-          className="plot-note error-text no-print"
-          role="status"
-          key={`${error.axis}-${error.bound}`}
-          data-testid="plot-limit-error"
-        >
-          {S.plot.limitError(limitLabel(error.axis, error.bound), error.expression, error.message)}
-        </div>
-      ))}
-      {/* An axis unit the calculation could not use: the traces still draw and that axis
-          keeps the SI base display. */}
-      {(frame?.unit_errors ?? []).map((error) => (
-        <div
-          className="plot-note error-text no-print"
-          role="status"
-          key={`unit-${error.axis}`}
-          data-testid="plot-unit-error"
-        >
-          {S.plot.unitError(unitLabel(error.axis), error.expression, error.message)}
-        </div>
-      ))}
-      {(frame?.reference_line_errors ?? []).map((error) => (
-        <div className="plot-note error-text no-print" role="status" key={`reference-${error.id}`} data-testid="plot-reference-line-error">
-          {S.plot.referenceLineError(error.axis, error.expression, error.message)}
-        </div>
-      ))}
       {frame?.state === "stale" && <span className="plot-badge no-print">{S.plot.stale}</span>}
       {reduced && first && (
         <span className="plot-badge no-print">{S.plot.downsampled(reduced.x.length, reduced.downsampled_from ?? 0)}</span>
-      )}
-      {showEditingChrome && limitError && (
-        <div className="plot-note warning-text no-print" role="status">
-          {S.plot.badLimit}
-        </div>
       )}
     </div>
   );

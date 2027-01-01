@@ -202,6 +202,12 @@ pub enum KernelValue {
         expr: Box<Expr>,
         #[serde(default)]
         text: String,
+        /// The number of the result, when the evaluation asks for it with `=` after the arrow.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<Box<KernelValue>>,
+        /// Why it has none.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number_error: Option<String>,
     },
 }
 
@@ -228,6 +234,20 @@ impl KernelValue {
                     },
                 })
             }
+            KernelValue::Symbolic {
+                expr,
+                text,
+                number: Some(number),
+                number_error,
+            } => match number.display_form() {
+                std::borrow::Cow::Borrowed(_) => std::borrow::Cow::Borrowed(self),
+                std::borrow::Cow::Owned(window) => std::borrow::Cow::Owned(KernelValue::Symbolic {
+                    expr: expr.clone(),
+                    text: text.clone(),
+                    number: Some(Box::new(window)),
+                    number_error: number_error.clone(),
+                }),
+            },
             _ => std::borrow::Cow::Borrowed(self),
         }
     }
@@ -242,6 +262,13 @@ impl KernelValue {
         rows: usize,
         cols: usize,
     ) -> Option<Vec<KernelValue>> {
+        if let KernelValue::Symbolic {
+            number: Some(number),
+            ..
+        } = self
+        {
+            return number.block(row, col, rows, cols);
+        }
         let KernelValue::Matrix {
             rows: all_rows,
             cols: all_cols,
@@ -312,6 +339,10 @@ impl KernelValue {
     ) -> Result<(), ValueError> {
         match self {
             KernelValue::Quantity { dimension, .. } => validate_dimension(dimension),
+            KernelValue::Symbolic {
+                number: Some(number),
+                ..
+            } => number.validate_inner(binary, references),
             KernelValue::Matrix {
                 rows,
                 cols,

@@ -1067,6 +1067,7 @@ fn program_with_loop_and_continue() {
         "\
 S_v1 = let
     function S_v1(n)
+        eq_enter()
         local s = nothing
         local i = nothing
         local __v = nothing
@@ -1088,7 +1089,7 @@ S_v1 = let
             __v = s
             return eq_result(__v)
         catch __e
-            throw(eq_locate(__e, __s))
+            rethrow(eq_locate(__e, __s))
         end
     end
     S_v1
@@ -1325,6 +1326,7 @@ fn a_local_function_is_a_closure_of_the_program() {
         "\
 Z_v1 = let
     function Z_v1(A, Q, T)
+        eq_enter()
         local g = nothing
         local __v = nothing
         local __s = 0
@@ -1335,7 +1337,7 @@ Z_v1 = let
             __v = g(A)
             return eq_result(__v)
         catch __e
-            throw(eq_locate(__e, __s))
+            rethrow(eq_locate(__e, __s))
         end
     end
     Z_v1
@@ -2455,6 +2457,28 @@ mod end_to_end {
         assert_close(&results[5].1, &[&[3.5]], 1e-9);
         assert_eq!(results[6].1, "0.0");
         assert_eq!(results[7].1, "1.0");
+    }
+
+    #[test]
+    fn the_impulses_of_a_function_are_a_matrix_of_positions_and_weights() {
+        let Some((results, _)) = run(&[
+            "h(t) := 2·δ_ℝ(t - 1) - δ_ℝ(2·t - 5) + e^(-t)",
+            "impulses(h, 0, 10) =",
+            "P := impulses(h, 0, 10)",
+            "P[1, 0] =",
+            "rows(impulses(h, 3, 4)) =",
+            "impulses(h, 0, 0) =",
+        ]) else {
+            return;
+        };
+        assert_close(&results[0].1, &[&[1.0, 2.0], &[2.5, -0.5]], 1e-12);
+        assert_close(&results[1].1, &[&[2.5]], 1e-12);
+        assert_close(&results[2].1, &[&[0.0]], 1e-12);
+        assert!(
+            results[3].1.contains("two different limits"),
+            "{}",
+            results[3].1
+        );
     }
 
     #[test]

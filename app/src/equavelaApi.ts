@@ -46,8 +46,11 @@ export type KernelValue =
         | { type: "window"; row: number; col: number; rows: number; cols: number; values: KernelValue[] };
     }
   | { type: "handle"; id: string; julia_type: string; summary: string }
-  /** A symbolic result (`→`): canonical AST (`expr`) and its canonical linear text. */
-  | { type: "symbolic"; expr: unknown; text: string };
+  /**
+   * A symbolic result (`→`): canonical AST (`expr`) and its canonical linear text. An evaluation with
+   * `=` after the arrow also has its number, or why it has none.
+   */
+  | { type: "symbolic"; expr: unknown; text: string; number?: KernelValue; number_error?: string };
 
 // ---- regions and results ---------------------------------------------------------------
 
@@ -301,6 +304,12 @@ export type PlotSpec = {
   legend_position?: PlotLegendPosition;
   /** Legend font size in points; null/omitted uses the default (12 pt). */
   legend_font_size?: number | null;
+  /** Size of the plot title in points; null/omitted uses the default (12 pt). */
+  title_font_size?: number | null;
+  /** Size of the axis titles and units in points; null/omitted uses the default (8.25 pt). */
+  axis_title_font_size?: number | null;
+  /** Size of the numbers along the axes in points; null/omitted uses the default (8.25 pt). */
+  tick_font_size?: number | null;
   traces: {
     id: string;
     x: string;
@@ -959,6 +968,8 @@ export const equavelaApi = {
   /** Text, a PNG (base64) and an SVG on the system clipboard, written natively. */
   writeClipboardPicture: (text: string, png: string, svg: string | null) =>
     invoke<void>("write_clipboard_picture", { text, png, svg }),
+  /** The text on the system clipboard, read natively; null on Windows or without text. */
+  readClipboardText: () => invoke<string | null>("read_clipboard_text"),
 
   /**
    * Autosave: writes the recovery file of a worksheet. Resolves with the file written, or

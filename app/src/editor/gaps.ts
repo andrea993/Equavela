@@ -22,7 +22,9 @@ const SUFFIXES = new Set([
 function hasOuterEdge(node: Node, side: Side): boolean {
   if (side === "R" && (
     (node.type === "Evaluate" && !node.unit) ||
-    (node.type === "Define" && node.tail?.type === "Eval" && !node.tail.unit)
+    (node.type === "Define" && node.tail?.type === "Eval" && !node.tail.unit) ||
+    (node.type === "Symbolic" && node.number && !node.number.unit) ||
+    (node.type === "Define" && node.tail?.number && !node.tail.number.unit)
   )) return true;
   return BOXES.has(node.type) || BIG_OPS.has(node.type) ||
     (node.type === "JuliaCall" && !node.bare) ||

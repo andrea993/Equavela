@@ -124,7 +124,7 @@ const samePath = (a: MatrixPath, b: MatrixPath) => a.length === b.length && a.ev
 /** The selection a press (`from`) and the current pointer (`to`) make. */
 export function selectionOf(regionId: string, from: ResultHit, to: ResultHit, outside = false): ResultSelection {
   if (from.kind === "symbolic") {
-    if (to.kind !== "symbolic") return { regionId, kind: "value" };
+    if (to.kind !== "symbolic") return { regionId, kind: "symbolic", path: [] };
     let common = 0;
     while (common < from.path.length && common < to.path.length && from.path[common] === to.path[common]) common++;
     return { regionId, kind: "symbolic", path: from.path.slice(0, common) };
@@ -165,8 +165,12 @@ function matrixAt(value: KernelValue, path: MatrixPath): Matrix | null {
   return current?.type === "matrix" ? current : null;
 }
 
+/** The number of a symbolic result shown with one (`e → … =`), else null. */
+export const numberOf = (value: KernelValue): KernelValue | null => (value.type === "symbolic" ? (value.number ?? null) : null);
+
 /** The value a numeric selection stands for, else null (a symbolic selection, a stale path). */
-export function selectedValue(value: KernelValue, selection: ResultSelection): KernelValue | null {
+export function selectedValue(whole: KernelValue, selection: ResultSelection): KernelValue | null {
+  const value = numberOf(whole) ?? whole;
   if (selection.kind === "value") return value;
   if (selection.kind === "symbolic") return null;
   const matrix = matrixAt(value, selection.matrix);
@@ -283,7 +287,8 @@ export function drawSelection(sheet: Element, selection: ResultSelection | null)
   for (const element of sheet.querySelectorAll(`.${SELECTED}`)) element.classList.remove(SELECTED);
   if (!selection) return;
   const region = sheet.querySelector(`[data-region-id="${CSS.escape(selection.regionId)}"]`);
-  const result = region?.querySelector(".result");
+  const number = selection.kind === "symbolic" ? null : region?.querySelector(".result.number");
+  const result = number ?? region?.querySelector(".result");
   if (!result) return;
   const mark = (e: Element | null | undefined) => e?.classList.add(SELECTED);
   if (selection.kind === "value" || selection.kind === "symbolic") {

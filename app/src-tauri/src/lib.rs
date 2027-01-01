@@ -1873,6 +1873,35 @@ async fn write_clipboard_picture(
     }
 }
 
+/// The text on the system clipboard, read natively. Linux only: there the web view lets a page read
+/// only what the page itself copied; on Windows the web view reads the text of every application.
+#[tauri::command]
+async fn read_clipboard_text(window: tauri::WebviewWindow) -> Result<Option<String>, CommandError> {
+    #[cfg(target_os = "linux")]
+    {
+        let (tx, rx) = std::sync::mpsc::channel();
+        window
+            .run_on_main_thread(move || {
+                snapshot::read_clipboard_linux(move |text| {
+                    let _ = tx.send(text);
+                });
+            })
+            .map_err(|error| CommandError::internal(error.to_string()))?;
+        tauri::async_runtime::spawn_blocking(move || {
+            rx.recv_timeout(std::time::Duration::from_secs(5))
+                .map_err(|error| format!("the clipboard did not answer: {error}"))
+        })
+        .await
+        .map_err(|error| CommandError::internal(error.to_string()))?
+        .map_err(CommandError::internal)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = &window;
+        Ok(None)
+    }
+}
+
 /// Prints the calling web view, which the frontend has put into the print view, to the PDF file
 /// `path`: the platform adapter prints, then every page is cropped to exactly
 /// `width_pt` x `height_pt` (the page setup's size after the orientation). A test can call this
@@ -2969,6 +2998,7 @@ pub fn run() {
             image_data,
             export_pdf,
             write_clipboard_picture,
+            read_clipboard_text,
             get_settings,
             set_settings,
             initial_worksheet,

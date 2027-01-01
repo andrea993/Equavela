@@ -9,7 +9,7 @@ import { EditorOverlay, unionRect } from "../editor/EditorOverlay";
 import type { EditorState } from "../editor/model";
 import type { Completion } from "../editor/autocomplete";
 import { toEditing } from "../editor/tree";
-import { MathExpr, MathStatement, showsResult, unitOverride } from "../math/render";
+import { MathExpr, MathStatement, numberTail, showsResult, unitOverride, type ResultPart, type ResultSlot as MathResultSlot } from "../math/render";
 import { mathFontOf, mathFontStyle } from "../math/font";
 import { isNode } from "../math/ast";
 import { crossesPageBreak, measuredPt, NEW_TEXT_BOX_WIDTH_PT, ptToPx, pxToPt, snapToStep, type Size } from "../layout/geometry";
@@ -19,6 +19,7 @@ import { AreaView } from "./AreaView";
 import { firstLineBaseline } from "./baseline";
 import { ImageView } from "./ImageView";
 import { ResultBlockContext, ResultBlocksContext, ValueView, type BlockReader } from "../results/ResultView";
+import { numberOf } from "../results/resultSelection";
 import { formatFromSettings, isBoxedMatrix, type ResultFormat } from "../results/format";
 import { S } from "../strings";
 import TextEditor from "../text/lexical/TextEditor";
@@ -225,8 +226,8 @@ function RegionView({
   // (a single selected region), the region's result is a matrix large enough for a box — drawn as a
   // table or as a classic matrix — and the region is not the continuation of a
   // straddling one.
-  const shownValue =
-    entry && (entry.state === "value" || entry.state === "stale") ? entry.value : null;
+  const regionValue = entry && (entry.state === "value" || entry.state === "stale") ? entry.value : null;
+  const shownValue = regionValue && (numberOf(regionValue) ?? regionValue);
   const boxed = onResizeStart !== undefined && !continued && region.kind === "math" && isBoxedMatrix(shownValue, format);
   // One identity across renders, so the memoized content (and a large matrix in it) is not drawn again
   // by a drag or a selection change.
@@ -494,7 +495,8 @@ function RegionContent({
             }
             // The run's own format over the worksheet's, key by key.
             const shown = own && Object.keys(own).length > 0 ? formatFromSettings({ ...settings, ...own }) : format;
-            return <ResultSlot entry={inline} format={shown} statement={statement} />;
+            const slot = (part: ResultPart) => <ResultSlot entry={inline} format={shown} statement={statement} part={part} />;
+            return numberTail(statement) ? slot : slot("result");
           }
         : undefined;
       if (textEdit) return <TextEditor {...textEdit} width={width} background={region.background} inlineResult={inlineResult} />;
@@ -584,20 +586,22 @@ function MathContent({
 }) {
   const committed = useMemo(() => toEditing(region.statement), [region.statement]);
   const statement = editor ? editor.root : committed;
-  let result: ReactNode = undefined;
+  let result: MathResultSlot = undefined;
   if (isNode(statement) && showsResult(statement)) {
     // While editing the result is shown too (the statement is evaluated as soon as it is
     // complete); the unit override is then drawn by the editor's own unit slot.
-    result = (
+    const slot = (part: ResultPart) => (
       <ResultSlot
         entry={entry}
         format={format}
         statement={statement}
+        part={part}
         editing={editor !== null}
         active={active}
         onTableResizeStart={onTableResizeStart}
       />
     );
+    result = numberTail(statement) ? slot : slot("result");
   }
   return (
     // The region's math font: the size in whole CSS px,
@@ -614,6 +618,7 @@ function ResultSlot({
   entry,
   format,
   statement,
+  part = "result",
   editing = false,
   active,
   onTableResizeStart,
@@ -621,6 +626,8 @@ function ResultSlot({
   entry: RegionEntry | undefined;
   format: ResultFormat;
   statement: unknown;
+  /** The symbolic result of `e → … =`, or the number after it. */
+  part?: ResultPart;
   editing?: boolean;
   /** whether a clipped classic matrix scrolls (absent: it does). */
   active?: boolean;
@@ -633,13 +640,24 @@ function ResultSlot({
     () => (readAny && key ? (row, col, rows, cols) => readAny(key, row, col, rows, cols) : null),
     [readAny, key],
   );
-  if (entry && (entry.state === "value" || entry.state === "stale") && entry.value) {
+  const calculated = entry && (entry.state === "value" || entry.state === "stale") ? entry.value : null;
+  const missing = part === "number" && calculated?.type === "symbolic" ? calculated.number_error : null;
+  if (missing) {
     return (
-      <span className={`result ${entry.state}`} data-testid="result">
+      <span className="result number error" data-testid="number-error" title={missing}>
+        {"\u26A0"}
+      </span>
+    );
+  }
+  const value = part === "number" ? calculated && numberOf(calculated) : calculated;
+  const className = part === "number" ? "result number" : "result";
+  if (entry && value) {
+    return (
+      <span className={`${className} ${entry.state}`} data-testid={part}>
         <ResultBlockContext.Provider value={read}>
           <ValueView
-            value={entry.value}
-            displayUnit={entry.display_unit}
+            value={value}
+            displayUnit={entry.state === "value" || entry.state === "stale" ? entry.display_unit : undefined}
             format={format}
             active={active}
             onTableResizeStart={onTableResizeStart}
@@ -649,24 +667,24 @@ function ResultSlot({
     );
   }
   if (entry?.state === "stale") {
-    const unit = editing ? null : unitOverride(statement);
+    const unit = editing || (part === "result" && numberTail(statement)) ? null : unitOverride(statement);
     return unit ? (
-      <span className="result stale" aria-label={S.result.stale}>
+      <span className={`${className} stale`} aria-label={S.result.stale}>
         <MathExpr expr={unit} />
       </span>
     ) : (
       // Nothing to show (never a box that looks like an insertion placeholder).
-      <span className="result stale" aria-label={S.result.stale} />
+      <span className={`${className} stale`} aria-label={S.result.stale} />
     );
   }
   // Not calculated yet (or an error): show the unit override that was asked for, faintly.
-  const unit = editing ? null : unitOverride(statement);
+  const unit = editing || (part === "result" && numberTail(statement)) ? null : unitOverride(statement);
   if (unit) {
     return (
-      <span className="result pending">
+      <span className={`${className} pending`}>
         <MathExpr expr={unit} />
       </span>
     );
   }
-  return <span className="result pending" aria-label={S.result.pending} />;
+  return <span className={`${className} pending`} aria-label={S.result.pending} />;
 }

@@ -106,7 +106,9 @@ impl Printer {
                 match tail {
                     None => {}
                     Some(Tail::Eval { unit }) => self.eval_tail(unit.as_ref()),
-                    Some(Tail::Sym { keywords }) => self.sym_tail(keywords),
+                    Some(Tail::Sym { keywords, number }) => {
+                        self.sym_tail(keywords, number.as_ref())
+                    }
                 }
             }
             StatementKind::GlobalDefine { target, rhs } => {
@@ -118,9 +120,13 @@ impl Printer {
                 self.expr(expr, Ctx::default());
                 self.eval_tail(unit.as_ref());
             }
-            StatementKind::Symbolic { expr, keywords } => {
+            StatementKind::Symbolic {
+                expr,
+                keywords,
+                number,
+            } => {
                 self.expr(expr, Ctx::default());
-                self.sym_tail(keywords);
+                self.sym_tail(keywords, number.as_ref());
             }
             StatementKind::ExprRegion { expr } => self.expr(expr, Ctx::default()),
             StatementKind::Table { units, grid } => {
@@ -184,7 +190,7 @@ impl Printer {
         }
     }
 
-    fn sym_tail(&mut self, keywords: &[KeywordGroup]) {
+    fn sym_tail(&mut self, keywords: &[KeywordGroup], number: Option<&NumberTail>) {
         self.out.push_str(" →");
         for g in keywords {
             self.out.push('[');
@@ -194,6 +200,9 @@ impl Printer {
                 self.expr(a, Ctx::default());
             }
             self.out.push(']');
+        }
+        if let Some(number) = number {
+            self.eval_tail(number.unit.as_ref());
         }
     }
 

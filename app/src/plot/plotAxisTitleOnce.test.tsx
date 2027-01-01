@@ -134,8 +134,9 @@ describe("where the single title sits", () => {
   };
 
   it("sizes the axis bands at the plot text size and keeps the plot title larger", () => {
-    expect(rule(".plot-labels")).toMatch(/font-size:\s*11px/);
+    expect(rule(".plot-labels")).toMatch(/font-size:\s*var\(--axis-title-fs, 11px\)/);
     expect(rule(".plot-labels.title")).toMatch(/font-size:\s*16px/);
+    expect(rule(".plot-labels .unit-fence .math")).toMatch(/--fs:\s*var\(--axis-title-fs, calc\(44px \/ 3\)\)/);
   });
 
   it("puts the x title 8 px off the bottom edge and the y title at the left edge", () => {

@@ -190,7 +190,7 @@ export type InlineResult = (
   statement: unknown,
   /** The run's own result format, laid over the region's. */
   format?: Record<string, string>,
-) => import("react").ReactNode;
+) => import("../math/render").ResultSlot;
 
 /**
  * The inline equation that has the keyboard, for the commands of the equations: its

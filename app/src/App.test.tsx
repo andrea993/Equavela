@@ -137,6 +137,42 @@ describe("Fast Symbolic", () => {
     }));
   });
 
+  it("substitutes the selection with the expression on the clipboard", async () => {
+    let clipboard = "x := 2";
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText: async () => undefined, readText: async () => clipboard } });
+    try {
+      const backend = createMockBackend({ fast: true });
+      const evaluate = vi.spyOn(backend, "fastSymbolic").mockResolvedValue({ type: "ExprRegion", expr: { type: "Num", text: "777" } });
+      render(<App backend={backend} />);
+      await waitFor(() => expect(region("m1")).not.toBeNull());
+      fireEvent.click(screen.getByRole("button", { name: "New" }));
+      await waitFor(() => expect(region("m1")).toBeNull());
+      const area = screen.getByTestId("worksheet-area");
+      for (const [key, code] of [["a", "KeyA"], ["+", "Equal"], ["b", "KeyB"]]) {
+        await act(async () => void fireEvent.keyDown(area, { key, code, shiftKey: key === "+" }));
+      }
+      await waitFor(() => expect(region("__new")?.textContent).toBe("a+b"));
+      fireEvent.keyDown(area, { key: "ArrowLeft", code: "ArrowLeft", shiftKey: true });
+      const substitute = async () => {
+        fireEvent.keyDown(area, { key: "s", code: "KeyS", altKey: true });
+        await act(async () => void fireEvent.keyDown(screen.getByRole("dialog", { name: "Fast Symbolic" }), { key: "t", code: "KeyT" }));
+      };
+      // A definition is no expression: the message says what to copy.
+      await substitute();
+      await waitFor(() => expect(document.body.textContent).toContain(S.clipboard.copyReplacement));
+      expect(evaluate).not.toHaveBeenCalled();
+      clipboard = "s";
+      await substitute();
+      const name = (text: string) => expect.objectContaining({ type: "Ident", name: expect.objectContaining({ segments: [{ text, subscript: false }] }) });
+      await waitFor(() => expect(evaluate).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
+        operation: "substitute", substitution: [name("b"), name("s")],
+      })));
+      await waitFor(() => expect(screen.getByText("777")).not.toBeNull());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("inserts the first Z transform after the source draft is committed while the engine loads", async () => {
     const backend = createMockBackend({ fast: true });
     let finish: (value: unknown) => void = () => {};
@@ -182,7 +218,7 @@ describe("Fast Symbolic", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fast Symbolic" }));
     const ribbonMenu = screen.getByRole("dialog", { name: "Fast Symbolic" });
     const workspace = within(ribbonMenu).getByRole("checkbox", { name: "Worksheet variables" });
-    expect((workspace as HTMLInputElement).checked).toBe(true);
+    expect((workspace as HTMLInputElement).checked).toBe(false);
     expect((within(ribbonMenu).getByRole("checkbox", { name: "Evaluate in place" }) as HTMLInputElement).checked).toBe(false);
     fireEvent.click(workspace);
     fireEvent.keyDown(ribbonMenu, { key: "Escape", code: "Escape" });
@@ -194,7 +230,7 @@ describe("Fast Symbolic", () => {
     fireEvent.keyDown(quickMenu, { key: "s", code: "KeyS" });
     expect(region("__new")?.querySelector('[data-testid="region-busy"]')).not.toBeNull();
     expect(evaluate).toHaveBeenCalledWith(expect.any(String), expect.objectContaining({
-      operation: "simplify", worksheetVariables: false, regionId: null,
+      operation: "simplify", worksheetVariables: true, regionId: null,
     }));
     await act(async () => finish({ type: "ExprRegion", expr: { type: "Num", text: "777" } }));
     await waitFor(() => expect(screen.getByText("777")).not.toBeNull());
@@ -3614,6 +3650,22 @@ describe("autosave and recovery", () => {
         await hook.result.current.actions.moveToNewWindow(first.id);
       });
       expect(move).toHaveBeenCalledTimes(1);
+    });
+
+    it("New Window asks for a window and leaves this one as it is; a failure says why", async () => {
+      const { backend, hook } = await started();
+      const docs = hook.result.current.state.docs.map((d) => d.id);
+      const open = vi.spyOn(backend, "newWindow").mockResolvedValue();
+      await act(async () => {
+        await hook.result.current.actions.newWindow();
+      });
+      expect(open).toHaveBeenCalledTimes(1);
+      expect(hook.result.current.state.docs.map((d) => d.id)).toEqual(docs);
+      open.mockRejectedValue(new Error("no display"));
+      await act(async () => {
+        await hook.result.current.actions.newWindow();
+      });
+      expect(hook.result.current.state.message).toMatch(/^Could not open a new window/);
     });
 
     it("a failed move keeps the tab and says why", async () => {

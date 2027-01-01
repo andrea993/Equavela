@@ -4,7 +4,7 @@
 // `tx-b`, `tx-i`, `tx-u`), which is what makes the idle editor pixel-identical to it.
 
 import { Fragment, type ReactNode } from "react";
-import { MathStatement } from "../math/render";
+import { MathStatement, type ResultSlot } from "../math/render";
 import { toEditing } from "../editor/tree";
 import { mathFontOf, mathFontStyle } from "../math/font";
 import type { RichRun, RichText } from "../equavelaApi";
@@ -26,7 +26,7 @@ export function InlineMathView({
 }: {
   statement: unknown;
   text: string;
-  result?: ReactNode;
+  result?: ResultSlot;
   index?: number;
   /** The run is disabled; `format` carries its math font. */
   disabled?: boolean;
@@ -51,7 +51,7 @@ export function InlineMathView({
   );
 }
 
-function Run({ run, result, index }: { run: RichRun; result?: ReactNode; index?: number }): ReactNode {
+function Run({ run, result, index }: { run: RichRun; result?: ResultSlot; index?: number }): ReactNode {
   if (run.kind === "math") {
     return <InlineMathView statement={run.statement} text={run.text} result={result} index={index} disabled={run.disabled} format={run.format} />;
   }

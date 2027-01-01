@@ -106,6 +106,7 @@ function __init__()
 end
 
 function default_handler(method, params, context, binaries)
+    EqRuntime.watch_stack()
     if method == "ping"
         return "pong"
     elseif method == "version"

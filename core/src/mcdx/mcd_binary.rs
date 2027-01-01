@@ -12,11 +12,11 @@ use super::mcd::{
 };
 use super::{round2, widen_texts, ImportError, ImportReport, Imported, Placement, SourceBox};
 use crate::ast::{
-    Arg, BinaryOp, BoundGlyph, Bounds, Branch, BranchKind, Expr, ExprKind, Ident, ImagUnit, Name,
-    Span, Statement, StatementKind, Stmt, StmtKind, Tail,
+    Arg, BinaryOp, BoundGlyph, Bounds, Branch, BranchKind, Expr, ExprKind, ImagUnit, Span,
+    Statement, StatementKind, Stmt, StmtKind, Tail,
 };
 use crate::graph::Region;
-use crate::layout::{PageSetup, TextRegion};
+use crate::layout::{Margins, PageBreak, PageSetup, TextRegion};
 use crate::plot::{AxisLimit, PlotAxis, PlotRegion, PlotSpec, PlotTrace};
 use crate::project::{CalculationSettings, DocumentId, DocumentRegion, ProjectDocument};
 use crate::richtext::{MathRun, Paragraph, ParagraphAlign, ParagraphStyle, RichText, Run, TextRun};
@@ -43,6 +43,7 @@ const KIND_MATRIX: u16 = 0xc130;
 const KIND_PROGRAM: u16 = 0xf2c7;
 const KIND_LOCAL_DEF: u16 = 0xf548;
 const KIND_OTHERWISE: u16 = 0x7dce;
+const KIND_COMPONENT: u16 = 0xf15e;
 
 /// The size of text that writes no size of its own, in points.
 const DEFAULT_TEXT_PT: u32 = 10;
@@ -56,6 +57,7 @@ enum RawRegionKind {
     Eq,
     /// A picture: a Windows metafile, not converted.
     Picture,
+    PageBreak,
 }
 
 #[derive(Debug, Clone)]
@@ -188,6 +190,11 @@ fn collect_raw_regions(data: &[u8]) -> Vec<RawRegion> {
             &b"MetafileRegion"[..],
             RawRegionKind::Picture,
         ),
+        (
+            &b"PageBreak"[..],
+            &b"PageBreak"[..],
+            RawRegionKind::PageBreak,
+        ),
     ] {
         let Some((first_pos, _)) = find_class_id(data, class_name) else {
             continue;
@@ -271,6 +278,7 @@ fn collect_raw_regions(data: &[u8]) -> Vec<RawRegion> {
 /// Imports an unencrypted binary `.mcd` worksheet held in memory.
 pub(super) fn import_binary_mcd(bytes: &[u8], _name: &str) -> Result<Imported, ImportError> {
     let raw_regions = collect_raw_regions(bytes);
+    let mark = tree_mark(bytes);
     let char_map_id = find_class_id(bytes, b"CharacterMap").map(|(_, id)| id);
     let mut report = ImportReport::default();
     let page = PageSetup::default();
@@ -279,6 +287,11 @@ pub(super) fn import_binary_mcd(bytes: &[u8], _name: &str) -> Result<Imported, I
     let mut resources = crate::image::Resources::new();
     let mut next_id: u32 = 1;
     let mut boxes: Vec<SourceBox> = Vec::new();
+    let breaks = raw_regions
+        .iter()
+        .filter(|raw| raw.kind == RawRegionKind::PageBreak);
+    let pages = Pages::new(&page, breaks.map(|raw| raw.top_px).collect());
+    report.page_breaks = pages.breaks.len();
 
     let chunk_of = |idx: usize| -> Option<&[u8]> {
         let raw = &raw_regions[idx];
@@ -292,7 +305,7 @@ pub(super) fn import_binary_mcd(bytes: &[u8], _name: &str) -> Result<Imported, I
     let texts: Vec<Option<BinText>> = (0..raw_regions.len())
         .map(|idx| match raw_regions[idx].kind {
             RawRegionKind::Text => chunk_of(idx).and_then(|c| extract_binary_text(c, char_map_id)),
-            RawRegionKind::Eq | RawRegionKind::Picture => None,
+            RawRegionKind::Eq | RawRegionKind::Picture | RawRegionKind::PageBreak => None,
         })
         .collect();
     let inline = inline_math_regions(&raw_regions, &texts);
@@ -301,8 +314,8 @@ pub(super) fn import_binary_mcd(bytes: &[u8], _name: &str) -> Result<Imported, I
         let Some(chunk) = chunk_of(idx) else {
             continue;
         };
-        if inline[idx].is_some() {
-            // Imported as a math run of its text.
+        if inline[idx].is_some() || raw.kind == RawRegionKind::PageBreak {
+            // A math run of its text, or the end of a page.
             continue;
         }
         report.regions_total += 1;
@@ -313,13 +326,12 @@ pub(super) fn import_binary_mcd(bytes: &[u8], _name: &str) -> Result<Imported, I
         // stays after it. The page is the anchor's page too.
         let anchored =
             raw.kind == RawRegionKind::Eq && (raw.top_px..=raw.bottom_px).contains(&raw.align_y_px);
-        let placed = place_px(
-            &page,
+        let placed = pages.place(
             raw.left_px,
             if anchored { raw.align_y_px } else { raw.top_px },
         );
 
-        let top = place_px(&page, raw.left_px, raw.top_px);
+        let top = pages.place(raw.left_px, raw.top_px);
         boxes.push(SourceBox {
             id: Some(id.clone()),
             page: top.page,
@@ -337,7 +349,12 @@ pub(super) fn import_binary_mcd(bytes: &[u8], _name: &str) -> Result<Imported, I
                 };
                 let mut embedded = (idx + 1..raw_regions.len())
                     .take_while(|&j| inline[j] == Some(idx))
-                    .map(|j| (raw_regions[j].region_id, chunk_of(j).map(convert_eq)));
+                    .map(|j| {
+                        (
+                            raw_regions[j].region_id,
+                            chunk_of(j).map(|c| convert_eq(c, &mark)),
+                        )
+                    });
                 let mut math_runs = Vec::new();
                 for _ in text.matches(EMBED) {
                     math_runs.push(match embedded.next() {
@@ -446,7 +463,7 @@ pub(super) fn import_binary_mcd(bytes: &[u8], _name: &str) -> Result<Imported, I
                 }));
                 report.regions_imported += 1;
             }
-            RawRegionKind::Eq => match convert_eq(chunk) {
+            RawRegionKind::Eq => match convert_eq(chunk, &mark) {
                 EqOutcome::Plot(plot) => {
                     regions.push(DocumentRegion::Plot(Box::new(PlotRegion {
                         id,
@@ -472,17 +489,10 @@ pub(super) fn import_binary_mcd(bytes: &[u8], _name: &str) -> Result<Imported, I
                 }
                 EqOutcome::Issue(code, message) => report.issue(code, Some(&id), message),
             },
+            RawRegionKind::PageBreak => {}
             RawRegionKind::Picture => match metafile_image(chunk) {
                 Ok(resource) => {
-                    let existing = resources
-                        .iter()
-                        .find(|(_, r)| **r == resource)
-                        .map(|(k, _)| k.clone());
-                    let key = existing.unwrap_or_else(|| {
-                        let key = format!("img{}", resources.len() + 1);
-                        resources.insert(key.clone(), resource);
-                        key
-                    });
+                    let key = super::picture::store(&mut resources, resource);
                     // The picture's box, as the reference application drew it.
                     let size = [
                         round2(((raw.right_px - raw.left_px).max(1) as f64) * PX_TO_PT),
@@ -509,6 +519,9 @@ pub(super) fn import_binary_mcd(bytes: &[u8], _name: &str) -> Result<Imported, I
     }
 
     widen_texts(&mut regions, &boxes, &page);
+    super::implicit::complete(&mut regions, &mut report);
+    super::syms::free_symbolic_names(&mut regions, false, &mut report);
+    super::redefine::rename_redefined_functions(&mut regions, &mut report);
 
     let document = ProjectDocument {
         id: DocumentId::new("Imported.eqv").expect("a plain file name is a valid id"),
@@ -521,7 +534,7 @@ pub(super) fn import_binary_mcd(bytes: &[u8], _name: &str) -> Result<Imported, I
         math_breaks: Default::default(),
         resources,
         assets: Default::default(),
-        page_breaks: Vec::new(),
+        page_breaks: pages.breaks,
         regions: regions.into_iter().map(Arc::new).collect(),
     };
 
@@ -677,13 +690,16 @@ fn par_prop_at(
 
 /// The image of a picture region: its Windows metafile (`mcad_metafile`, a standard WMF that starts
 /// `01 00 09 00 00 03`, its size in 16-bit words at offset 6) converted to SVG.
-fn metafile_image(chunk: &[u8]) -> Result<crate::image::ImageResource, String> {
+pub(super) fn metafile_image(chunk: &[u8]) -> Result<crate::image::ImageResource, String> {
     let start = find_bytes(chunk, &[0x01, 0x00, 0x09, 0x00, 0x00, 0x03], 0)
         .ok_or("no Windows metafile in the picture")?;
     let words = read_u32_le(chunk, start + 6).ok_or("truncated metafile header")? as usize;
-    let wmf = chunk
+    let mut wmf = chunk
         .get(start..start + words * 2)
-        .ok_or("truncated metafile")?;
+        .ok_or("truncated metafile")?
+        .to_vec();
+    default_font_precision(&mut wmf);
+    let wmf = wmf.as_slice();
     let svg = wmf_core::converter::convert_to_svg(wmf).map_err(|e| e.to_string())?;
     let svg = match metafile_window(wmf) {
         Some(window) => with_view_box(&String::from_utf8_lossy(&svg), window).into_bytes(),
@@ -694,16 +710,34 @@ fn metafile_image(chunk: &[u8]) -> Result<crate::image::ImageResource, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The logical window of a metafile when its drawing starts: the last `SetWindowOrg` and
-/// `SetWindowExt` records (y before x) before the first record that draws. `(x, y, width, height)`.
-fn metafile_window(wmf: &[u8]) -> Option<(i16, i16, i16, i16)> {
+/// Sets the output precision of the fonts to the default where it is 2, a value that asks nothing
+/// of the font and that the converter refuses.
+fn default_font_precision(wmf: &mut [u8]) {
+    const CREATE_FONT: [u8; 2] = [0xFB, 0x02];
+    let mut p = 18;
+    while let Some(words) = read_u32_le(wmf, p).filter(|words| *words >= 3) {
+        if wmf.get(p + 4..p + 6) == Some(&CREATE_FONT[..]) {
+            // After the size and the function: five 16-bit values, then italic, underline, strike
+            // out and character set, one byte each.
+            if let Some(precision) = wmf.get_mut(p + 20).filter(|value| **value == 2) {
+                *precision = 0;
+            }
+        }
+        p += words as usize * 2;
+    }
+}
+
+/// The size of the logical window of a metafile when its drawing starts: the last `SetWindowExt`
+/// record (y before x) before the first record that draws. Its origin is not needed: the converter
+/// measures from it.
+fn metafile_window(wmf: &[u8]) -> Option<(i16, i16)> {
     const DRAWING: [u16; 20] = [
         0x0213, 0x0324, 0x0325, 0x041B, 0x0418, 0x061C, 0x0817, 0x081A, 0x0830, 0x0538, 0x0521,
         0x0A32, 0x0B41, 0x0F43, 0x0940, 0x041F, 0x0922, 0x0B23, 0x0228, 0x0419,
     ];
     let word =
         |at: usize| -> Option<i16> { Some(i16::from_le_bytes([*wmf.get(at)?, *wmf.get(at + 1)?])) };
-    let (mut origin, mut extent) = ((0, 0), None);
+    let mut extent = None;
     let mut p = 18;
     while let Some(size) = read_u32_le(wmf, p) {
         let size = size as usize * 2;
@@ -711,20 +745,17 @@ fn metafile_window(wmf: &[u8]) -> Option<(i16, i16, i16, i16)> {
         if size < 6 || function == 0 || DRAWING.contains(&function) {
             break;
         }
-        match function {
-            0x020B => origin = (word(p + 8)?, word(p + 6)?),
-            0x020C => extent = Some((word(p + 8)?, word(p + 6)?)),
-            _ => {}
+        if function == 0x020C {
+            extent = Some((word(p + 8)?, word(p + 6)?));
         }
         p += size;
     }
-    let (width, height) = extent.filter(|&(w, h)| w > 0 && h > 0)?;
-    Some((origin.0, origin.1, width, height))
+    extent.filter(|&(w, h)| w > 0 && h > 0)
 }
 
-/// `svg` with the view box of its root element set to `window`.
-fn with_view_box(svg: &str, (x, y, width, height): (i16, i16, i16, i16)) -> String {
-    let value = format!("{x} {y} {width} {height}");
+/// `svg` with the view box of its root element set to a window of that size.
+fn with_view_box(svg: &str, (width, height): (i16, i16)) -> String {
+    let value = format!("0 0 {width} {height}");
     let Some(root) = svg.find("<svg") else {
         return svg.to_owned();
     };
@@ -753,8 +784,9 @@ enum EqOutcome {
 }
 
 /// Converts the body of an `eqRegion`.
-fn convert_eq(chunk: &[u8]) -> EqOutcome {
-    if find_tree_root(chunk).is_none() {
+/// `mark` is the reference to the class of the tree records (see [`tree_mark`]).
+fn convert_eq(chunk: &[u8], mark: &[u8]) -> EqOutcome {
+    if find_tree_root(chunk, mark).is_none() {
         // Embedded 2D/3D plots or components with no expression tree.
         return if find_bytes(chunk, b"d2_graph_format", 0).is_some()
             || find_bytes(chunk, &[0x40, 0x40, 0x19, 0xc1], 0).is_some()
@@ -770,7 +802,7 @@ fn convert_eq(chunk: &[u8]) -> EqOutcome {
             )
         };
     }
-    let tree = match parse_binary_tree(chunk) {
+    let tree = match parse_binary_tree(chunk, mark) {
         Ok(tree) => tree,
         Err(reason) => {
             return EqOutcome::Issue(
@@ -779,6 +811,12 @@ fn convert_eq(chunk: &[u8]) -> EqOutcome {
             )
         }
     };
+    if top_node(&tree).is_some_and(|top| tree.nodes[top].kind == KIND_COMPONENT) {
+        return EqOutcome::Issue(
+            "component-not-imported",
+            "components (spreadsheet, data and scripted components) are not imported".into(),
+        );
+    }
     if let Some(plot) = try_tree_to_xy_plot(&tree) {
         return EqOutcome::Plot(plot);
     }
@@ -842,15 +880,49 @@ fn alloc_region_id(raw_id: u32, next_id: &mut u32, used: &mut HashSet<String>) -
     }
 }
 
-fn place_px(page: &PageSetup, left_px: i32, top_px: i32) -> Placement {
-    let x_pt = (left_px.max(0) as f64) * PX_TO_PT;
-    let y_pt = (top_px.max(0) as f64) * PX_TO_PT;
-    let content_h = page.content_height().max(72.0);
-    let page_idx = (y_pt / content_h).floor() as u32;
-    Placement {
-        page: page_idx + 1,
-        x: round2(page.margins.left + x_pt),
-        y: round2(page.margins.top + (y_pt - (page_idx as f64) * content_h)),
+/// The pages of the worksheet: it is one continuous canvas, cut where a page is full and at the
+/// page breaks.
+struct Pages {
+    margins: Margins,
+    height: f64,
+    /// Where each run of pages starts on the canvas, points, and the number of its first page. A
+    /// run starts at the top of the worksheet and at every page break.
+    runs: Vec<(f64, u32)>,
+    breaks: Vec<PageBreak>,
+}
+
+impl Pages {
+    fn new(page: &PageSetup, mut break_tops: Vec<i32>) -> Pages {
+        let mut pages = Pages {
+            margins: page.margins,
+            height: page.content_height().max(72.0),
+            runs: vec![(0.0, 1)],
+            breaks: Vec::new(),
+        };
+        break_tops.sort_unstable();
+        break_tops.dedup();
+        for top in break_tops.into_iter().filter(|top| *top > 0) {
+            let end = pages.place(0, top);
+            pages.breaks.push(PageBreak {
+                page: end.page,
+                y: end.y,
+                auto: false,
+            });
+            pages.runs.push((f64::from(top) * PX_TO_PT, end.page + 1));
+        }
+        pages
+    }
+
+    fn place(&self, left_px: i32, top_px: i32) -> Placement {
+        let y_pt = f64::from(top_px.max(0)) * PX_TO_PT;
+        let run = self.runs.iter().rev().find(|(start, _)| *start <= y_pt);
+        let (start, first) = *run.expect("the first run starts at the top of the worksheet");
+        let full = ((y_pt - start) / self.height).floor();
+        Placement {
+            page: first + full as u32,
+            x: round2(self.margins.left + f64::from(left_px.max(0)) * PX_TO_PT),
+            y: round2(self.margins.top + (y_pt - start - full * self.height)),
+        }
     }
 }
 
@@ -1062,15 +1134,21 @@ pub(super) fn symbol_char(b: u8) -> char {
 
 /// Where the root record of a math region's tree is.
 enum TreeRoot {
-    /// A record with its `<id> 40 40` prefix, starting at this offset.
+    /// A record with its id and class reference before it, starting at this offset.
     Prefixed(usize),
     /// The root that follows the class definition of `tree`: its record (from the kind on)
     /// starts at this offset.
     AfterClass(usize),
 }
 
-fn find_tree_root(chunk: &[u8]) -> Option<TreeRoot> {
-    if let Some(rpos) = find_bytes(chunk, &[0x40, 0x40, 0x0d, 0x70], 0) {
+/// The reference to the class `tree` that follows the id of every record of an expression tree. Its
+/// number depends on the version that wrote the file, and its definition in the file gives it.
+fn tree_mark(data: &[u8]) -> Vec<u8> {
+    encode_varint(find_class_id(data, b"tree").map_or(0x40, |(_, id)| id))
+}
+
+fn find_tree_root(chunk: &[u8], mark: &[u8]) -> Option<TreeRoot> {
+    if let Some(rpos) = find_bytes(chunk, &[mark, &[0x0d, 0x70]].concat(), 0) {
         // Step back over the root node's varint id (1, 2, or 3 bytes).
         let start = if rpos >= 2 && chunk[rpos - 2] >= 0x80 {
             rpos - 3
@@ -1087,11 +1165,11 @@ fn find_tree_root(chunk: &[u8]) -> Option<TreeRoot> {
     (chunk.get(root..root + 2) == Some(&[0x0d, 0x70])).then_some(TreeRoot::AfterClass(root))
 }
 
-fn parse_binary_tree(chunk: &[u8]) -> Result<BinTree, String> {
+fn parse_binary_tree(chunk: &[u8], mark: &[u8]) -> Result<BinTree, String> {
     let mut ids: Vec<usize> = Vec::new();
     let mut parents: Vec<usize> = Vec::new();
     let mut nodes: Vec<BinTreeNode> = Vec::new();
-    let mut i = match find_tree_root(chunk).ok_or("expression tree has no root")? {
+    let mut i = match find_tree_root(chunk, mark).ok_or("expression tree has no root")? {
         TreeRoot::Prefixed(start) => start,
         TreeRoot::AfterClass(root) => {
             // The record after the root names the root's id as its parent.
@@ -1099,9 +1177,9 @@ fn parse_binary_tree(chunk: &[u8]) -> Result<BinTree, String> {
             let (child, parent) = loop {
                 let (id, after_id) =
                     decode_varint(chunk, next).ok_or("truncated tree after its root")?;
-                if chunk.get(after_id..after_id + 2) == Some(&[0x40, 0x40]) {
-                    let (parent, _) =
-                        decode_varint(chunk, after_id + 7).ok_or("truncated tree record")?;
+                if chunk.get(after_id..after_id + mark.len()) == Some(mark) {
+                    let (parent, _) = decode_varint(chunk, after_id + mark.len() + 5)
+                        .ok_or("truncated tree record")?;
                     break (id, parent);
                 }
                 next += 1;
@@ -1127,10 +1205,10 @@ fn parse_binary_tree(chunk: &[u8]) -> Result<BinTree, String> {
     };
 
     while let Some((id, after_id)) = decode_varint(chunk, i) {
-        if chunk.get(after_id..after_id + 2) != Some(&[0x40, 0x40]) {
+        if chunk.get(after_id..after_id + mark.len()) != Some(mark) {
             break;
         }
-        let k = after_id + 2;
+        let k = after_id + mark.len();
         let (Some(&lo), Some(&hi), Some(&rel)) = (chunk.get(k), chunk.get(k + 1), chunk.get(k + 4))
         else {
             break;
@@ -1178,7 +1256,7 @@ fn parse_binary_tree(chunk: &[u8]) -> Result<BinTree, String> {
         });
 
         let mut next_pat = encode_varint(id + 1);
-        next_pat.extend_from_slice(&[0x40, 0x40]);
+        next_pat.extend_from_slice(mark);
         match find_bytes(chunk, &next_pat, j) {
             Some(next_pos) => i = next_pos,
             None => break,
@@ -1212,11 +1290,21 @@ fn matrix_size_at(chunk: &[u8], off: usize) -> Option<(usize, usize)> {
 
 // ---- Tree to Equavela AST --------------------------------------------------------------------
 
+/// The node of the statement. `0x4013` and `0x4014` stand around a statement and change neither its
+/// look nor its calculation.
+fn top_node(tree: &BinTree) -> Option<usize> {
+    let mut index = tree.root;
+    loop {
+        let node = &tree.nodes[index];
+        index = node.right.or(node.left)?;
+        if !matches!(tree.nodes[index].kind, 0x4013 | 0x4014) {
+            return Some(index);
+        }
+    }
+}
+
 fn tree_to_statement(tree: &BinTree) -> Result<Statement, String> {
-    let top = tree.nodes[tree.root]
-        .right
-        .or(tree.nodes[tree.root].left)
-        .ok_or("empty expression tree")?;
+    let top = top_node(tree).ok_or("empty expression tree")?;
     let node = &tree.nodes[top];
     match node.kind {
         // Define `:=`
@@ -1270,8 +1358,12 @@ fn extract_eval_unit(tree: &BinTree, right: Option<usize>) -> Result<Option<Expr
         return Ok(None);
     };
     let n = &tree.nodes[idx];
-    // `0xc496` wraps `(0x0f2b cached_result, unit_or_empty)`.
-    let unit_idx = if n.kind == 0xc496 { n.right } else { Some(idx) };
+    // `0xc496` and `0xc216` wrap `(stored result, unit)`; the unit can be missing.
+    let unit_idx = if matches!(n.kind, 0xc496 | 0xc216) {
+        n.right
+    } else {
+        Some(idx)
+    };
     let Some(u) = unit_idx else {
         return Ok(None);
     };
@@ -1386,7 +1478,7 @@ fn node_to_expr(tree: &BinTree, index: Option<usize>) -> Result<Expr, String> {
             text: node.text.clone().unwrap_or_default(),
         })),
         KIND_EMPTY => Ok(Expr::synth(ExprKind::Placeholder)),
-        KIND_PARENS => {
+        KIND_PARENS | 0x608e => {
             let inner = node_to_expr(tree, node.right.or(node.left))?;
             // A matrix is drawn between parentheses of its own: they are not a grouping.
             if matches!(inner.kind, ExprKind::Matrix { .. }) {
@@ -1538,7 +1630,8 @@ fn node_to_expr(tree: &BinTree, index: Option<usize>) -> Result<Expr, String> {
                 true,
             )))
         }
-        0xca06 => bin(BinaryOp::Mul),
+        // `0xca35` is a multiplication with a display style of its own.
+        0xca06 | 0xca35 => bin(BinaryOp::Mul),
         0xfb07 | 0xcb07 => bin(BinaryOp::Div),
         0xca5f => bin(BinaryOp::InlineDiv),
         0xfc05 | 0xcc05 => bin(BinaryOp::Pow),
@@ -1551,34 +1644,26 @@ fn node_to_expr(tree: &BinTree, index: Option<usize>) -> Result<Expr, String> {
         0xc52c => bin(BinaryOp::Eq),
         0xc4e0 => bin(BinaryOp::And),
         0xc217 => {
-            let left = node_to_expr(tree, node.left)?;
-            let last = node_to_expr(tree, node.right)?;
             // `a, b .. c` has a sequence on the left.
-            let (first, second) = if let Some(l_idx) = node.left {
-                if tree.nodes[l_idx].kind == KIND_SEQUENCE {
-                    let mut seq = Vec::new();
-                    collect_sequence(tree, l_idx, &mut seq);
-                    if seq.len() >= 2 {
-                        (
-                            node_to_expr(tree, Some(seq[0]))?,
-                            Some(Box::new(node_to_expr(tree, Some(seq[1]))?)),
-                        )
-                    } else {
-                        (left, None)
-                    }
-                } else {
-                    (left, None)
-                }
-            } else {
-                (left, None)
+            let mut starts = Vec::new();
+            if let Some(left) = node.left {
+                collect_sequence(tree, left, &mut starts);
+            }
+            let [first, rest @ ..] = starts.as_slice() else {
+                return Err("a range without a first value".into());
+            };
+            let second = match rest {
+                [] => None,
+                [second] => Some(Box::new(node_to_expr(tree, Some(*second))?)),
+                _ => return Err("a range with more than two values before its last".into()),
             };
             Ok(Expr::synth(ExprKind::Range {
-                first: Box::new(first),
+                first: Box::new(node_to_expr(tree, Some(*first))?),
                 second,
-                last: Box::new(last),
+                last: Box::new(node_to_expr(tree, node.right)?),
             }))
         }
-        0xfd04 => {
+        0xfd04 | 0xcd04 => {
             let base = node_to_expr(tree, node.left)?;
             let mut idx_ids = Vec::new();
             if let Some(r) = node.right {
@@ -1593,7 +1678,7 @@ fn node_to_expr(tree: &BinTree, index: Option<usize>) -> Result<Expr, String> {
                 indices,
             }))
         }
-        0xfd34 => Ok(Expr::synth(ExprKind::Column {
+        0xfd34 | 0xcd34 => Ok(Expr::synth(ExprKind::Column {
             base: Box::new(node_to_expr(tree, node.left)?),
             index: Box::new(unwrap_range_parens(node_to_expr(tree, node.right)?)),
         })),
@@ -1616,12 +1701,11 @@ fn node_to_expr(tree: &BinTree, index: Option<usize>) -> Result<Expr, String> {
         0x7b9d => Ok(Expr::synth(ExprKind::Abs {
             expr: Box::new(node_to_expr(tree, node.right.or(node.left))?),
         })),
-        0x4bb7 => Ok(Expr::synth(ExprKind::Sum {
-            var: Ident::new(Name::plain("")),
-            index: None,
-            bounds: None,
-            body: Box::new(node_to_expr(tree, node.right.or(node.left))?),
-        })),
+        // The sum of the elements of a vector.
+        0x4bb7 => Ok(super::mcd::vector_sum(node_to_expr(
+            tree,
+            node.right.or(node.left),
+        )?)),
         0xfed0 => Ok(Expr::synth(ExprKind::Root {
             index: Some(Box::new(node_to_expr(tree, node.left)?)),
             radicand: Box::new(node_to_expr(tree, node.right)?),
@@ -1657,11 +1741,7 @@ fn node_to_expr(tree: &BinTree, index: Option<usize>) -> Result<Expr, String> {
             let bounds = Some(Bounds {
                 lo: Box::new(strip_parens(lo)),
                 hi: Box::new(strip_parens(hi)),
-                glyph: if node.kind == 0xf925 {
-                    BoundGlyph::In
-                } else {
-                    BoundGlyph::Equals
-                },
+                glyph: BoundGlyph::In,
             });
             match node.kind {
                 0xf940 => Ok(Expr::synth(ExprKind::Sum {
@@ -1696,6 +1776,34 @@ fn node_to_expr(tree: &BinTree, index: Option<usize>) -> Result<Expr, String> {
                 body: Box::new(body),
             }))
         }
+        // Range product: left = var, right = body
+        0xc921 => {
+            let var = expr_to_ident(node_to_expr(tree, node.left)?);
+            let body = node_to_expr(tree, node.right)?;
+            Ok(Expr::synth(ExprKind::Prod {
+                var,
+                index: None,
+                bounds: None,
+                body: Box::new(body),
+            }))
+        }
+        // Indefinite integral: left = var, right = body
+        0xf943 | 0xc943 => {
+            let var = expr_to_ident(node_to_expr(tree, node.left)?);
+            let body = node_to_expr(tree, node.right)?;
+            Ok(Expr::synth(ExprKind::Integral {
+                var,
+                bounds: None,
+                domain: None,
+                algorithm: None,
+                body: Box::new(body),
+            }))
+        }
+        // `break` in a program.
+        0x0a4d => Ok(Expr::synth(ExprKind::Program {
+            body: vec![Stmt::synth(StmtKind::Break)],
+        })),
+        KIND_SEQUENCE => Err("a list of expressions outside a call, an index or a range".into()),
         other => Err(format!("unknown binary operator `0x{other:04x}`")),
     }
 }
@@ -2116,6 +2224,121 @@ mod tests {
     }
 
     #[test]
+    fn reads_a_range_with_a_second_value() {
+        // `x := 0, 1 .. 5`.
+        let math = imported_math(&[
+            ROOT,
+            &[2, 0x40, 0x40, 0x0b, 0xc1, 0, 0, 0x80, 1],
+            &[3, 0x40, 0x40, 0x02, 0x0f, 0, 0, 0x64, 2, 0, 0, 2, 1, b'x'],
+            &[4, 0x40, 0x40, 0x17, 0xc2, 0, 0, 0x80, 2],
+            &[5, 0x40, 0x40, 0x0a, 0xc3, 0, 0, 0x40, 4],
+            &[
+                6, 0x40, 0x40, 0x02, 0x0f, 0, 0, 0x74, 5, 0, 0, 2, 1, 1, b'0',
+            ],
+            &[
+                7, 0x40, 0x40, 0x02, 0x0f, 0, 0, 0xb4, 5, 0, 0, 2, 1, 1, b'1',
+            ],
+            &[
+                8, 0x40, 0x40, 0x02, 0x0f, 0, 0, 0xb4, 4, 0, 0, 2, 1, 1, b'5',
+            ],
+        ]);
+        assert_eq!(math, "\"x := 0, 1..5\"");
+    }
+
+    #[test]
+    fn reads_the_operators_that_stand_around_or_beside_a_name() {
+        // A statement mark around the sum of a vector: `\u{2211} v =` with a stored result.
+        let math = imported_math(&[
+            ROOT,
+            &[2, 0x40, 0x40, 0x14, 0x40, 0, 0, 0x80, 1],
+            &[3, 0x40, 0x40, 0x13, 0x40, 0, 0, 0x80, 2],
+            &[4, 0x40, 0x40, 0x8c, 0xc1, 0, 0, 0x80, 3],
+            &[5, 0x40, 0x40, 0xb7, 0x4b, 0, 0, 0x40, 4],
+            &[6, 0x40, 0x40, 0x02, 0x0f, 0, 0, 0xe4, 5, 0, 0, 2, 1, b'v'],
+            &[7, 0x40, 0x40, 0x16, 0xc2, 0, 0, 0x80, 4],
+            &[8, 0x40, 0x40, 0x00, 0x0f, 0, 0, 0x40, 7],
+        ]);
+        assert_eq!(math, "\"vsum(v) =\"");
+        for (code, text) in [
+            ([0x35, 0xca], "a·b"),
+            ([0x21, 0xc9], "∏[a] b"),
+            ([0x04, 0xcd], "a[b]"),
+            ([0x34, 0xcd], "a⟨b⟩"),
+            ([0x43, 0xf9], "∫[a] b"),
+        ] {
+            let math = imported_math(&[
+                ROOT,
+                &[2, 0x40, 0x40, code[0], code[1], 0, 0, 0x80, 1],
+                &[3, 0x40, 0x40, 0x02, 0x0f, 0, 0, 0x64, 2, 0, 0, 2, 1, b'a'],
+                &[4, 0x40, 0x40, 0x02, 0x0f, 0, 0, 0xe4, 2, 0, 0, 2, 1, b'b'],
+            ]);
+            assert_eq!(math, format!("\"{text}\""));
+        }
+    }
+
+    #[test]
+    fn a_page_break_ends_the_page_and_the_regions_below_start_the_next() {
+        let class = |file: &mut Vec<u8>, name: &[u8], id: u32| {
+            file.push(name.len() as u8);
+            file.extend_from_slice(name);
+            file.extend_from_slice(&[0, 0, 0, 0, 0, 0]);
+            file.extend_from_slice(&id.to_le_bytes());
+        };
+        let region_box = |file: &mut Vec<u8>, top: i32, id: i32| {
+            file.extend_from_slice(&[0x01, 0x40, 0x55]);
+            for v in [0, top, 8000, top + 10, 0, top, 0, id] {
+                file.extend_from_slice(&v.to_le_bytes());
+            }
+        };
+        let plain = import_mcd_bytes(&binary_mcd(b"Region", &[ROOT]), "plain.mcd").unwrap();
+        assert!(!plain.text.contains("page-breaks"), "{}", plain.text);
+
+        // The math region stands at 60 px, the first break at 40 px; the second one is far below.
+        let records: [&[u8]; 4] = [
+            ROOT,
+            &[2, 0x40, 0x40, 0x0b, 0xc1, 0, 0, 0x80, 1],
+            &[3, 0x40, 0x40, 0x02, 0x0f, 0, 0, 0x64, 2, 0, 0, 2, 1, b'x'],
+            &[
+                4, 0x40, 0x40, 0x02, 0x0f, 0, 0, 0xb4, 2, 0, 0, 2, 1, 1, b'2',
+            ],
+        ];
+        let mut file = binary_mcd(b"Region", &records);
+        class(&mut file, b"PageBreak", 0x45);
+        region_box(&mut file, 40, 7);
+        file.extend_from_slice(&[0x40, 0x45]);
+        region_box(&mut file, 5000, 8);
+        let imported = import_mcd_bytes(&file, "break.mcd").unwrap();
+        assert_eq!(imported.report.page_breaks, 2);
+        assert_eq!(imported.report.regions_total, 2);
+        let id = super::DocumentId::new("break.eqv").unwrap();
+        let parsed = crate::worksheet_file::parse_document(id, &imported.text).unwrap();
+        let document = parsed.document;
+        let margins = document.page.margins;
+        let breaks = &document.page_breaks;
+        assert_eq!((breaks[0].page, breaks[0].y), (1, margins.top + 30.0));
+        // 4960 px below the first break: whole pages first, then the rest on the last one.
+        let below = 4960.0 * super::PX_TO_PT;
+        let full = (below / document.page.content_height()).floor();
+        assert_eq!(breaks[1].page, 2 + full as u32);
+        let pages: Vec<u32> = document.regions.iter().map(|r| r.page()).collect();
+        assert_eq!(pages, [1, 2]);
+    }
+
+    #[test]
+    fn reports_a_component_as_a_component() {
+        let file = binary_mcd(
+            b"Region",
+            &[
+                ROOT,
+                &[2, 0x40, 0x40, 0x5e, 0xf1, 0, 0, 0x80, 1],
+                &[3, 0x40, 0x40, 0x00, 0x0f, 0, 0, 0x40, 2],
+            ],
+        );
+        let imported = import_mcd_bytes(&file, "component.mcd").unwrap();
+        assert_eq!(imported.report.issues[0].code, "component-not-imported");
+    }
+
+    #[test]
     fn makes_an_otherwise_line_the_otherwise_branch_of_the_if_before_it() {
         // `f := program: 1 if x > 0; 0 otherwise`.
         let math = imported_math(&[
@@ -2175,6 +2398,22 @@ mod tests {
             &[
                 0x28, 0x40, 0x40, 0x02, 0x0f, 0, 0, 0xb4, 0x26, 0, 0, 2, 1, 1, b'2',
             ],
+        ]);
+        assert_eq!(math, "\"x := 2\"");
+    }
+
+    #[test]
+    fn reads_the_trees_of_a_version_with_another_class_number() {
+        let mut root = vec![4];
+        root.extend_from_slice(b"tree");
+        root.extend_from_slice(&[5, 0, 0, 0, 0, 0]);
+        root.extend_from_slice(&0x31u32.to_le_bytes());
+        root.extend_from_slice(&[0x0d, 0x70, 0, 0, 0x00, 0, 0]);
+        let math = imported_math(&[
+            &root,
+            &[10, 0x31, 0x0b, 0xc1, 0, 0, 0x80, 9],
+            &[11, 0x31, 0x02, 0x0f, 0, 0, 0x64, 10, 0, 0, 2, 1, b'x'],
+            &[12, 0x31, 0x02, 0x0f, 0, 0, 0xb4, 10, 0, 0, 2, 1, 1, b'2'],
         ]);
         assert_eq!(math, "\"x := 2\"");
     }

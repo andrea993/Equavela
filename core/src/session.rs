@@ -25,14 +25,14 @@ mod fast_symbolic;
 mod inspect;
 pub use fast_symbolic::{fast_symbolic_result, FastSymbolicInput};
 
-use crate::ast::{JuliaBlock, Name, Span, Statement, StatementKind};
+use crate::ast::{JuliaBlock, Label, Name, Segment, Span, Statement, StatementKind, TargetKind};
 use crate::codegen::{
-    demangle_ident, generate_worksheet_with, symbolic_definition_code, GenOptions, GeneratedRegion,
-    GeneratedWorksheet,
+    demangle_ident, generate_worksheet_with, symbolic_definition_code, symbolic_number_code,
+    GenOptions, GeneratedRegion, GeneratedWorksheet, SymbolicScope,
 };
 use crate::edit::{self, EditCommand, EditError};
 use crate::environment::{resolve_environment_with_archive, WorksheetEnvironment};
-use crate::graph::{DependencyGraph, FailureTracker, GraphError};
+use crate::graph::{DependencyGraph, FailureTracker, GraphError, ResolvedReference};
 use crate::kernel::{ProgressParams, RpcId};
 use crate::kernel_manager::{
     EvaluateRequest, EvaluateResponse, InstallResult, KernelError, KernelInfo, KernelManager,
@@ -584,6 +584,7 @@ impl Derived {
                 || left.code != right.code
                 || left.value != right.value
                 || left.symbolic_target != right.symbolic_target
+                || left.symbolic_number != right.symbolic_number
                 || display_unit_parts(left) != display_unit_parts(right)
             {
                 return false;
@@ -868,6 +869,8 @@ struct Fingerprint {
     display_unit: Option<String>,
     /// The JSON of the symbolic request (expression, keywords, definitions in scope).
     symbolic: Option<String>,
+    /// Whether the region shows the number of its symbolic result.
+    number: bool,
 }
 
 impl Fingerprint {
@@ -876,6 +879,7 @@ impl Fingerprint {
     fn matches(&self, region: &GeneratedRegion, symbolic: Option<&SymbolicRequest>) -> bool {
         self.code == region.code
             && self.value == region.value
+            && self.number == region.symbolic_number
             && self.display_unit.as_deref() == region.display_unit.as_ref().map(|u| u.code.as_str())
             && match (&self.symbolic, symbolic) {
                 (None, None) => true,
@@ -891,6 +895,7 @@ fn fingerprint(region: &GeneratedRegion, symbolic: Option<&SymbolicRequest>) -> 
         value: region.value.clone(),
         display_unit: region.display_unit.as_ref().map(|unit| unit.code.clone()),
         symbolic: symbolic.map(|request| request_json(request).to_string()),
+        number: region.symbolic_number,
     }
 }
 
@@ -962,6 +967,10 @@ struct PackageProblem {
 /// never while the kernel is called, and before the results store when both are needed.
 struct PassState {
     sent: HashMap<RegionKey, Fingerprint>,
+    /// The calculated definitions that hold only for symbolic evaluations, with the reason why
+    /// they have no numeric value: a symbolic result with undefined names, or a function that
+    /// reads one.
+    symbolic_only: HashMap<RegionKey, String>,
     kernel_generation: Option<u64>,
     needs_reset: bool,
     /// Packages that failed to import in the kernel, with the reason.
@@ -1010,6 +1019,7 @@ impl Default for SharedPassState {
     fn default() -> Self {
         SharedPassState(Arc::new(Mutex::new(PassState {
             sent: HashMap::new(),
+            symbolic_only: HashMap::new(),
             kernel_generation: None,
             needs_reset: true,
             package_errors: HashMap::new(),
@@ -1629,6 +1639,9 @@ impl WorksheetSession {
             }
             if let Some(request) = self.derived.symbolic.get(gid) {
                 text.push_str(&request_json(request).to_string());
+            }
+            if region.symbolic_number {
+                text.push_str("\u{1e}=");
             }
         }
         // The Fowler-Noll-Vo hash: the same text gives the same fingerprint in every run and version.
@@ -2649,6 +2662,7 @@ impl Pass {
                 break;
             }
             let key = derived.keys[gid].clone();
+            self.state.lock().symbolic_only.remove(&key);
             if let Some(message) = tracker.mark_blocked(gid) {
                 let blocker = tracker.blocker(gid).map(|b| derived.keys[b].clone());
                 self.state.lock().sent.remove(&key);
@@ -2673,6 +2687,33 @@ impl Pass {
                 continue;
             };
             let region = &derived.generated.regions[index];
+            // A symbolic evaluation and the definition of a function do not need the numbers of
+            // the definitions they read; any other region does.
+            let without_number = if derived.symbolic.contains_key(gid) {
+                None
+            } else {
+                self.producer_without_number(&derived, gid)
+            };
+            if let Some(reason) = &without_number {
+                if !defines_function(&derived, gid) {
+                    let _ = tracker.mark_failed(gid);
+                    self.state.lock().sent.remove(&key);
+                    summary.failed += 1;
+                    self.publish(
+                        &key,
+                        RegionState::Error {
+                            failure: simple_failure(
+                                FailureKind::Evaluation,
+                                reason.clone(),
+                                &derived,
+                                gid,
+                            ),
+                        },
+                        progress,
+                    );
+                    continue;
+                }
+            }
             let untrusted = if !region.needs_julia && !region.writes_files {
                 None
             } else if !self.trusted {
@@ -2715,6 +2756,7 @@ impl Pass {
                 continue;
             }
             let mut restore = None;
+            let mut restored_symbolic = false;
             if restoring {
                 match pending
                     .as_ref()
@@ -2733,7 +2775,11 @@ impl Pass {
                                     RegionState::Value {
                                         value: Some(KernelValue::Symbolic { expr, .. }),
                                         ..
-                                    } => Some(symbolic_definition_code(target, expr)),
+                                    } => Some(symbolic_definition_code(
+                                        target,
+                                        expr,
+                                        &self.symbolic_scope(&derived, gid),
+                                    )),
                                     _ => return None,
                                 },
                                 None => {
@@ -2745,6 +2791,9 @@ impl Pass {
                     }
                     _ => restoring = false,
                 }
+            }
+            if restore.is_some() {
+                restored_symbolic = region.symbolic_target.is_some();
             }
             // Packages and the environment are set up once per pass, and only for a
             // trusted worksheet (importing a package runs its code).
@@ -2796,7 +2845,12 @@ impl Pass {
                         id: region.id.clone(),
                         code: (!region.code.is_empty()).then(|| region.code.clone()),
                         value: region.value.clone(),
-                        display_unit: region.display_unit.as_ref().map(|unit| unit.code.clone()),
+                        // The unit of the number of a symbolic result goes with that number.
+                        display_unit: region
+                            .display_unit
+                            .as_ref()
+                            .filter(|_| !region.symbolic_number)
+                            .map(|unit| unit.code.clone()),
                         capture: region.julia_cell,
                         restore: None,
                     },
@@ -2851,14 +2905,7 @@ impl Pass {
                             }
                         }
                     }
-                    let display_unit = response.region(gid).and_then(|r| {
-                        let unit = region.display_unit.as_ref()?;
-                        Some(DisplayUnit {
-                            text: unit.text.clone(),
-                            divisor: r.display_unit.as_ref()?.unit_divisor()?,
-                            offset: r.display_offset,
-                        })
-                    });
+                    let mut display_unit = shown_unit(&response, region);
                     // a Julia cell keeps what it wrote, how long it took and its trace.
                     if region.julia_cell {
                         let output = response.region(gid).map(|r| CellOutput {
@@ -2871,9 +2918,17 @@ impl Pass {
                         });
                         self.results.lock().set_output(&key, output);
                     }
-                    let result = response.region(gid).map(|r| r.outcome.clone());
+                    let mut result = response.region(gid).map(|r| r.outcome.clone());
+                    let mut no_number = without_number.clone();
+                    if let (true, Some(RegionOutcome::Error(error))) = (restored_symbolic, &result)
+                    {
+                        // The stored symbolic result still holds, without a numeric value.
+                        no_number = Some(no_numeric_value(&derived, gid, &error.message));
+                        result = Some(RegionOutcome::Restored);
+                    }
                     match result {
                         Some(RegionOutcome::Restored) => {
+                            self.set_symbolic_only(&key, no_number);
                             let stored = pending
                                 .as_ref()
                                 .and_then(|p| p.regions.get(&key))
@@ -2894,7 +2949,11 @@ impl Pass {
                                 let mut request = spec.clone();
                                 request.origin = origin;
                                 match self.symbolic_step(&derived, gid, &request, region) {
-                                    SymbolicStep::Value(symbolic) => value = Some(symbolic),
+                                    SymbolicStep::Value(symbolic, reason, unit) => {
+                                        value = Some(symbolic);
+                                        no_number = reason;
+                                        display_unit = unit;
+                                    }
                                     SymbolicStep::Failed(failure) => {
                                         let _ = tracker.mark_failed(gid);
                                         self.state.lock().sent.remove(&key);
@@ -2932,6 +2991,7 @@ impl Pass {
                                     }
                                 }
                             }
+                            self.set_symbolic_only(&key, no_number);
                             self.state.lock().sent.insert(
                                 key.clone(),
                                 fingerprint(region, derived.symbolic.get(gid)),
@@ -3147,6 +3207,88 @@ impl Pass {
         self.trusted && !self.untrusted_references.contains_key(document)
     }
 
+    /// Why a definition that `gid` reads has no numeric value, if one has none.
+    fn producer_without_number(&self, derived: &Derived, gid: &str) -> Option<String> {
+        let state = self.state.lock();
+        if state.symbolic_only.is_empty() {
+            return None;
+        }
+        derived
+            .graph()
+            .dependencies_of(gid)?
+            .iter()
+            .find_map(|producer| {
+                state
+                    .symbolic_only
+                    .get(derived.keys.get(producer)?)
+                    .cloned()
+            })
+    }
+
+    /// The definitions that region `gid` reads, itself or through other definitions, and that have
+    /// a numeric value: a name left in its symbolic result stands for that value. A name read in
+    /// several versions is the one the region reads itself, else the last one.
+    fn symbolic_scope(&self, derived: &Derived, gid: &str) -> SymbolicScope {
+        let graph = derived.graph();
+        let mut reached: HashSet<String> = HashSet::new();
+        let mut queue = vec![gid.to_owned()];
+        while let Some(current) = queue.pop() {
+            for dependency in graph.dependencies_of(&current).unwrap_or_default() {
+                if reached.insert(dependency.clone()) {
+                    queue.push(dependency);
+                }
+            }
+        }
+        let state = self.state.lock();
+        // By name: whether the region reads it itself, the rank and the definition.
+        let mut scope: HashMap<&[Segment], (bool, usize, &ResolvedReference)> = HashMap::new();
+        for reference in graph.resolved_references() {
+            let own = reference.region_id == gid;
+            let producer = &reference.definition_region_id;
+            if !(own || reached.contains(&reference.region_id))
+                || producer == gid
+                || !matches!(reference.definition_label, Label::Var | Label::Fn)
+            {
+                continue;
+            }
+            let rank = graph.evaluation_rank(producer).unwrap_or_default();
+            let entry = scope
+                .entry(&reference.definition_name.segments)
+                .or_insert((own, rank, reference));
+            if (own, rank) > (entry.0, entry.1) {
+                *entry = (own, rank, reference);
+            }
+        }
+        scope
+            .into_iter()
+            .filter_map(|(segments, (_, _, reference))| {
+                let producer = &reference.definition_region_id;
+                if state
+                    .symbolic_only
+                    .contains_key(derived.keys.get(producer)?)
+                {
+                    return None;
+                }
+                let index = *derived.generated_index.get(producer)?;
+                let ident = derived.generated.regions[index]
+                    .defined
+                    .iter()
+                    .find(|ident| {
+                        demangle_ident(ident).is_some_and(|(name, _)| name == segments)
+                    })?;
+                let function = reference.definition_label == Label::Fn;
+                Some((reference.definition_name.clone(), ident.clone(), function))
+            })
+            .collect()
+    }
+
+    /// Records whether the calculated region `key` holds only for symbolic evaluations.
+    fn set_symbolic_only(&self, key: &RegionKey, reason: Option<String>) {
+        if let Some(reason) = reason {
+            self.state.lock().symbolic_only.insert(key.clone(), reason);
+        }
+    }
+
     /// Runs the symbolic request of a region and maps the outcome.
     fn symbolic_step(
         &self,
@@ -3157,12 +3299,33 @@ impl Pass {
     ) -> SymbolicStep {
         match self.symbolic_request(request) {
             Ok(SymbolicOutcome::Value(value)) => {
+                let mut value = value;
+                let mut no_number = None;
+                let mut unit = None;
                 // A definition by a symbolic result becomes usable in numeric regions: the
-                // result is generated as numeric code that replaces the placeholder.
-                if let (Some(target), KernelValue::Symbolic { expr, .. }) =
-                    (&region.symbolic_target, &value)
+                // result is generated as numeric code that replaces the placeholder. An
+                // evaluation with `=` after the arrow also asks for the value of the result.
+                if let KernelValue::Symbolic {
+                    expr,
+                    number,
+                    number_error,
+                    ..
+                } = &mut value
                 {
-                    let code = symbolic_definition_code(target, expr);
+                    let scope = self.symbolic_scope(derived, gid);
+                    let code = region
+                        .symbolic_target
+                        .as_ref()
+                        .map(|target| symbolic_definition_code(target, expr, &scope));
+                    let shown = region
+                        .symbolic_number
+                        .then(|| match &region.symbolic_target {
+                            Some(target) => target.ident.clone(),
+                            None => symbolic_number_code(expr, &scope),
+                        });
+                    if code.is_none() && shown.is_none() {
+                        return SymbolicStep::Value(value, None, None);
+                    }
                     let definition = EvaluateRequest {
                         worksheet: self.worksheet_id.clone(),
                         reset: false,
@@ -3178,21 +3341,38 @@ impl Pass {
                         module_name: None,
                         regions: vec![RegionInput {
                             id: region.id.clone(),
-                            code: Some(code),
-                            value: None,
-                            display_unit: None,
+                            code,
+                            value: shown,
+                            display_unit: region
+                                .display_unit
+                                .as_ref()
+                                .filter(|_| region.symbolic_number)
+                                .map(|unit| unit.code.clone()),
                             capture: false,
                             restore: None,
                         }],
                     };
                     match self.evaluate_request(&definition, &mut |_| {}) {
                         Ok(response) => {
-                            if let Some(RegionOutcome::Error(error)) =
-                                response.region(gid).map(|r| r.outcome.clone())
-                            {
-                                return SymbolicStep::Failed(map_region_error(
-                                    derived, gid, &error,
-                                ));
+                            unit = shown_unit(&response, region);
+                            match response.region(gid).map(|r| r.outcome.clone()) {
+                                // The symbolic result holds; only its numeric value is missing.
+                                Some(RegionOutcome::Error(error)) => {
+                                    if region.symbolic_number {
+                                        *number_error = Some(
+                                            self.producer_without_number(derived, gid)
+                                                .unwrap_or_else(|| error.message.clone()),
+                                        );
+                                    }
+                                    if region.symbolic_target.is_some() {
+                                        no_number =
+                                            Some(no_numeric_value(derived, gid, &error.message));
+                                    }
+                                }
+                                Some(RegionOutcome::Value(shown)) => {
+                                    *number = shown.map(Box::new);
+                                }
+                                _ => {}
                             }
                         }
                         Err(KernelError::Interrupted) | Err(KernelError::Timeout) => {
@@ -3213,7 +3393,7 @@ impl Pass {
                         }
                     }
                 }
-                SymbolicStep::Value(value)
+                SymbolicStep::Value(value, no_number, unit)
             }
             Ok(SymbolicOutcome::Error(error)) => SymbolicStep::Failed(simple_failure(
                 FailureKind::Evaluation,
@@ -3386,7 +3566,9 @@ fn stale_after_incomplete(state: Option<&RegionState>) -> RegionState {
 
 /// The outcome of the symbolic request of one region.
 enum SymbolicStep {
-    Value(KernelValue),
+    /// The result, for a definition without a numeric value the reason, and the unit its
+    /// number is shown in.
+    Value(KernelValue, Option<String>, Option<DisplayUnit>),
     Failed(RegionFailure),
     Interrupted(RegionFailure),
     Crashed(RegionFailure),
@@ -3544,6 +3726,14 @@ fn derive(
     let mut options = options.clone();
     options.references = std::sync::Arc::clone(project.references());
     options.numeric = std::sync::Arc::new(numeric_choices(project, &analysis));
+    options.plot_curves = std::sync::Arc::new(
+        analysis
+            .nodes()
+            .iter()
+            .filter(|node| plot::is_curve_region_id(&node.origin.region_id))
+            .map(|node| crate::project::graph_id(node.id))
+            .collect(),
+    );
     let generated = generate_worksheet_with(worksheet, graph, options)?;
     let mut keys = HashMap::new();
     let mut by_key = HashMap::new();
@@ -3624,6 +3814,50 @@ fn statement_span(derived: &Derived, gid: &str) -> Option<Span> {
         .iter()
         .find(|region| region.id == gid)
         .map(|region| region.statement.span)
+}
+
+/// Whether region `gid` defines a worksheet function, whose body is calculated when it is called.
+fn defines_function(derived: &Derived, gid: &str) -> bool {
+    derived
+        .analysis
+        .worksheet()
+        .regions
+        .iter()
+        .find(|region| region.id == gid)
+        .is_some_and(|region| {
+            matches!(
+                &region.statement.kind,
+                StatementKind::Define { target, .. } | StatementKind::GlobalDefine { target, .. }
+                    if matches!(target.kind, TargetKind::FunctionHead { .. })
+            )
+        })
+}
+
+/// The unit override the response gives for the number of `region`.
+fn shown_unit(response: &EvaluateResponse, region: &GeneratedRegion) -> Option<DisplayUnit> {
+    let unit = region.display_unit.as_ref()?;
+    let result = response.region(&region.id)?;
+    Some(DisplayUnit {
+        text: unit.text.clone(),
+        divisor: result.display_unit.as_ref()?.unit_divisor()?,
+        offset: result.display_offset,
+    })
+}
+
+/// The error of a numeric use of the definition `gid`, whose symbolic result has no number.
+fn no_numeric_value(derived: &Derived, gid: &str, reason: &str) -> String {
+    match derived
+        .graph()
+        .definitions()
+        .iter()
+        .find(|d| d.region_id == gid)
+    {
+        Some(definition) => format!(
+            "{} has no numeric value: {reason}",
+            print_name(&definition.name)
+        ),
+        None => reason.to_owned(),
+    }
 }
 
 fn simple_failure(

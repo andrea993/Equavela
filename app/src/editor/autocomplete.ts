@@ -4,7 +4,7 @@
 
 import { UNIT_NAMES } from "../math/units";
 import { BUILTIN_ENTRIES, SUBSCRIPTED_BUILTINS } from "../catalog/builtins";
-import { SYMBOLIC_KEYWORDS } from "../catalog/palettes";
+import { SYMBOLIC_KEYWORD_HELP, SYMBOLIC_KEYWORDS } from "../catalog/palettes";
 import { get } from "./tree";
 import { runCommand, typeText, type EditorState } from "./model";
 
@@ -47,7 +47,7 @@ export const BUILTIN_COMPLETIONS: readonly Completion[] = BUILTIN_ENTRIES.map((e
 export const SYMBOLIC_KEYWORD_COMPLETIONS: readonly Completion[] = SYMBOLIC_KEYWORDS.map((name) => ({
   name,
   kind: "builtin" as const,
-  description: "Symbolic keyword",
+  description: SYMBOLIC_KEYWORD_HELP[name] ? `Symbolic keyword: ${SYMBOLIC_KEYWORD_HELP[name]}` : "Symbolic keyword",
 }));
 
 /** Whether the caret is in the keyword of a symbolic evaluation (`simplify`, `solve`, ...). */

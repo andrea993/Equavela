@@ -305,6 +305,21 @@ export function setLegendPosition(
   return next;
 }
 
+/** The stored text sizes of the plot title, of the axis titles and units, and of the axis numbers. */
+export type PlotFontSize = "title_font_size" | "axis_title_font_size" | "tick_font_size";
+
+/** Sets one text size in points (6..36); `null` is automatic. */
+export function setPlotFontSize(
+  spec: PlotSpec,
+  field: PlotFontSize,
+  sizePt: number | null,
+): PlotSpec {
+  const next: PlotSpec = { ...spec };
+  if (sizePt === null || !Number.isFinite(sizePt)) delete next[field];
+  else next[field] = Math.min(36, Math.max(6, sizePt));
+  return next;
+}
+
 /** Legend font size in points (6..36); `null` or the default 12 pt restores the default size. */
 export function setLegendFontSize(spec: PlotSpec, sizePt: number | null): PlotSpec {
   const next: PlotSpec = { ...spec };

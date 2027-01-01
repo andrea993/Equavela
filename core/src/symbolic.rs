@@ -173,6 +173,8 @@ pub fn parse_symbolic_result(result: &Value) -> Result<SymbolicOutcome, String> 
             Ok(SymbolicOutcome::Value(KernelValue::Symbolic {
                 expr: Box::new(expr),
                 text,
+                number: None,
+                number_error: None,
             }))
         }
         Some("error") => {
@@ -268,13 +270,13 @@ fn symbolic_solving_call<'a>(statement: &'a Statement, function: &str) -> Option
 /// free in it. `None` for a statement without a symbolic tail.
 fn statement_symbolic(statement: &Statement) -> Option<(Expr, Vec<SymbolicKeyword>, Vec<Name>)> {
     match &statement.kind {
-        StatementKind::Symbolic { expr, keywords } => {
+        StatementKind::Symbolic { expr, keywords, .. } => {
             Some((expr.clone(), keywords_of(keywords), Vec::new()))
         }
         StatementKind::Define {
             target,
             rhs,
-            tail: Some(Tail::Sym { keywords }),
+            tail: Some(Tail::Sym { keywords, .. }),
         } => {
             let free = match &target.kind {
                 TargetKind::FunctionHead { params, .. } => {
@@ -348,7 +350,7 @@ fn statement_definition(statement: &Statement) -> Option<SymbolicDefinition> {
     let (target, rhs, keywords) = match &statement.kind {
         StatementKind::Define { target, rhs, tail } => {
             let keywords = match tail {
-                Some(Tail::Sym { keywords }) => keywords_of(keywords),
+                Some(Tail::Sym { keywords, .. }) => keywords_of(keywords),
                 _ => Vec::new(),
             };
             (target, rhs, keywords)

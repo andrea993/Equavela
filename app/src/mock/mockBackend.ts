@@ -1552,6 +1552,7 @@ export function createMockBackend(options: MockOptions = {}): MockBackend {
     exportPdf: async (path, widthPt, heightPt) => ({ path, pages: 1, width_pt: widthPt, height_pt: heightPt }),
     // The native clipboard of the mock keeps what was written, for the tests and the browser preview
     // (`globalThis.__equavelaMockClipboard`), and the web clipboard gets the text.
+    readClipboardText: async () => null,
     writeClipboardPicture: async (text, png, svg) => {
       (globalThis as { __equavelaMockClipboard?: unknown }).__equavelaMockClipboard = { text, png, svg };
       await navigator.clipboard?.writeText?.(text).catch(() => undefined);

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use equavela_core::ast::{Expr, ExprKind, Name};
 use equavela_core::codegen::GenOptions;
+use equavela_core::edit::EditCommand;
 use equavela_core::graph::{DependencyGraph, Region, Worksheet};
 use equavela_core::kernel_manager::{KernelConfig, KernelManager};
 use equavela_core::kernel_value::KernelValue;
@@ -214,7 +215,7 @@ fn results_are_normalized_and_printed_in_canonical_text() {
             "split": false
         }}
     });
-    let SymbolicOutcome::Value(KernelValue::Symbolic { expr, text }) =
+    let SymbolicOutcome::Value(KernelValue::Symbolic { expr, text, .. }) =
         parse_symbolic_result(&result).unwrap()
     else {
         panic!("not a symbolic value");
@@ -371,7 +372,7 @@ fn algebraic_substitution_runs_through_a_worksheet() {
 fn symbolic_result(session: &WorksheetSession, region_id: &str) -> (String, Expr) {
     match region_state(session, region_id) {
         RegionState::Value {
-            value: Some(KernelValue::Symbolic { expr, text }),
+            value: Some(KernelValue::Symbolic { expr, text, .. }),
             ..
         } => {
             // The printed text is what the parser accepts, and printing it again is a fixed point.
@@ -623,6 +624,337 @@ fn names_defined_by_a_symbolic_result_work_in_numeric_regions() {
     kernel.shutdown();
 }
 
+/// A symbolic result with undefined names has no numeric value, but it holds: the symbolic
+/// evaluations and the functions below use it, and only the regions that need a number fail.
+#[test]
+fn a_symbolic_result_with_undefined_names_is_used_by_the_symbolic_regions_below() {
+    use equavela_core::stored_results::{decode, encode};
+    let Some(kernel) = symbolic_kernel() else {
+        return;
+    };
+    let math = [
+        ("a", "a := 2"),
+        ("b", "b := 3"),
+        ("c", "c := (a·x + b)^2 →[coeffs, x]"),
+        ("cs", "c →"),
+        ("d", "d := c[1]^2 →[expand]"),
+        ("ds", "d →"),
+        ("g", "G(s) := c[1]·s + d"),
+        ("gs", "G(s) →"),
+        ("cn", "c[1] ="),
+        ("dn", "d ="),
+        ("gn", "G(2) ="),
+        ("w", "w := c[2]"),
+        ("ws", "w →"),
+    ];
+    let symbolic = ["c", "cs", "d", "ds", "g", "gs"];
+    let error = |sheet: &WorksheetSession, id: &str| match region_state(sheet, id) {
+        RegionState::Error { failure } => failure.message,
+        other => panic!("region {id}: unexpected {other:?}"),
+    };
+    let without_numbers = |sheet: &WorksheetSession| {
+        assert_eq!(symbolic_result(sheet, "cs").0, "[b^2; 2·a·b; a^2]");
+        assert_eq!(symbolic_result(sheet, "ds").0, "4·a^2·b^2");
+        assert_eq!(symbolic_result(sheet, "gs").0, "4·a^2·b^2 + 2·a·b·s");
+        for id in symbolic {
+            assert!(
+                matches!(region_state(sheet, id), RegionState::Value { .. }),
+                "{id}"
+            );
+        }
+        assert_eq!(error(sheet, "cn"), "c has no numeric value: b is undefined");
+        assert_eq!(error(sheet, "dn"), "d has no numeric value: a is undefined");
+        // The reason names the definition it comes from, also through a function.
+        assert_eq!(error(sheet, "gn"), "c has no numeric value: b is undefined");
+        assert_eq!(error(sheet, "w"), "c has no numeric value: b is undefined");
+        assert!(error(sheet, "ws").starts_with("depends on failed region"));
+        let peek = sheet.definition_values(&[("c".into(), 1)]);
+        assert_eq!(
+            peek[0].error.as_deref(),
+            Some("c has no numeric value: b is undefined")
+        );
+    };
+
+    let mut sheet = session(Arc::clone(&kernel), &math[2..]);
+    sheet.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
+    without_numbers(&sheet);
+    // The next pass calculates only the regions in error, and still knows why.
+    sheet.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
+    without_numbers(&sheet);
+
+    // Opened again from its stored results.
+    let results = sheet.stored_results();
+    let root = results.entries[0].key.document.clone();
+    let stored = decode(&encode(&results, &root), &root).unwrap();
+    let mut reopened = session(Arc::clone(&kernel), &math[2..]);
+    assert_eq!(reopened.restore_results(stored), math.len() - 2);
+    reopened
+        .recalculate(RecalcMode::Changed, &mut |_| {})
+        .unwrap();
+    without_numbers(&reopened);
+
+    // With the names defined every region has its value, and loses it with them.
+    let mut full = session(Arc::clone(&kernel), &math);
+    full.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
+    assert_eq!(real_value(&full, "cn"), 12.0);
+    assert_eq!(real_value(&full, "dn"), 144.0);
+    assert_eq!(real_value(&full, "gn"), 168.0);
+    let document = DocumentId::new("/root.eqv").unwrap();
+    for enabled in [false, true] {
+        for id in ["a", "b"] {
+            full.apply_edit(
+                &document,
+                "Enable or disable",
+                EditCommand::SetEnabled {
+                    region_id: id.into(),
+                    enabled,
+                },
+            )
+            .unwrap();
+        }
+        full.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
+        if enabled {
+            assert_eq!(real_value(&full, "cn"), 12.0);
+            assert_eq!(real_value(&full, "gn"), 168.0);
+        } else {
+            without_numbers(&full);
+        }
+    }
+    kernel.shutdown();
+}
+
+/// `K := K` forgets K: below it the name is a letter for the symbolic evaluations and undefined
+/// for the numeric ones, until it is defined again.
+#[test]
+fn a_name_defined_as_itself_is_forgotten() {
+    let Some(kernel) = symbolic_kernel() else {
+        return;
+    };
+    let mut sheet = session(
+        Arc::clone(&kernel),
+        &[
+            ("k", "K := 3"),
+            ("f", "f(x) := K·x"),
+            ("above", "K·y →"),
+            ("forget", "K := K"),
+            ("letter", "K·y →"),
+            ("number", "K ="),
+            ("earlier", "f(2) ="),
+            ("c", "c := (K·z + 1)^2 →[coeffs, z]"),
+            ("c1", "c[1] ="),
+            ("again", "K := 5"),
+            ("value", "K ="),
+            ("both", "K := K ="),
+            ("after", "K ="),
+            // A name that was never defined, a function, and a built-in hidden for a while.
+            ("unknown", "q := q"),
+            ("function", "f := f"),
+            ("call", "f(2) ="),
+            ("e", "e := 7"),
+            ("e_back", "e := e"),
+            ("ln_e", "ln(e) ="),
+        ],
+    );
+    sheet.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
+    let error = |sheet: &WorksheetSession, id: &str| match region_state(sheet, id) {
+        RegionState::Error { failure } => failure.message,
+        other => panic!("region {id}: unexpected {other:?}"),
+    };
+    assert_eq!(symbolic_result(&sheet, "above").0, "3·y");
+    assert_eq!(symbolic_result(&sheet, "letter").0, "K·y");
+    assert_eq!(symbolic_result(&sheet, "c").0, "[1; 2·K; K^2]");
+    for id in ["number", "both", "after"] {
+        assert_eq!(error(&sheet, id), "K is undefined", "{id}");
+    }
+    assert_eq!(
+        error(&sheet, "c1"),
+        "c has no numeric value: K is undefined"
+    );
+    assert_eq!(error(&sheet, "call"), "f is undefined");
+    assert_eq!(real_value(&sheet, "earlier"), 6.0);
+    assert_eq!(real_value(&sheet, "value"), 5.0);
+    assert_eq!(real_value(&sheet, "ln_e"), 1.0);
+    for id in ["forget", "unknown", "function", "e_back"] {
+        assert!(
+            matches!(
+                region_state(&sheet, id),
+                RegionState::Value { value: None, .. }
+            ),
+            "{id}"
+        );
+    }
+    // Without the region that forgets it, K is a number again.
+    sheet
+        .apply_edit(
+            &DocumentId::new("/root.eqv").unwrap(),
+            "Disable",
+            EditCommand::SetEnabled {
+                region_id: "forget".into(),
+                enabled: false,
+            },
+        )
+        .unwrap();
+    sheet.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
+    assert_eq!(symbolic_result(&sheet, "letter").0, "3·y");
+    assert_eq!(real_value(&sheet, "number"), 3.0);
+    assert_eq!(real_value(&sheet, "c1"), 6.0);
+    kernel.shutdown();
+}
+
+/// `e → =` shows the symbolic result and its number, with the unit override of the number.
+#[test]
+fn an_arrow_followed_by_an_equal_sign_shows_the_number_of_the_result() {
+    use equavela_core::stored_results::{decode, encode};
+    let Some(kernel) = symbolic_kernel() else {
+        return;
+    };
+    let math = [
+        ("k", "K := 3"),
+        ("e", "∫[x ∈ 1..2] x → ="),
+        ("s", "K·(K + 1) →[syms, K] ="),
+        ("c", "c := (K·z + 1)^2 →[syms, K][coeffs, z] ="),
+        ("c1", "c[1] ="),
+        ("u", "2·m@unit·K →[syms, K] = … cm"),
+        ("free", "(q + 1)^2 →[expand] ="),
+        ("d", "d := q + K →[syms, K] ="),
+        ("f", "f(x) := x·K → ="),
+        ("f2", "f(2) ="),
+    ];
+    let number = |sheet: &WorksheetSession, id: &str| match region_state(sheet, id) {
+        RegionState::Value {
+            value:
+                Some(KernelValue::Symbolic {
+                    number,
+                    number_error,
+                    ..
+                }),
+            display_unit,
+        } => (
+            number.map(|n| *n),
+            number_error,
+            display_unit.map(|u| u.text),
+        ),
+        other => panic!("region {id}: unexpected {other:?}"),
+    };
+    let real = |x: f64| Some(KernelValue::real(x));
+    let check = |sheet: &WorksheetSession| {
+        assert_eq!(symbolic_result(sheet, "e").0, "3/2");
+        assert_eq!(number(sheet, "e"), (real(1.5), None, None));
+        assert_eq!(number(sheet, "s").0, real(12.0));
+        assert_eq!(symbolic_result(sheet, "c").0, "[1; 2·K; K^2]");
+        match number(sheet, "c").0 {
+            Some(value @ KernelValue::Matrix { .. }) => assert_eq!(
+                value.block(0, 0, 3, 1).unwrap(),
+                [1.0, 6.0, 9.0].map(KernelValue::real)
+            ),
+            other => panic!("unexpected {other:?}"),
+        }
+        assert_eq!(real_value(sheet, "c1"), 6.0);
+        let (value, error, unit) = number(sheet, "u");
+        assert!(
+            matches!(value, Some(KernelValue::Quantity { .. })),
+            "{value:?} {error:?} {}",
+            symbolic_result(sheet, "u").0
+        );
+        assert_eq!((error, unit.as_deref()), (None, Some("cm")));
+        // The formula stays when it has no number.
+        assert_eq!(symbolic_result(sheet, "free").0, "q^2 + 2·q + 1");
+        for id in ["free", "d"] {
+            let (value, error, _) = number(sheet, id);
+            assert_eq!((value, error.as_deref()), (None, Some("q is undefined")));
+        }
+        // A function has no number of its own.
+        assert_eq!(number(sheet, "f"), (None, None, None));
+        assert_eq!(real_value(sheet, "f2"), 6.0);
+    };
+    let mut sheet = session(Arc::clone(&kernel), &math);
+    sheet.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
+    check(&sheet);
+
+    // The stored results keep the numbers, and the definitions stay usable.
+    let results = sheet.stored_results();
+    let root = results.entries[0].key.document.clone();
+    let stored = decode(&encode(&results, &root), &root).unwrap();
+    let mut reopened = session(Arc::clone(&kernel), &math);
+    assert_eq!(reopened.restore_results(stored), math.len());
+    check(&reopened);
+    reopened
+        .recalculate(RecalcMode::Changed, &mut |_| {})
+        .unwrap();
+    check(&reopened);
+    kernel.shutdown();
+}
+
+/// `syms, K` keeps K as a symbol in one evaluation, and the result has K's number where one is
+/// needed.
+#[test]
+fn syms_keeps_a_symbol_whose_number_is_used_below() {
+    use equavela_core::stored_results::{decode, encode};
+    let Some(kernel) = symbolic_kernel() else {
+        return;
+    };
+    let math = [
+        ("k", "K := 3"),
+        ("t", "T := 2"),
+        ("c", "c := (K·z + T)^2 →[syms, K, T][coeffs, z]"),
+        ("cs", "c →"),
+        ("cn", "c[1] ="),
+        ("f", "F(z) := K·z^2"),
+        ("kept", "F(z) →[syms, K]"),
+        ("plain", "F(z) →"),
+        ("g", "G(z) := F(z) + 1 →[syms, K]"),
+        // A later K changes neither the definitions above nor their numbers.
+        ("k5", "K := 5"),
+        ("gn", "G(2) ="),
+        ("again", "c[1] ="),
+        ("mixed", "K·c[2] →"),
+        // The variable of a keyword is a symbol in the result, and a number below.
+        ("z", "z := 4"),
+        ("w", "w := (z + 1)^2 →[collect, z]"),
+        ("ws", "w →"),
+        ("wn", "w ="),
+        ("none", "K·z →[syms]"),
+        ("bad", "K·z →[syms, 2]"),
+    ];
+    let check = |sheet: &WorksheetSession| {
+        assert_eq!(symbolic_result(sheet, "cs").0, "[T^2; 2·K·T; K^2]");
+        assert_eq!(real_value(sheet, "cn"), 12.0);
+        assert_eq!(symbolic_result(sheet, "kept").0, "K·z^2");
+        assert_eq!(symbolic_result(sheet, "plain").0, "3·z^2");
+        assert_eq!(real_value(sheet, "gn"), 13.0);
+        assert_eq!(real_value(sheet, "again"), 12.0);
+        assert_eq!(symbolic_result(sheet, "mixed").0, "5·K^2");
+        assert_eq!(symbolic_result(sheet, "ws").0, "z^2 + 2·z + 1");
+        assert_eq!(real_value(sheet, "wn"), 25.0);
+        for id in ["none", "bad"] {
+            match region_state(sheet, id) {
+                RegionState::Error { failure } => {
+                    assert!(failure.message.starts_with("syms "), "{}", failure.message)
+                }
+                other => panic!("region {id}: unexpected {other:?}"),
+            }
+        }
+    };
+    let mut sheet = session(Arc::clone(&kernel), &math);
+    sheet.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
+    check(&sheet);
+
+    // Opened again from its stored results, with one region more that needs the numbers.
+    let results = sheet.stored_results();
+    let root = results.entries[0].key.document.clone();
+    let stored = decode(&encode(&results, &root), &root).unwrap();
+    let mut more = math.to_vec();
+    more.push(("new", "c[1] + w ="));
+    let mut reopened = session(Arc::clone(&kernel), &more);
+    assert_eq!(reopened.restore_results(stored), math.len());
+    reopened
+        .recalculate(RecalcMode::Changed, &mut |_| {})
+        .unwrap();
+    check(&reopened);
+    assert_eq!(real_value(&reopened, "new"), 37.0);
+    kernel.shutdown();
+}
+
 #[test]
 fn in_place_operations_use_the_same_engine() {
     let Some(kernel) = symbolic_kernel() else {
@@ -826,6 +1158,98 @@ fn fast_symbolic_uses_the_live_source_scope_and_labels_results() {
     kernel.shutdown();
 }
 
+/// One term for each power of the variable, in falling powers, above and below the line.
+#[test]
+fn collect_writes_ordered_polynomials() {
+    let Some(kernel) = symbolic_kernel() else {
+        return;
+    };
+    let cases = [
+        ("c + a·x + 2·x^3 + b·x - x^2", "2·x^3 - x^2 + (a + b)·x + c"),
+        (
+            "(a·x + 1 + x^2 + b·x)/(3 + b·x^3 - x + x^3)",
+            "(x^2 + (a + b)·x + 1)/((b + 1)·x^3 - x + 3)",
+        ),
+        // the sign of the highest power of the denominator is positive
+        ("(1 + x)/(2 - x)", "(-x - 1)/(x - 2)"),
+        // a common factor goes
+        ("(x^2 - 1)/(x - 1)", "x + 1"),
+        ("1/x + 1/(x + a)", "(2·x + a)/(x^2 + a·x)"),
+        // e^(-t) is a coefficient, not a fraction
+        (
+            "x^2·e^(-2·t) + x·e^(-t) + x + 1",
+            "x^2/e^(2·t) + (1 + e^-t)·x + 1",
+        ),
+        (
+            "(x - e^(-t))^2/(x + 1)",
+            "(x^2 - (2·x)/e^t + e^-(2·t))/(x + 1)",
+        ),
+    ];
+    let regions: Vec<(String, String)> = cases
+        .iter()
+        .enumerate()
+        .map(|(i, (math, _))| (format!("r{i}"), format!("{math} →[collect, x]")))
+        .collect();
+    let regions: Vec<(&str, &str)> = regions
+        .iter()
+        .map(|(id, math)| (id.as_str(), math.as_str()))
+        .collect();
+    let mut sheet = session(kernel.clone(), &regions);
+    sheet.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
+    for (i, (math, expected)) in cases.iter().enumerate() {
+        let (text, _) = symbolic_result(&sheet, &format!("r{i}"));
+        assert!(equivalent(&kernel, &text, math), "{math}: {text}");
+        assert_eq!(&text, expected, "{math}");
+    }
+    kernel.shutdown();
+}
+
+/// On a fraction `coeffs` gives two vectors, the numerator and the denominator.
+#[test]
+fn coeffs_of_a_fraction_gives_numerator_and_denominator() {
+    let Some(kernel) = symbolic_kernel() else {
+        return;
+    };
+    let mut sheet = session(
+        kernel.clone(),
+        &[
+            ("c", "c := (a·x + b)/(x^2 + e^(-t)) →[coeffs, x]"),
+            ("whole", "c →"),
+            ("den", "c[1] →"),
+            ("one", "c[0][1]·x →"),
+            ("chain", "(a·x + a·b·x + 1)/(x + 2) →[coeffs, x][factor]"),
+            ("cancelled", "(x^2 - 1)/(x - 1) →[coeffs, x]"),
+            ("constant", "(x + 1)/a →[coeffs, x]"),
+            ("sum", "c + 1 →"),
+            ("n", "n := (3·x + 1)/(x^2 + 5) →[coeffs, x] ="),
+            ("n_top", "n[0][1] ="),
+            ("n_bottom", "n[1][0] ="),
+        ],
+    );
+    sheet.recalculate(RecalcMode::Changed, &mut |_| {}).unwrap();
+    let text = |id: &str| symbolic_result(&sheet, id).0;
+    assert_eq!(text("whole"), "[[b; a]; [e^-t; 0; 1]]");
+    assert_eq!(text("den"), "[e^-t; 0; 1]");
+    assert_eq!(text("one"), "a·x");
+    assert_eq!(text("chain"), "[[1; a·(b + 1)]; [2; 1]]");
+    assert_eq!(text("cancelled"), "[1; 1]");
+    assert_eq!(text("constant"), "[1/a; 1/a]");
+    match region_state(&sheet, "sum") {
+        RegionState::Error { failure } => {
+            assert!(
+                failure.message.contains("vector of vectors"),
+                "{}",
+                failure.message
+            )
+        }
+        other => panic!("sum: unexpected {other:?}"),
+    }
+    assert_eq!(real_value(&sheet, "n_top"), 3.0);
+    assert_eq!(real_value(&sheet, "n_bottom"), 5.0);
+    drop(sheet);
+    kernel.shutdown();
+}
+
 #[test]
 fn collect_accepts_a_compound_expression_in_a_worksheet_and_fast_symbolic() {
     let Some(kernel) = symbolic_kernel() else {
@@ -870,7 +1294,60 @@ fn collect_accepts_a_compound_expression_in_a_worksheet_and_fast_symbolic() {
     let SymbolicOutcome::Value(KernelValue::Symbolic { text, .. }) = result else {
         panic!("{result:?}");
     };
-    assert!(text.contains("a·(b + c)"), "{text}");
+    assert_eq!(text, "(b + c)·a");
+    kernel.shutdown();
+}
+
+#[test]
+fn fast_symbolic_substitutes_the_selection() {
+    let Some(kernel) = symbolic_kernel() else {
+        return;
+    };
+    use equavela_core::session::FastSymbolicInput;
+    let sheet = session(
+        kernel.clone(),
+        &[("z", "z := 4"), ("k", "K := 3"), ("source", "0")],
+    );
+    let result = |math: &str, target: &str, replacement: &str, worksheet: bool| {
+        let input: FastSymbolicInput = serde_json::from_value(json!({
+            "regionId": "source", "page": 0, "x": 0.0, "y": 300.0,
+            "statement": parse_statement(math).unwrap(), "operation": "substitute", "variable": null,
+            "substitution": [parse_expression(target).unwrap(), parse_expression(replacement).unwrap()],
+            "worksheetVariables": worksheet,
+        }))
+        .unwrap();
+        let outcome = kernel
+            .symbolic(&sheet.prepare_fast_symbolic(&input).unwrap())
+            .unwrap();
+        print_expression(
+            outcome
+                .expr()
+                .unwrap_or_else(|| panic!("{math}: {outcome:?}")),
+        )
+    };
+    let equal = |text: String, expected: &str| {
+        assert!(equivalent(&kernel, &text, expected), "{text}, {expected}")
+    };
+    // every z, also below the line, and a replacement that has z itself
+    equal(
+        result("K·z/(z - a)", "z", "e^(s·T)", false),
+        "K·e^(s·T)/(e^(s·T) - a)",
+    );
+    equal(result("z^2 + z", "z", "z + 1", false), "(z + 1)^2 + z + 1");
+    equal(
+        result("2·X^2 + 2·R^2 + 1", "X^2 + R^2", "q", false),
+        "2·q + 1",
+    );
+    // never in reverse
+    equal(result("p^2 + a + b", "p^2", "a + b", false), "2·a + 2·b");
+    // the names typed take their value, the selected one stays a symbol
+    equal(result("z + a", "z", "K·w", true), "3·w + a");
+    equal(result("z·K + y", "y", "z", true), "3·4 + 4");
+    assert_eq!(result("z + a == b", "a", "c^2", false), "c^2 + z == b");
+    assert_eq!(
+        result("[z == a; z == b]", "z", "w", false),
+        "[w == a; w == b]"
+    );
     kernel.shutdown();
 }
 

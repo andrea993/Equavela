@@ -22,7 +22,8 @@ describe("palette catalogues", () => {
   it("lists the complete symbolic keyword and modifier sets", () => {
     const labels = entries("symbolics").map((e) => e.label);
     for (const name of [...SYMBOLIC_KEYWORDS, ...SYMBOLIC_MODIFIERS]) expect(labels).toContain(name);
-    expect(SYMBOLIC_KEYWORDS).toHaveLength(27);
+    expect(SYMBOLIC_KEYWORDS).toHaveLength(28);
+    expect(entries("symbolics").find((e) => e.label === "syms")?.title).toContain("as symbols");
     expect(SYMBOLIC_MODIFIERS).toHaveLength(48);
   });
 

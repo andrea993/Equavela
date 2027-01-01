@@ -1021,6 +1021,9 @@ pub enum StatementKind {
     Symbolic {
         expr: Expr,
         keywords: Vec<KeywordGroup>,
+        /// The `=` after the arrow (`e →[k, a] =`): the result also shows its number.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<NumberTail>,
     },
     /// A bare expression, displayed and not evaluated.
     ExprRegion { expr: Expr },
@@ -1100,8 +1103,22 @@ pub struct JuliaImportDecl {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum Tail {
-    Eval { unit: Option<Expr> },
-    Sym { keywords: Vec<KeywordGroup> },
+    Eval {
+        unit: Option<Expr>,
+    },
+    Sym {
+        keywords: Vec<KeywordGroup>,
+        /// The `=` after the arrow, as in [`StatementKind::Symbolic`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        number: Option<NumberTail>,
+    },
+}
+
+/// The numeric evaluation of a symbolic result: `=` or `= … unit` after the arrow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NumberTail {
+    #[serde(default)]
+    pub unit: Option<Expr>,
 }
 
 /// `[keyword, arg, …]` after `→`.

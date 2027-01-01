@@ -334,3 +334,37 @@ fn optional_parameters_read_the_names_of_their_defaults() {
     assert_eq!(graph.dependencies_of("p").unwrap(), ["k"]);
     assert_eq!(graph.affected_by(["k"]).unwrap(), ["k", "f", "call", "p"]);
 }
+
+#[test]
+fn a_name_defined_as_itself_has_no_definition_below() {
+    let graph = graph(vec![
+        region("k", 0, 0.0, 0.0, "K := 3"),
+        region("above", 0, 0.0, 1.0, "K ="),
+        region("forget", 0, 0.0, 2.0, "K := K"),
+        region("below", 0, 0.0, 3.0, "K ="),
+        region("again", 0, 0.0, 4.0, "K := 5"),
+        region("last", 0, 0.0, 5.0, "K ="),
+        // Ordinary definitions that read their own name.
+        region("sum", 0, 0.0, 6.0, "K := K + 1"),
+        region("symbolic", 0, 0.0, 7.0, "K := K →"),
+    ]);
+    assert_eq!(graph.dependencies_of("above").unwrap(), ["k"]);
+    assert!(graph.dependencies_of("forget").unwrap().is_empty());
+    assert!(graph.dependencies_of("below").unwrap().is_empty());
+    assert_eq!(graph.dependencies_of("last").unwrap(), ["again"]);
+    assert_eq!(graph.dependencies_of("sum").unwrap(), ["again"]);
+    assert_eq!(graph.dependencies_of("symbolic").unwrap(), ["sum"]);
+    let definitions: Vec<&str> = graph
+        .definitions()
+        .iter()
+        .map(|definition| definition.region_id.as_str())
+        .collect();
+    assert_eq!(definitions, ["k", "again", "sum", "symbolic"]);
+    // Only the use below it is undefined, not the name it reads itself.
+    let undefined: Vec<&str> = graph
+        .unresolved_references()
+        .iter()
+        .map(|reference| reference.region_id.as_str())
+        .collect();
+    assert_eq!(undefined, ["below"]);
+}
