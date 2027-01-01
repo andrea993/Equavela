@@ -1,9 +1,7 @@
 //! What the formulas of an older worksheet leave implicit and ours write out: the units and the
-//! standard gravity, which are plain names there, and the loop of a definition whose index uses
-//! range variables.
+//! standard gravity, which are plain names there.
 
 use super::redefine::{plot_expressions, reading_order};
-use super::xmcd::Definitions;
 use super::ImportReport;
 use crate::ast::{Expr, Statement, StatementKind, Tail};
 use crate::plot;
@@ -17,7 +15,6 @@ use std::sync::Arc;
 /// Writes out the implicit parts of every formula of `regions`.
 pub(super) fn complete(regions: &mut [DocumentRegion], report: &mut ImportReport) {
     let defined = defined_anywhere(regions);
-    let definitions = Definitions::without_units();
     for index in reading_order(regions) {
         match &mut regions[index] {
             DocumentRegion::Math(math) => {
@@ -27,14 +24,6 @@ pub(super) fn complete(regions: &mut [DocumentRegion], report: &mut ImportReport
                         "display-unit-dropped",
                         Some(&math.id),
                         "the result is shown in a multiple of a name that is not a unit (such as π or %); it is imported shown in SI",
-                    );
-                }
-                let (statement, looped) = definitions.with_loops(statement, math.enabled);
-                if looped {
-                    report.note(
-                        "range-definition-loop",
-                        Some(&math.id),
-                        "a definition indexed by range variables is imported as a program that loops over them",
                     );
                 }
                 // The places of the names in the text change with the labels.
@@ -51,8 +40,6 @@ pub(super) fn complete(regions: &mut [DocumentRegion], report: &mut ImportReport
                         continue;
                     };
                     label(&mut statement, &defined);
-                    let enabled = text.enabled && !run.disabled;
-                    let (statement, _) = definitions.with_loops(statement, enabled);
                     let new = print_statement(&statement);
                     if new != run.text {
                         run.text = new;

@@ -28,6 +28,12 @@ tagged and are not listed.
 
 ### Changed
 
+- A definition with range variables anywhere in the indices of its left side repeats by itself, for every
+  value in order: `d[k + 1] := d[k]·2`, `L[i, j] := i + j`, `X⟨i + 1⟩ := …` and `[q[i]; c[i]] := [i²; i³]`. Only
+  `x[i]` and `X⟨i⟩` did, and the others stopped with an error. A program needs a `for` loop, as before.
+- `10·i + j =` with two or more range variables shows one value for each combination, in a column. It was an error.
+- Import: a definition such as `d[k + 1] := d[k]·2` of an `.xmcd` or `.mcd` stays as it was written. It became a
+  program with a loop.
 - Symbolic: `collect, x` writes the terms in falling powers of `x`, `(a + b)·x^2 + c·x + 1`. In a fraction both the
   numerator and the denominator are collected and ordered. A coefficient with `e^(-a)` no longer puts the whole
   polynomial over `e^a`.
@@ -52,6 +58,8 @@ tagged and are not listed.
 
 ### Fixed
 
+- In a definition that repeats, the name of the array alone is its value from before the definition:
+  `v[i] := v[i]/max(v)` divides every element by the same number. The maximum changed during the calculation.
 - Import `.mcd`: the matrices and vectors of the text files came in with the cells in reverse order.
 - Import `.mcd`: units that the worksheet does not define (`kg`, `m`) are units, `g` is standard gravity, and a
   definition such as `d[k + 1] := d[k]·q` loops over its range, as for an `.xmcd`.

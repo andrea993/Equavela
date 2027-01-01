@@ -893,6 +893,47 @@ fn ranges_and_iterated_assignment() {
 }
 
 #[test]
+fn definitions_indexed_by_expressions_of_range_variables_are_iterated() {
+    let regions = regions(&[
+        "i := 0..1",
+        "j := 0..2",
+        "d := [1; 1]",
+        "d[i + 1] := d[i]/max(d)",
+        "L[i, j] := i - j",
+        "[q[j]; z] := [j; i]",
+        "10·i + j =",
+        "e[i + 1] := rows(e)",
+        "L[i, missing + j] := 1",
+    ]);
+    assert_eq!(
+        regions[3].code,
+        "(d_v2,) = eq_iterate(((d_v2,), i_v1) -> (eq_sheet_setindex!(d_v2, eq_div(eq_index(d_v2, i_v1), eq_max(d_v1)), eq_add(i_v1, 1.0)),), (eq_val(d_v1),), i_v1)"
+    );
+    assert_eq!(
+        regions[4].code,
+        "(L_v1,) = eq_iterate(((L_v1,), i_v1, j_v1) -> (eq_sheet_setindex!(L_v1, eq_sub(i_v1, j_v1), i_v1, j_v1),), (nothing,), i_v1, j_v1)"
+    );
+    assert_eq!(
+        regions[5].code,
+        "\
+(q_v1, z_v1,) = eq_iterate(((q_v1, z_v1,), j_v1) -> begin
+    __t1, __t2 = eq_unpack(eq_matrix(2, 1, j_v1, i_v1), 2, 1)
+    q_v1 = eq_sheet_setindex!(q_v1, __t1, j_v1)
+    z_v1 = __t2
+    (q_v1, z_v1,)
+end, (nothing, nothing,), j_v1)"
+    );
+    assert_eq!(
+        regions[6].value.as_deref(),
+        Some("eq_map_range((i_v1, j_v1) -> eq_add(eq_mul(10.0, i_v1), j_v1), i_v1, j_v1)")
+    );
+    // The name alone is the value from before, which does not exist here.
+    assert_eq!(regions[7].diagnostics.len(), 1);
+    assert_eq!(regions[7].diagnostics[0].message, "e is undefined");
+    assert_eq!(regions[8].diagnostics.len(), 1);
+}
+
+#[test]
 fn unsupported_regions_generate_error_nodes_and_diagnostics() {
     let regions = regions(&["x := 2", "x →", "s := x →[simplify]", "ORIGIN := 1"]);
     // Symbolic regions run through the `symbolic` request: no Julia, no diagnostics.
@@ -2303,6 +2344,78 @@ mod end_to_end {
         assert_close(&results[0].1, &[&[1.0], &[3.0], &[5.0]], 0.0);
         assert_close(&results[1].1, &[&[-4.0], &[8.0], &[-12.0]], 0.0);
         assert_close(&results[2].1, &[&[1.0, 2.0]], 0.0);
+    }
+
+    #[test]
+    fn definitions_with_range_variables_repeat_by_themselves() {
+        let Some((results, _)) = run(&[
+            "i := 0..1",
+            "j := 0..2",
+            "k := 0..3",
+            "s[0] := 0",
+            "s[0·i + 0·j] := 10·s[0] + 3·i + j + 1",
+            "s[0] =",
+            "t[0] := 0",
+            "t[0·j + 0·i] := 10·t[0] + 3·i + j + 1",
+            "t[0] =",
+            "[q[k]; c[k]] := [k^2; k^3]",
+            "augment(q, c) =",
+            "a[0] := 1",
+            "b[0] := 0",
+            "[a[k + 1]; b[k + 1]] := [a[k] + b[k]; a[k]]",
+            "augment(a, b) =",
+            "v := [8; 4; 2]",
+            "v[j] := v[j]/max(v)",
+            "v =",
+            "u := [1; 1; 1]",
+            "u[j] := u[j] + u[0]",
+            "u =",
+            "B := [1, 3; 2, 4]",
+            "B⟨i⟩ := B⟨i⟩ + B⟨0⟩",
+            "B =",
+            "Q⟨i + 1⟩ := [i; 2·i]",
+            "Q =",
+            "[z; y[j]] := [j; j]",
+            "z =",
+            "M[i, j] := 10·i + j",
+            "M =",
+            "10·i + j =",
+            "j + 10·i =",
+            "M[i, j] =",
+            "W := [1, 2; 3, 4]",
+            "W[i, i] := ∑[n ∈ 0..1] W[i, n]",
+            "W =",
+            "m[j + 1] := j·1 m@unit",
+            "m[2]/(1 m@unit) =",
+        ]) else {
+            return;
+        };
+        let values: Vec<&str> = results.iter().map(|(_, value)| value.as_str()).collect();
+        assert_eq!(values[0], "123456.0");
+        assert_eq!(values[1], "142536.0");
+        let cubes: &[&[f64]] = &[&[0.0, 0.0], &[1.0, 1.0], &[4.0, 8.0], &[9.0, 27.0]];
+        assert_close(values[2], cubes, 0.0);
+        let fibonacci: &[&[f64]] = &[
+            &[1.0, 0.0],
+            &[1.0, 1.0],
+            &[2.0, 1.0],
+            &[3.0, 2.0],
+            &[5.0, 3.0],
+        ];
+        assert_close(values[3], fibonacci, 0.0);
+        assert_close(values[4], &[&[1.0], &[0.5], &[0.25]], 0.0);
+        assert_close(values[5], &[&[2.0], &[3.0], &[3.0]], 0.0);
+        assert_close(values[6], &[&[2.0, 5.0], &[4.0, 8.0]], 0.0);
+        assert_close(values[7], &[&[0.0, 0.0, 1.0], &[0.0, 0.0, 2.0]], 0.0);
+        assert_eq!(values[8], "2.0");
+        assert_close(values[9], &[&[0.0, 1.0, 2.0], &[10.0, 11.0, 12.0]], 0.0);
+        let column: &[&[f64]] = &[&[0.0], &[10.0], &[1.0], &[11.0], &[2.0], &[12.0]];
+        assert_close(values[10], column, 0.0);
+        let column: &[&[f64]] = &[&[0.0], &[1.0], &[2.0], &[10.0], &[11.0], &[12.0]];
+        assert_close(values[11], column, 0.0);
+        assert_close(values[12], &[&[0.0, 1.0, 2.0], &[10.0, 11.0, 12.0]], 0.0);
+        assert_close(values[13], &[&[3.0, 2.0], &[3.0, 7.0]], 0.0);
+        assert_eq!(values[14], "1.0");
     }
 
     #[test]

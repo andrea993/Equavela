@@ -2480,7 +2480,7 @@ mod tests {
     }
 
     #[test]
-    fn writes_out_the_units_and_the_loops() {
+    fn writes_out_the_units_and_keeps_the_indexed_definitions() {
         let read = maths(
             TEXT,
             &[
@@ -2493,10 +2493,8 @@ mod tests {
         );
         assert_eq!(read[0], "F := 2·kg@unit·g@const");
         assert_eq!(read[2], "V := L·m@unit");
-        assert_eq!(
-            read[4],
-            "d := program\n  for k ∈ 0..4\n    d[k + 1] ← d[k]·2\n  d"
-        );
+        // The definition repeats by itself: it is kept as it is written.
+        assert_eq!(read[4], "d[k + 1] := d[k]·2");
     }
 
     #[test]

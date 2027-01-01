@@ -1274,6 +1274,11 @@ pub struct Generator {
     /// The frames of `captures` opened by `whole_operand`, which are not closures.
     whole_frames: Vec<usize>,
     used_ranges: Vec<String>,
+    /// The names an iterated definition is defining: their new identifier and, when an earlier
+    /// region defines them, the identifier of the value from before the definition.
+    iterated_names: HashMap<String, Option<String>>,
+    /// The name being generated is the array of an element, a column or a row.
+    element_of: bool,
     /// The region being generated is one of `GenOptions::plot_curves`.
     plot_curve: bool,
     diagnostics: Vec<Diagnostic>,
@@ -1805,7 +1810,7 @@ impl Generator {
             K::Index { base, indices } => {
                 // A subscript may be a range: `self.range` hands it over as the
                 // value `eq_range(…)` and an ordinary expression as it is.
-                let mut parts = vec![self.expression(base)?];
+                let mut parts = vec![self.indexed_array(base, Self::expression)?];
                 for index in indices {
                     parts.push(self.range(index)?);
                 }
@@ -1821,11 +1826,11 @@ impl Generator {
             }
             // A column or a row picks from the whole array, under vectorize too.
             K::Column { base, index } => self.whole_operand(|generator| {
-                let base = generator.array_argument(base)?;
+                let base = generator.indexed_array(base, Self::array_argument)?;
                 Ok(binary("eq_col", base, generator.range(index)?))
             })?,
             K::Row { base, index } => self.whole_operand(|generator| {
-                let base = generator.array_argument(base)?;
+                let base = generator.indexed_array(base, Self::array_argument)?;
                 Ok(binary("eq_row", base, generator.range(index)?))
             })?,
             K::PrimeDeriv { .. } => self.unsupported(span, "a derivative with a prime"),
@@ -2202,8 +2207,37 @@ impl Generator {
         matches!(self.resolve(name, Role::Value), Resolution::Unit(unit) if unit == "°C" || unit == "°F")
     }
 
+    /// The array of an element, a column or a row. Inside an iterated definition it is the array
+    /// as the earlier steps left it, and the name anywhere else is the value from before.
+    fn indexed_array(
+        &mut self,
+        base: &Expr,
+        generate: impl FnOnce(&mut Self, &Expr) -> Result<String, CodegenError>,
+    ) -> Result<String, CodegenError> {
+        let mut inner = base;
+        while let ExprKind::Paren { expr } = &inner.kind {
+            inner = expr;
+        }
+        self.element_of = matches!(inner.kind, ExprKind::Ident { .. });
+        let code = generate(self, base);
+        self.element_of = false;
+        code
+    }
+
     fn read_ident(&mut self, name: &Name, span: Span) -> String {
+        let element_of = std::mem::take(&mut self.element_of);
         match self.resolve(name, Role::Value) {
+            Resolution::Worksheet(binding)
+                if !element_of && self.iterated_names.contains_key(&binding.ident) =>
+            {
+                match self.iterated_names[&binding.ident].clone() {
+                    Some(before) => {
+                        self.capture(&before, 0);
+                        before
+                    }
+                    None => self.error_node(span, &format!("{} is undefined", print_name(name))),
+                }
+            }
             Resolution::Local { ident, frame } => {
                 let epoch = self.frames[frame].locals[&ident];
                 self.capture(&ident, epoch);
@@ -3843,7 +3877,13 @@ impl Generator {
                 };
                 Ok(format!("{map}({range} -> {code}, {range})"))
             }
-            _ => Ok(self.unsupported(expr.span, "an expression of several range variables")),
+            _ if self.plot_curve => {
+                Ok(self.unsupported(expr.span, "a curve of several range variables"))
+            }
+            _ => {
+                let list = ranges.join(", ");
+                Ok(format!("eq_map_range(({list}) -> {code}, {list})"))
+            }
         }
     }
 
@@ -4015,8 +4055,12 @@ impl Generator {
         } else if let Some(iterated) = self.iterated(target) {
             // x[i] := e with a range variable i: one assignment per value of i.
             let (root, root_ident_old, index_ident, column) = iterated;
+            let before = self.worksheet_lookup(&root, Role::Value).map(|b| b.ident);
             let new = self.bind_sheet(&root, &mut defs, false, false);
-            let (body, _) = self.definition_value(rhs)?;
+            self.iterated_names.insert(new.clone(), before);
+            let body = self.definition_value(rhs);
+            self.iterated_names.clear();
+            let (body, _) = body?;
             let helper = if column {
                 "eq_iter_setcol"
             } else {
@@ -4026,6 +4070,46 @@ impl Generator {
                 "{new} = {helper}(eq_val({root_ident_old}), {index_ident}, ({new}, {index_ident}) -> {body})"
             ));
             defined.push(new);
+        } else if let Some(ranges) = self.target_ranges(target)? {
+            self.iterated_names = roots
+                .iter()
+                .map(|(name, _)| {
+                    let before = self.worksheet_lookup(name, Role::Value).map(|b| b.ident);
+                    let new = self.bind_sheet(name, &mut defs, false, false);
+                    if !defined.contains(&new) {
+                        defined.push(new.clone());
+                        out.push(match &before {
+                            Some(before) => format!("eq_val({before})"),
+                            None => "nothing".to_owned(),
+                        });
+                    }
+                    (new, before)
+                })
+                .collect();
+            let start = std::mem::take(&mut out);
+            let value = self.definition_value(rhs);
+            self.iterated_names.clear();
+            let (value, _) = value?;
+            let mut lines = Vec::new();
+            self.sheet_assign(target, value, &mut defs, &mut lines, &mut defined, false)?;
+            let names = defined.join(", ");
+            let ranges = ranges.join(", ");
+            // One name is given back as it is calculated, without assigning to the parameter.
+            let direct = match (lines.as_slice(), defined.as_slice()) {
+                ([line], [name]) => line.strip_prefix(&format!("{name} = ")),
+                _ => None,
+            };
+            let body = match direct {
+                Some(value) => format!("({value},)"),
+                None => format!(
+                    "begin\n{}\nend",
+                    indent(&format!("{}\n({names},)", lines.join("\n")))
+                ),
+            };
+            out.push(format!(
+                "({names},) = eq_iterate((({names},), {ranges}) -> {body}, ({},), {ranges})",
+                start.join(", ")
+            ));
         } else {
             let (mut value, is_range) = self.definition_value(rhs)?;
             range_value = is_range;
@@ -4085,6 +4169,45 @@ impl Generator {
             .map(|b| b.ident)
             .unwrap_or_else(|| "nothing".to_string());
         Some((name.clone(), old, binding.ident, column))
+    }
+
+    /// The range variables in the indices of a definition's left side, in the order they are
+    /// written; `None` when there are none.
+    fn target_ranges(&mut self, target: &Target) -> Result<Option<Vec<String>>, CodegenError> {
+        let outer = std::mem::take(&mut self.used_ranges);
+        let (temp, diagnostics) = (self.temp, self.diagnostics.len());
+        let found = self.read_target_indices(target);
+        // The assignment generates the indices again, with their errors.
+        self.temp = temp;
+        self.diagnostics.truncate(diagnostics);
+        let ranges = std::mem::replace(&mut self.used_ranges, outer);
+        found?;
+        Ok((!ranges.is_empty()).then_some(ranges))
+    }
+
+    fn read_target_indices(&mut self, target: &Target) -> Result<(), CodegenError> {
+        match &target.kind {
+            TargetKind::Index { base, indices } => {
+                self.read_target_indices(base)?;
+                for index in indices {
+                    self.expression(index)?;
+                }
+            }
+            TargetKind::Column { base, index } | TargetKind::Row { base, index } => {
+                self.read_target_indices(base)?;
+                self.expression(index)?;
+            }
+            TargetKind::Paren { target } | TargetKind::Transpose { target } => {
+                self.read_target_indices(target)?;
+            }
+            TargetKind::Destructure { cells, .. } => {
+                for cell in cells {
+                    self.read_target_indices(cell)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     // ----------------------------------------------------------- worksheet-level assignment

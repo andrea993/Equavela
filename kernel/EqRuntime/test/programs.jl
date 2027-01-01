@@ -626,6 +626,10 @@ end
     endless_try(x) = eq_try(() -> eq_add(endless_try(x), 1.0), () -> 0.0)
     nested(n) = (eq_enter(); n <= 0 ? 0.0 : eq_add(nested(n - 1), 1.0))
     EqRuntime.watch_stack()
+    # the whole stack is known, not only the part in use
+    first, last = EqRuntime._stack_bounds()
+    @test last - first >= 1024 * 1024
+    @test EqRuntime.STACK_RESERVE[] > 0
     for _ in 1:3
         error = try endless(1.0) catch e; e end
         @test error isa EqError && error.statement == 7

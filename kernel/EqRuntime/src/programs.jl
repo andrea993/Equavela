@@ -201,17 +201,35 @@ const MAX_STACK_RESERVE = UInt(1024 * 1024)
 Makes `eq_enter` watch the stack of the current task. Called before an evaluation.
 """
 function watch_stack()
+    first, last = _stack_bounds()
+    size = last - first
+    reserve = min(MAX_STACK_RESERVE, size ÷ 4)
+    # An evaluation starts with most of the stack free. Bounds that say otherwise are not the
+    # real ones, and watching them would stop programs that are not deep at all.
+    position = _stack_position()
+    known = first < position <= last && position - first > size ÷ 2
+    STACK_END[] = known ? first : UInt(0)
+    STACK_RESERVE[] = known ? reserve : UInt(0)
+    nothing
+end
+
+# The lowest and the highest address of the current stack.
+function _stack_bounds()
+    @static if Sys.iswindows()
+        # For the first task of a thread, Julia gives only the part that Windows has committed
+        # so far, which grows with the calls. This is the whole of it.
+        low, high = Ref(UInt(0)), Ref(UInt(0))
+        ccall((:GetCurrentThreadStackLimits, "kernel32"), stdcall, Cvoid,
+            (Ptr{UInt}, Ptr{UInt}), low, high)
+        low[] < _stack_position() <= high[] && return low[], high[]
+    end
     # The active part of the stack, then the whole of it.
     active_start, active_end = Ref(C_NULL), Ref(C_NULL)
     total_start, total_end = Ref(C_NULL), Ref(C_NULL)
     ccall(:jl_active_task_stack, Cvoid,
         (Any, Ptr{Ptr{Cvoid}}, Ptr{Ptr{Cvoid}}, Ptr{Ptr{Cvoid}}, Ptr{Ptr{Cvoid}}),
         current_task(), active_start, active_end, total_start, total_end)
-    first, last = UInt(total_start[]), UInt(total_end[])
-    known = first < _stack_position() <= last
-    STACK_END[] = known ? first : UInt(0)
-    STACK_RESERVE[] = known ? min(MAX_STACK_RESERVE, (last - first) ÷ 4) : UInt(0)
-    nothing
+    UInt(total_start[]), UInt(total_end[])
 end
 
 # The address of the current stack frame.
