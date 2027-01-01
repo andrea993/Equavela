@@ -70,8 +70,14 @@ export const SYMBOLIC_KEYWORDS = [
   "assume", "cauchy", "coeffs", "collect", "combine", "confrac", "decomp", "expand", "explicit",
   "factor", "float", "fourier", "fully", "invfourier", "invlaplace", "invztrans", "laplace",
   "parfrac", "rectangular", "rewrite", "series", "simplify", "solve", "standard", "substitute",
-  "using", "ztrans",
+  "syms", "using", "ztrans",
 ];
+
+/** What a keyword does, for the ones whose name does not say it. */
+export const SYMBOLIC_KEYWORD_HELP: Readonly<Record<string, string>> = {
+  explicit: "shows the values of the names listed after it and keeps the other names as symbols: explicit, k",
+  syms: "keeps the names listed after it as symbols, even when they have a value: syms, K, T",
+};
 
 export const SYMBOLIC_MODIFIERS = [
   "ALL", "acos", "acot", "arg", "asin", "atan", "atan2", "cauchy", "coeff", "complex", "cos", "cosh",
@@ -272,7 +278,10 @@ export function paletteSections(kind: PaletteKind, prefix = ""): PaletteSection[
       return [
         section("operators", "Operators", [command("→", "Symbolic evaluation", "symbolic"), command("lim", "Limit", "limit")]),
         section("keywords", "Keywords", SYMBOLIC_KEYWORDS.map((name) => ({
-          label: name, title: `Symbolic keyword ${name}`, keywords: "keyword", action: { kind: "keyword" as const, name },
+          label: name,
+          title: `Symbolic keyword ${name}${SYMBOLIC_KEYWORD_HELP[name] ? `: ${SYMBOLIC_KEYWORD_HELP[name]}` : ""}`,
+          keywords: "keyword",
+          action: { kind: "keyword" as const, name },
         }))),
         section("modifiers", "Modifiers", SYMBOLIC_MODIFIERS.map((name) => ({
           label: name, title: `Modifier ${name} (of the last keyword)`, keywords: "modifier",

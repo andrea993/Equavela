@@ -8,11 +8,11 @@
 // selection, the focus or an edit in progress. A field with text is also edited where it is drawn;
 // an empty one is started in the Plot tab's Labels group, because there is no band to press.
 
-import { useState, type KeyboardEvent } from "react";
+import { useState, type CSSProperties, type KeyboardEvent } from "react";
 import { S } from "../strings";
 import type { PlotSpec } from "../equavelaApi";
 import { axisOf, type PlotAxisName } from "./edit";
-import { TITLE_BAND, type PlotMargin } from "./adapter";
+import { axisTitlePx, plotBands, plotTitlePx, type PlotMargin } from "./adapter";
 import { Slot } from "./PlotSlot";
 import { Fenced } from "../math/render";
 
@@ -139,6 +139,7 @@ function AxisBand({
 export function PlotLabels({
   spec,
   margin,
+  height,
   extraTop = 0,
   extraBottom = 0,
   onTitle,
@@ -148,6 +149,8 @@ export function PlotLabels({
   spec: PlotSpec;
   /** The margins the plot area keeps, so a band sits outside it and never over the data. */
   margin: PlotMargin;
+  /** The drawn height of the region, CSS px: with the margins, the length of a y title line. */
+  height: number;
   /** Extra vertical room (CSS px) added above/below the plot area for a tall y stack. */
   extraTop?: number;
   extraBottom?: number;
@@ -161,13 +164,16 @@ export function PlotLabels({
   const bands = { x: spec.axes.x, y: spec.axes.y, y2: axisOf(spec, "y2") };
   // The right y axis is drawn only while a trace uses it.
   const right = spec.traces.some((trace) => trace.y_axis === "right") && hasBand(bands.y2);
-  const style = { height: TITLE_BAND };
+  const size = plotBands(spec);
+  const length = Math.max(0, height - margin.t - margin.b);
+  // Set only for a stored size: the style sheet holds the sizes of a plot without one.
+  const font = (spec.axis_title_font_size != null ? { "--axis-title-fs": `${axisTitlePx(spec)}px` } : {}) as CSSProperties;
   return (
     <>
       {plotTitle !== "" && (
         <div
           className="plot-labels title"
-          style={{ ...style, left: margin.l, right: margin.r, ...(extraTop > 0 ? { top: extraTop } : {}) }}
+          style={{ height: size.plot, ...(spec.title_font_size != null ? { fontSize: plotTitlePx(spec) } : {}), left: margin.l, right: margin.r, ...(extraTop > 0 ? { top: extraTop } : {}) }}
         >
           <TitleField
             text={spec.title ?? ""}
@@ -181,7 +187,7 @@ export function PlotLabels({
       {hasBand(bands.x) && (
         <div
           className="plot-labels x"
-          style={{ ...style, left: margin.l, right: margin.r, ...(extraBottom > 0 ? { bottom: 8 + extraBottom } : {}) }}
+          style={{ ...font, height: size.x, left: margin.l, right: margin.r, ...(extraBottom > 0 ? { bottom: 8 + extraBottom } : {}) }}
         >
           <AxisBand
             spec={spec}
@@ -193,25 +199,29 @@ export function PlotLabels({
         </div>
       )}
       {hasBand(bands.y) && (
-        <div className="plot-labels y" style={{ width: TITLE_BAND, top: margin.t, bottom: margin.b }}>
-          <AxisBand
-            spec={spec}
-            axis="y"
-            onTitle={(text) => onTitle("y", text)}
-            onUnit={(text) => onUnit("y", text)}
-            onActivate={onActivate}
-          />
+        <div className="plot-labels y" style={{ ...font, width: size.y, top: margin.t, bottom: margin.b }}>
+          <div className="plot-label-line" style={{ width: length, height: size.y }}>
+            <AxisBand
+              spec={spec}
+              axis="y"
+              onTitle={(text) => onTitle("y", text)}
+              onUnit={(text) => onUnit("y", text)}
+              onActivate={onActivate}
+            />
+          </div>
         </div>
       )}
       {right && (
-        <div className="plot-labels y2" style={{ width: TITLE_BAND, top: margin.t, bottom: margin.b }}>
-          <AxisBand
-            spec={spec}
-            axis="y2"
-            onTitle={(text) => onTitle("y2", text)}
-            onUnit={(text) => onUnit("y2", text)}
-            onActivate={onActivate}
-          />
+        <div className="plot-labels y2" style={{ ...font, width: size.y2, top: margin.t, bottom: margin.b }}>
+          <div className="plot-label-line" style={{ width: length, height: size.y2 }}>
+            <AxisBand
+              spec={spec}
+              axis="y2"
+              onTitle={(text) => onTitle("y2", text)}
+              onUnit={(text) => onUnit("y2", text)}
+              onActivate={onActivate}
+            />
+          </div>
         </div>
       )}
     </>

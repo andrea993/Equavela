@@ -10,9 +10,7 @@ use super::{
     attr_f64, calculation_settings, child_elements, math, place, round2, ImportError, ImportReport,
     Imported, Placement, Source, PX_TO_PT,
 };
-use crate::ast::{
-    Expr, ExprKind, Ident, Name, Statement, StatementKind, Stmt, StmtKind, Target, TargetKind,
-};
+use crate::ast::{ExprKind, Name, Statement, StatementKind, Target, TargetKind};
 use crate::layout::{Margins, PageLine, PageSetup, TextRegion};
 use crate::project::{DocumentId, DocumentRegion, ProjectDocument};
 use crate::richtext::{MathRun, Paragraph, ParagraphAlign, ParagraphStyle, RichText, Run, TextRun};
@@ -109,8 +107,10 @@ fn import_xmcd_in(bytes: &[u8], name: &str, base: Option<&Path>) -> Result<Impor
         .unwrap_or_default();
 
     let mut resources = crate::image::Resources::new();
-    let (regions, page_breaks) =
+    let (mut regions, page_breaks) =
         convert_regions(root, base, &page, &items, &mut report, &mut resources);
+    super::syms::free_symbolic_names(&mut regions, false, &mut report);
+    super::redefine::rename_redefined_functions(&mut regions, &mut report);
 
     let document = ProjectDocument {
         id: DocumentId::new("Imported.eqv").expect("a plain file name is a valid id"),
@@ -562,7 +562,7 @@ fn convert_regions(
                     page,
                     item,
                     &definitions.units(),
-                    &definitions.range_names(),
+                    &|name| definitions.holds_value(name),
                     report,
                 )
             }
@@ -822,13 +822,13 @@ fn other_region(source: &Source, report: &mut ImportReport) {
 // ---- math --------------------------------------------------------------------------------
 
 /// The names the worksheet defines, for the implicit units.
-struct Definitions {
+pub(super) struct Definitions {
     /// The unlabelled names that receive `@unit` or `@const`: our unit table (except `g`) and
     /// standard gravity `g`, less what the worksheet defines anywhere (a definition, a function
     /// head, an element assignment, a parameter, a local variable, a range variable).
     units: std::rc::Rc<HashMap<String, &'static str>>,
-    /// the range variables defined so far, in reading order, with the range each holds.
-    ranges: std::cell::RefCell<Vec<(Name, Expr)>>,
+    /// the range variables defined so far.
+    ranges: std::cell::RefCell<HashSet<Name>>,
     /// the names a definition of an earlier region gives a value to.
     valued: std::cell::RefCell<HashSet<Name>>,
 }
@@ -870,109 +870,39 @@ impl Definitions {
         self.units()
     }
 
+    /// Whether an earlier region gives `name` a value that is not a range.
+    fn holds_value(&self, name: &Name) -> bool {
+        self.valued.borrow().contains(name) && !self.ranges.borrow().contains(name)
+    }
+
     /// The unlabelled names the worksheet leaves as units or constants.
     fn units(&self) -> std::rc::Rc<HashMap<String, &'static str>> {
         self.units.clone()
     }
 
-    /// The range variables defined so far.
-    fn range_names(&self) -> HashSet<Name> {
-        self.ranges
-            .borrow()
-            .iter()
-            .map(|(n, _)| n.clone())
-            .collect()
-    }
-
-    /// records a range variable, and turns a definition whose index uses range variables
-    /// into a program that assigns one element per value (`d := program { for k ∈ 0..N
-    /// { d[k + 1] ← d[k]·q }; d }`), so the array is computed value by value.
-    /// When an earlier region gave the array a value, the program starts with `d ← d`.
-    /// The loops run over the ranges as written in their definitions, because inside a nested
-    /// loop the name of an outer range variable is already the loop's scalar. The plain
-    /// `v[i] := e` and `M⟨i⟩ := e` stay as they are: the engine iterates those itself.
-    fn loop_ranges(&self, statement: Statement) -> Statement {
-        let (StatementKind::Define { target, .. } | StatementKind::GlobalDefine { target, .. }) =
-            &statement.kind
+    /// Keeps the name a definition gives a value, and whether the value is a range.
+    fn record(&self, statement: &Statement) {
+        let (StatementKind::Define { target, rhs, .. }
+        | StatementKind::GlobalDefine { target, rhs, .. }) = &statement.kind
         else {
-            return statement;
+            return;
         };
-        let valued_above = match &target.kind {
-            TargetKind::Ident { name } => !self.valued.borrow_mut().insert(name.clone()),
+        let range = matches!(rhs.kind, ExprKind::Range { .. });
+        match &target.kind {
+            TargetKind::Ident { name } => {
+                self.valued.borrow_mut().insert(name.clone());
+                let mut ranges = self.ranges.borrow_mut();
+                ranges.remove(name);
+                if range {
+                    ranges.insert(name.clone());
+                }
+            }
             _ => {
-                indexed_root(target).is_some_and(|(root, _)| !self.valued.borrow_mut().insert(root))
-            }
-        };
-        let StatementKind::Define { target, rhs, tail } = &statement.kind else {
-            return statement;
-        };
-        let mut ranges = self.ranges.borrow_mut();
-        if let TargetKind::Ident { name } = &target.kind {
-            ranges.retain(|(n, _)| n != name);
-            if matches!(rhs.kind, ExprKind::Range { .. }) {
-                ranges.push((name.clone(), rhs.clone()));
-            }
-            return statement;
-        }
-        let Some((root, indices)) = indexed_root(target) else {
-            return statement;
-        };
-        let mut loops: Vec<(Name, Expr)> = Vec::new();
-        for index in &indices {
-            for name in expr_names(index) {
-                if let Some(range) = ranges.iter().rev().find(|(n, _)| *n == name) {
-                    if !loops.iter().any(|(n, _)| *n == name) {
-                        loops.push(range.clone());
-                    }
+                if let Some(root) = indexed_root(target) {
+                    self.valued.borrow_mut().insert(root);
                 }
             }
         }
-        let engine_iterates = matches!(
-            &target.kind,
-            TargetKind::Index { base, indices } if indices.len() == 1
-                && matches!(base.kind, TargetKind::Ident { .. })
-                && matches!(indices[0].kind, ExprKind::Ident { .. })
-        ) || matches!(
-            &target.kind,
-            TargetKind::Column { base, index }
-                if matches!(base.kind, TargetKind::Ident { .. })
-                    && matches!(index.kind, ExprKind::Ident { .. })
-        );
-        if loops.is_empty() || engine_iterates {
-            return statement;
-        }
-        let mut body = vec![Stmt::synth(StmtKind::LocalDef {
-            target: target.clone(),
-            rhs: rhs.clone(),
-        })];
-        for (name, range) in loops.into_iter().rev() {
-            body = vec![Stmt::synth(StmtKind::For {
-                var: Ident::new(name),
-                source: range,
-                body,
-            })];
-        }
-        // An element assignment starts a new local array: `d ← d` keeps the elements
-        // the worksheet gave `d` above (`d[1] := 1`).
-        if valued_above {
-            let root_expr = Expr::synth(ExprKind::Ident { name: root.clone() });
-            body.insert(
-                0,
-                Stmt::synth(StmtKind::LocalDef {
-                    target: Target::synth(TargetKind::Ident { name: root.clone() }),
-                    rhs: root_expr,
-                }),
-            );
-        }
-        body.push(Stmt::synth(StmtKind::ExprStmt {
-            expr: Expr::synth(ExprKind::Ident { name: root.clone() }),
-        }));
-        LOOPED_DEFINITION.with(|c| c.set(true));
-        Statement::synth(StatementKind::Define {
-            target: Target::synth(TargetKind::Ident { name: root }),
-            rhs: Expr::synth(ExprKind::Program { body }),
-            tail: tail.clone(),
-        })
     }
 }
 
@@ -1051,63 +981,21 @@ fn statement_element<'a, 'b>(math: Node<'a, 'b>) -> Option<Node<'a, 'b>> {
 thread_local! {
     /// Display overrides left out while translating the current region.
     static DROPPED_DISPLAY: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    /// Whether the current region's definition was turned into a loop.
-    static LOOPED_DEFINITION: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The canonical statement text of a `math` element, validated by the parser.
-/// The array an element, column or row target assigns into, and the index expressions of the
-/// target in the order they are written (`X⟨i⟩[j]` gives `X` and `i`, `j`).
-fn indexed_root(target: &Target) -> Option<(Name, Vec<Expr>)> {
-    let mut indices = Vec::new();
-    let mut at = target;
-    loop {
-        match &at.kind {
-            TargetKind::Ident { name } => {
-                indices.reverse();
-                return (!indices.is_empty()).then(|| (name.clone(), indices));
-            }
-            TargetKind::Index { base, indices: own } => {
-                indices.extend(own.iter().rev().cloned());
-                at = base;
-            }
-            TargetKind::Column { base, index } | TargetKind::Row { base, index } => {
-                indices.push((**index).clone());
-                at = base;
-            }
-            TargetKind::Paren { target } => at = target,
-            _ => return None,
-        }
+/// The array an element, column or row target assigns into.
+fn indexed_root(target: &Target) -> Option<Name> {
+    match &target.kind {
+        TargetKind::Index { base, .. }
+        | TargetKind::Column { base, .. }
+        | TargetKind::Row { base, .. } => match &base.kind {
+            TargetKind::Ident { name } => Some(name.clone()),
+            _ => indexed_root(base),
+        },
+        TargetKind::Paren { target } => indexed_root(target),
+        _ => None,
     }
-}
-
-/// The names an expression reads, in the order they are written.
-pub(super) fn expr_names(expr: &Expr) -> Vec<Name> {
-    fn walk(value: &serde_json::Value, out: &mut Vec<Name>) {
-        match value {
-            serde_json::Value::Object(object) => {
-                if object.get("type").and_then(serde_json::Value::as_str) == Some("Ident") {
-                    if let Some(name) = object
-                        .get("name")
-                        .and_then(|name| serde_json::from_value::<Name>(name.clone()).ok())
-                    {
-                        out.push(name);
-                    }
-                }
-                for value in object.values() {
-                    walk(value, out);
-                }
-            }
-            serde_json::Value::Array(values) => values.iter().for_each(|v| walk(v, out)),
-            _ => {}
-        }
-    }
-    let mut out = Vec::new();
-    walk(
-        &serde_json::to_value(expr).expect("an expression serializes"),
-        &mut out,
-    );
-    out
 }
 
 fn math_statement(math: Node, definitions: &Definitions) -> Result<String, (String, String)> {
@@ -1127,15 +1015,13 @@ fn math_statement(math: Node, definitions: &Definitions) -> Result<String, (Stri
         (code.to_owned(), message)
     })?;
     match parse_statement(&linear) {
-        // A definition that is not calculated gives no value to the regions below it.
-        Ok(statement) if is_disabled(math) => {
-            let (ranges, valued) = (definitions.ranges.clone(), definitions.valued.clone());
-            let text = print_statement(&definitions.loop_ranges(statement));
-            definitions.ranges.swap(&ranges);
-            definitions.valued.swap(&valued);
-            Ok(text)
+        Ok(statement) => {
+            // A definition that is not calculated gives no value to the regions below it.
+            if !is_disabled(math) {
+                definitions.record(&statement);
+            }
+            Ok(print_statement(&statement))
         }
-        Ok(statement) => Ok(print_statement(&definitions.loop_ranges(statement))),
         Err(error) => Err((
             "math-unparsable".into(),
             format!("`{linear}` is not valid worksheet math: {error}"),
@@ -1152,15 +1038,7 @@ fn math_region(
 ) -> Option<DocumentRegion> {
     let math = source.primary?;
     DROPPED_DISPLAY.with(|c| c.set(0));
-    LOOPED_DEFINITION.with(|c| c.set(false));
     let statement = math_statement(math, definitions);
-    if LOOPED_DEFINITION.with(|c| c.get()) {
-        report.note(
-            "range-definition-loop",
-            Some(&source.id),
-            "a definition indexed by range variables is imported as a program that loops over them",
-        );
-    }
     if DROPPED_DISPLAY.with(|c| c.get()) > 0 {
         report.note(
             "display-unit-dropped",

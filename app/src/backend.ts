@@ -205,6 +205,8 @@ export interface Backend {
   exportPdf(path: string, widthPt: number, heightPt: number): Promise<ExportedPdf>;
   /** Puts text, a PNG (base64) and an SVG on the system clipboard natively; Linux only. */
   writeClipboardPicture(text: string, png: string, svg: string | null): Promise<void>;
+  /** The text on the system clipboard, read natively; Linux only, null elsewhere. */
+  readClipboardText(): Promise<string | null>;
   /** Autosave: writes the recovery file; `null` when nothing was written (retry later). */
   writeRecovery(worksheet: string): Promise<string | null>;
   writeProjectTextRecovery(root: string, path: string, text: string, saved: string, version: string): Promise<void>;
@@ -560,6 +562,7 @@ export function createTauriBackend(): Backend {
     choosePdfPath: equavelaApi.choosePdfPath,
     exportPdf: equavelaApi.exportPdf,
     writeClipboardPicture: equavelaApi.writeClipboardPicture,
+    readClipboardText: equavelaApi.readClipboardText,
     getSettings: equavelaApi.getSettings,
     setSettings: equavelaApi.setSettings,
     writeRecovery: equavelaApi.writeRecovery,

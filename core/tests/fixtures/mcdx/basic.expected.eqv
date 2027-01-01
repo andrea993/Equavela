@@ -2,6 +2,7 @@ format: equavela-worksheet/3
 page:
   size: A4
   margins: {top: 72, right: 36, bottom: 72, left: 36}
+  grid: {step: 6}
 page-breaks:
   - {page: 1, y: 769.89}
 settings:

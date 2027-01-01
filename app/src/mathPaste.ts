@@ -4,6 +4,8 @@
 // region when the text is exactly what the app itself copied from a math editor, or the snippet of
 // one math region copied on the sheet; any other text pastes as text.
 
+import { S } from "./strings";
+
 let lastMathCopy: string | null = null;
 
 /** Remembers the text a math editor just put on the clipboard (copy or cut). */
@@ -30,4 +32,14 @@ export function mathOfPaste(text: string): string | null {
   if (text.trim() === "") return null;
   if (lastMathCopy !== null && text === lastMathCopy) return text;
   return mathOfSnippet(text);
+}
+
+/** The expression on the clipboard, as `parse` gives it; a clipboard without one is an error for the user. */
+export async function copiedExpression(text: string | null, parse: (text: string) => Promise<unknown>): Promise<unknown> {
+  if (text === null) throw new Error(S.clipboard.unreadable);
+  const math = (mathOfSnippet(text) ?? text).trim();
+  if (!math) throw new Error(S.clipboard.copyReplacement);
+  const statement = (await parse(math).catch(() => null)) as { type: string; expr?: unknown } | null;
+  if (statement?.type !== "ExprRegion" || !statement.expr) throw new Error(S.clipboard.copyReplacement);
+  return statement.expr;
 }

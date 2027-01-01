@@ -83,3 +83,21 @@ it("adds a trace with its own empty x after the last one", async () => {
   expect(last.traces[0].x).toBe("X_cu");
   expect(last.traces[1].x).toBe("");
 });
+
+it("the one x under the plot is the x of every trace", async () => {
+  const { container, saved } = mount(spec([trace("trace-1", "X", "Y_cu"), trace("trace-2", "X", "Y_cu1")]));
+  await waitFor(() => expect(xSlots(container)).toHaveLength(1));
+  const math = await waitFor(() => {
+    const found = xSlots(container)[0].querySelector<HTMLElement>('[data-testid="inline-math"]');
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  await act(async () => {
+    math.focus();
+    fireEvent.focus(math);
+    fireEvent.keyDown(math, { key: "1", code: "Digit1" });
+    fireEvent.keyDown(math, { key: "Enter", code: "Enter" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  });
+  await waitFor(() => expect(saved.at(-1)?.traces.map((t) => t.x)).toEqual(["X_cu", "X_cu"]));
+});

@@ -17,7 +17,7 @@
 # - Derivative: exact by automatic differentiation (nested ForwardDiff derivatives through
 #   the expression); where the expression does not accept dual numbers, or when the region
 #   asks for it, central differences of order n extrapolated to a zero step with
-#   Richardson.jl. Any non-negative integer order, real or complex scalars and matrices as
+#   Richardson.jl, which also replace an exact value that is only rounding. Any non-negative integer order, real or complex scalars and matrices as
 #   values.
 
 const _GK_NODES = (
@@ -182,6 +182,8 @@ the unit of the limits, the result has the unit of `f` times that unit.
 """
 function eq_integral(f, a, b)
     f isa Function || eqerror("integral needs an expression of the variable")
+    # The impulses inside an integrand are not impulses of the curve a plot is evaluating.
+    _IMPULSES[] === nothing || return with(() -> eq_integral(f, a, b), _IMPULSES => nothing)
     a, b = eqnum(a), eqnum(b)
     (a isa Number && b isa Number) || eqerror("integral needs numbers as limits")
     quantity(x) = x isa Unitful.AbstractQuantity
@@ -318,6 +320,15 @@ divided by the unit of `x` to the power `n`.
 """
 function eq_derivative(f, x, order=1.0; derivatives=nothing, tolerance=nothing)
     f isa Function || eqerror("derivative needs a function of the variable")
+    recorder = _IMPULSES[]
+    if recorder !== nothing && !recorder.derivative
+        recorder.derivative = true
+        try
+            return eq_derivative(f, x, order; derivatives, tolerance)
+        finally
+            recorder.derivative = false
+        end
+    end
     n = eqnum(order)
     (n isa Real && isinteger(n) && n >= 0) ||
         eqerror("the order of a derivative must be a non-negative integer")
@@ -339,10 +350,6 @@ function eq_derivative(f, x, order=1.0; derivatives=nothing, tolerance=nothing)
         _with_unit(value, unit_total)
     end
     n == 0 && return finish(evaluate(x0))
-    if derivative_method(derivatives) === :auto
-        exact = ad_derivative(evaluate, x0, n)
-        exact === nothing || return finish(exact)
-    end
     scale = iszero(x0) ? 1.0 : abs(x0)
     all_real = true
     function difference(step)
@@ -351,11 +358,65 @@ function eq_derivative(f, x, order=1.0; derivatives=nothing, tolerance=nothing)
         # Complex throughout: a function can be real at one step and complex at the next.
         complex(total / step^n)
     end
-    # The error of a central difference has only even powers of the step.
-    value, _ = extrapolate(difference, 0.2 * scale / n; power=2, contract=_DIFFERENCE_CONTRACTION,
-        rtol=tolerance === nothing ? _calculus_rtol() : _derivative_tolerance(tolerance),
-        breaktol=_DIFFERENCE_GROWTH, maxeval=_DIFFERENCE_STEPS)
-    finish(all_real ? real(value) : value)
+    # The value and its error estimate, from a first step that is this fraction of `scale`. The
+    # error of a central difference has only even powers of the step.
+    function differences(fraction)
+        value, error = extrapolate(difference, fraction * scale / n; power=2,
+            contract=_DIFFERENCE_CONTRACTION,
+            rtol=tolerance === nothing ? _calculus_rtol() : _derivative_tolerance(tolerance),
+            breaktol=_DIFFERENCE_GROWTH, maxeval=_DIFFERENCE_STEPS)
+        (all_real ? real(value) : value), error
+    end
+    if derivative_method(derivatives) === :auto
+        exact = ad_derivative(evaluate, x0, n)
+        exact === nothing || return finish(_without_rounding(evaluate, x0, n, exact, differences))
+    end
+    finish(first(differences(0.2)))
+end
+
+# The distance of the points that check a derivative, in units in the last place of `x`.
+const _CHECK_DISTANCE = 3
+# The relative change of a derivative between two such points that is taken as rounding.
+const _CHECK_AGREEMENT = 1.0e-9
+
+"""
+The `n`-th derivative `exact` of `f` at `x`, found by automatic differentiation, unless rounding
+dominates it: next to a removable pole the terms that should cancel leave only noise, which changes
+from one floating-point number to the next. `differences(fraction)` then replaces it, when it is
+clearly better.
+"""
+function _without_rounding(f, x, n, exact, differences)
+    x isa Union{Float64,Float32} && !iszero(x) && eltype(exact) <: Union{AbstractFloat,Complex} ||
+        return exact
+    at(k) = ad_derivative(f, x + k * _CHECK_DISTANCE * eps(x), n)
+    # `nothing` is a point where the derivative is not finite, such as the pole itself.
+    distance(value) = value === nothing ? Inf : norm(value - exact)
+    change = max(distance(at(1)), distance(at(-1)))
+    change <= max(_CHECK_AGREEMENT * norm(exact), 1.0e-12 * norm(f(x)) / abs(x)^n) && return exact
+    # A steep function or a corner changes linearly along each side; rounding does not.
+    noise, spread = 0.0, 0.0
+    for side in (1, -1)
+        values = [at(side * k) for k in 1:4]
+        for value in values
+            value === nothing || (spread = max(spread, norm(value - exact)))
+        end
+        for k in 1:2
+            any(isnothing, values[k:k+2]) && continue
+            noise = max(noise, norm(values[k] - 2 * values[k+1] + values[k+2]))
+        end
+    end
+    noise <= max(_CHECK_AGREEMENT * norm(exact), 0.1 * spread) && return exact
+    (first_value, first_error), (second_value, second_error) = try
+        differences(0.2), differences(0.13)
+    catch error
+        _ad_failure(error) || rethrow()
+        return exact
+    end
+    doubt = max(first_error, second_error, norm(first_value - second_value))
+    # Precise by themselves too: across a function that oscillates fast they only look better.
+    size = max(norm(first_value), norm(f(x)) / abs(x)^n)
+    better = doubt <= min(0.1 * noise, 1.0e-6 * size) && norm(first_value - exact) <= 10 * spread
+    better ? (first_error <= second_error ? first_value : second_value) : exact
 end
 
 eq_derivative(args...) =

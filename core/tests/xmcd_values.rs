@@ -450,6 +450,15 @@ fn recalculated_values_match_saved_results() {
                 _ => x,
             };
             let value = match &state {
+                // `e → =`: the saved result is the number.
+                Some(RegionState::Value {
+                    value:
+                        Some(KernelValue::Symbolic {
+                            number: Some(number),
+                            ..
+                        }),
+                    ..
+                }) => (**number).clone(),
                 Some(RegionState::Value { value: Some(v), .. }) => v.clone(),
                 Some(RegionState::Error { failure }) => {
                     tally.errors += 1;

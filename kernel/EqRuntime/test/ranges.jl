@@ -61,6 +61,16 @@ end
     @test eq_iter_setindex(eq_vec(5), eq_range(0, 1, -5), (x, i) -> 0.0) == eq_vec(5)
 end
 
+@testset "definitions and expressions of several ranges" begin
+    i, j = eq_range(0, 1), eq_range(0, 2)
+    # the first range is the outermost loop of a definition and the fastest of an expression
+    steps, = eq_iterate(((seen,), i, j) -> ([seen; (i, j)],), ([],), i, j)
+    @test steps == [(0, 0), (0, 1), (0, 2), (1, 0), (1, 1), (1, 2)]
+    @test eq_map_range((i, j) -> 10i + j, i, j) == eq_vec(0, 10, 1, 11, 2, 12)
+    # an empty range leaves the state as it is
+    @test eq_iterate((state, i) -> (0.0,), (5.0,), eq_range(0, 1, -5)) == (5.0,)
+end
+
 @testset "sums and products" begin
     @test eq_sum(k -> k, 1, 4) === 10.0
     @test eq_sum(k -> eq_mul(k, k), 0, 3) === 14.0

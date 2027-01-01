@@ -4,10 +4,14 @@
 //! untitled worksheet plus a report of everything that was not imported. The
 //! importer never writes anything.
 
+mod implicit;
 mod math;
 mod mcd;
 mod mcd_binary;
 mod ole;
+mod picture;
+mod redefine;
+mod syms;
 mod text;
 mod xmcd;
 mod xmcd_plot;
@@ -230,7 +234,7 @@ pub fn import_mcdx_bytes(bytes: &[u8], name: &str) -> Result<Imported, ImportErr
         .unwrap_or_default();
 
     let mut resources = crate::image::Resources::new();
-    let (regions, page_breaks) = convert_regions(
+    let (mut regions, page_breaks) = convert_regions(
         &ws_doc,
         &page,
         &rels,
@@ -238,6 +242,8 @@ pub fn import_mcdx_bytes(bytes: &[u8], name: &str) -> Result<Imported, ImportErr
         &mut report,
         &mut resources,
     );
+    syms::free_symbolic_names(&mut regions, true, &mut report);
+    redefine::rename_redefined_functions(&mut regions, &mut report);
     // A `formattingOverride` that sets a font family is the only part with no place in the model;
     // the other attributes are imported.
     let family_only = ws_doc
@@ -367,6 +373,21 @@ fn page_setup(xml: &str, report: &mut ImportReport) -> PageSetup {
             }
         }
     }
+    // The grid has two sizes, 5 mm and 2.5 mm; ours is a multiple of 3 pt, and the nearest is taken.
+    let size = match model.attribute("grid-size") {
+        Some("Standard") => Some((15.0, "5 mm")),
+        Some("Fine") => Some((6.0, "2.5 mm")),
+        _ => None,
+    };
+    if let Some((step, original)) = size {
+        page.grid.step = step;
+        report.note(
+            "grid-step-rounded",
+            None,
+            format!("the grid step of {original} became {step} pt, the nearest multiple of 3 pt"),
+        );
+    }
+    page.grid.show = model.attribute("show-grid") == Some("true");
     page
 }
 
@@ -2046,6 +2067,9 @@ fn plot_region(
         grid_spacing: None,
         legend_position: crate::plot::LegendPosition::default(),
         legend_font_size: None,
+        title_font_size: None,
+        axis_title_font_size: None,
+        tick_font_size: None,
         traces,
         reference_lines: Vec::new(),
     };

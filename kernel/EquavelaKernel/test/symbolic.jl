@@ -364,6 +364,30 @@ else
             expr = Add(Add(N("1"), Mul(N("2"), x)), Mul(N("3"), Pw(x, N("2"))))
             result = value_expr(run_symbolic(expr; keywords=Any[kw("coeffs", x)]))
             @test [c["text"] for c in result["cells"]] == ["1", "2", "3"]
+            # a keyword after a column of expressions works on each of them
+            a, b = V("a"), V("b")
+            square = Add(Pw(a, N("2")), Add(Mul(Mul(N("2"), a), b), Pw(b, N("2"))))
+            quadratic = Add(square, Mul(Add(Mul(a, b), Mul(a, V("c"))), x))
+            chain(words...) = value_expr(run_symbolic(quadratic; keywords=Any[kw("coeffs", x), words...]))
+            for words in ((kw("factor"),), (kw("simplify"),), (kw("collect", a),), (kw("expand"),), (kw("collect", a), kw("factor")))
+                cells = chain(words...)["cells"]
+                @test length(cells) == 2 && same(cells[1], square) && same(cells[2], Add(Mul(a, b), Mul(a, V("c"))))
+            end
+            @test chain(kw("factor"))["cells"][1]["type"] == "Pow"
+            cells = chain(kw("substitute", Eqn(a, N("1"))))["cells"]
+            @test same(cells[2], Add(b, V("c")))
+            cells = value_expr(run_symbolic(Sub(Pw(x, N("2")), a); keywords=Any[kw("solve", x), kw("substitute", Eqn(a, N("4")))]))["cells"]
+            @test sort([JSON3.write(c) for c in cells]) == sort([JSON3.write(c) for c in (N("2"), Neg(N("2")))])
+            for word in ("coeffs", "confrac", "laplace")
+                failed = run_symbolic(quadratic; keywords=Any[kw("coeffs", x), kw(word, a)])
+                @test failed["status"] == "error" && occursin("of a matrix", failed["error"]["message"])
+            end
+            # the limit of a matrix is the matrix of the limits
+            limit = Dict{String,Any}("type" => "Limit", "var" => Dict{String,Any}("name" => nm("h")), "target" => V("∞"), "side" => "both",
+                "body" => Dict{String,Any}("type" => "Matrix", "rows" => 2, "cols" => 1,
+                    "cells" => Any[Div(Add(V("h"), a), V("h")), Div(Mul(b, V("h")), Add(V("h"), N("1")))]))
+            cells = value_expr(run_symbolic(limit))["cells"]
+            @test cells[1] == N("1") && cells[2] == b
             # partial fractions
             expr = Div(N("1"), Mul(x, Add(x, N("1"))))
             result = run_symbolic(expr; keywords=Any[kw("parfrac", x)])
@@ -378,6 +402,54 @@ else
             assumed = value_expr(run_symbolic(expr; keywords=Any[kw("assume", bin("Gt", V("p"), N("0"))), kw("simplify")]))
             @test plain["type"] == "Root"
             @test assumed == V("p")
+        end
+
+        @testset "syms keeps names as symbols" begin
+            K, x = V("K"), V("x")
+            three = Any[defn("K", N("3"))]
+            # K has a value: it stays a letter only where syms names it, wherever the group is
+            @test same(value_expr(run_symbolic(Add(K, x); definitions=three)), Add(N("3"), x))
+            @test same(value_expr(run_symbolic(Add(K, x); keywords=Any[kw("syms", K)], definitions=three)), Add(K, x))
+            @test same(value_expr(run_symbolic(Add(K, x); keywords=Any[kw("expand"), kw("syms", K)], definitions=three)), Add(K, x))
+            # also inside a function that reads K
+            defs = Any[defn("K", N("3")), defn("F", Add(K, x); params=["x"])]
+            @test same(value_expr(run_symbolic(call("F", x); definitions=defs)), Add(N("3"), x))
+            @test same(value_expr(run_symbolic(call("F", x); keywords=Any[kw("syms", K)], definitions=defs)), Add(K, x))
+            # a name or more, and nothing else
+            for bad in (kw("syms"), kw("syms", N("2")))
+                result = run_symbolic(Add(K, x); keywords=Any[bad], definitions=three)
+                @test result["status"] == "error"
+                @test occursin("syms", string(result))
+            end
+        end
+
+        @testset "explicit" begin
+            x, K, T = V("x"), V("K"), V("T")
+            defs = Any[defn("K", N("3")), defn("T", Mul(N("2"), K)), defn("F", Mul(K, x); params=["x"])]
+            shown(expr, args...) = value_expr(run_symbolic(expr; keywords=Any[kw("explicit", args...)], definitions=defs))
+            expr = Add(Mul(K, x), T)
+            @test same(value_expr(run_symbolic(expr; definitions=defs)), Add(Mul(N("3"), x), N("6")))
+            # every variable stays a symbol, but the ones listed, whose own value is shown
+            @test same(shown(expr), expr)
+            @test same(shown(expr, K), Add(Mul(N("3"), x), T))
+            @test same(shown(expr, T), Add(Mul(K, x), Mul(N("2"), K)))
+            @test same(shown(call("F", x)), Mul(K, x))
+            for bad in (kw("explicit", N("2")), kw("explicit", V("ALL")))
+                @test run_symbolic(expr; keywords=Any[bad], definitions=defs)["status"] == "error"
+            end
+            # the order k of a pole, in the transform and in the sequence of its samples
+            s, τ, t, n, k, h, z, one = V("s"), V("τ"), V("t"), V("n"), V("k"), V("h"), V("z"), N("1")
+            pole = Div(one, Pw(Par(Add(Mul(s, τ), one)), k))
+            order(text, kws...) = value_expr(run_symbolic(pole; keywords=Any[kw("invlaplace"), kw("explicit", k), kws...],
+                definitions=Any[defn("k", N(text)), defn("τ", N("5"))]))
+            decay = call("exp", Neg(Div(t, τ)))
+            @test same(order("2"), Div(Mul(t, decay), Pw(τ, N("2"))))
+            @test same(order("3"), Div(Mul(Pw(t, N("2")), decay), Mul(N("2"), Pw(τ, N("3")))))
+            # h^2·q·z·(z + q)/(2·τ^3·(z - q)^3), q = e^(-h/τ)
+            q = call("exp", Neg(Div(h, τ)))
+            sampled = order("3", kw("substitute", Eqn(t, Mul(n, h))), kw("ztrans"))
+            @test same(sampled, Div(Mul(Mul(Pw(h, N("2")), q), Mul(z, Par(Add(z, q)))),
+                Mul(Mul(N("2"), Pw(τ, N("3"))), Pw(Par(Sub(z, q)), N("3")))))
         end
 
         @testset "algebraic substitution" begin
@@ -559,6 +631,10 @@ else
             @test same(value_expr(run_symbolic(Pw(V("a"), n); keywords=Any[kw("ztrans")])), Div(z, Sub(z, V("a"))))
             @test same(value_expr(run_symbolic(N("1"); keywords=Any[kw("ztrans")])), Div(z, Sub(z, N("1"))))
             @test same(value_expr(run_symbolic(n; keywords=Any[kw("ztrans")])), Div(z, Pw(Par(Sub(z, N("1"))), N("2"))))
+            # an expression without n is a constant, whatever its names
+            @test same(value_expr(run_symbolic(V("K"); keywords=Any[kw("ztrans")])), Div(Mul(V("K"), z), Sub(z, N("1"))))
+            @test same(value_expr(run_symbolic(Div(Mul(V("K"), V("a")), V("b")); keywords=Any[kw("ztrans")])),
+                Div(Mul(Mul(V("K"), V("a")), z), Mul(V("b"), Par(Sub(z, N("1"))))))
             # invztrans: z -> n; the corpus case 1/(1 - z^-1 - z^-2) is the Fibonacci sequence
             fib = Div(N("1"), Sub(Sub(N("1"), Pw(z, Neg(N("1")))), Pw(z, Neg(N("2")))))
             result = run_symbolic(fib; keywords=Any[kw("invztrans")])
@@ -635,6 +711,40 @@ else
             denominator = Add(Sub(Pw(z, N("2")), Mul(Mul(N("2"), z), cos1)), N("1"))
             @test same(transform(call("cos", n), "ztrans"), Div(Mul(z, Par(Sub(z, cos1))), denominator))
             @test same(transform(call("sin", n), "ztrans"), Div(Mul(z, call("sin", N("1"))), denominator))
+            # powers of n times exponentials: Σ n^k·q^n·z^(-n) in closed form
+            grown(power) = Mul(Pw(n, N(power)), Pw(V("e"), Mul(c, n)))
+            q = Pw(V("e"), c)
+            @test same(transform(grown("1"), "ztrans"), Div(Mul(q, z), Pw(Par(Sub(z, q)), N("2"))))
+            squares = Div(Mul(Mul(q, z), Par(Add(z, q))), Pw(Par(Sub(z, q)), N("3")))
+            @test same(transform(grown("2"), "ztrans"), squares)
+            @test same(transform(Div(Sub(Mul(N("4"), grown("2")), N("6")), c), "ztrans"),
+                Div(Sub(Mul(N("4"), squares), Div(Mul(N("6"), z), Par(Sub(z, N("1"))))), c))
+            # an inverse Laplace transform keeps e^(p·t) whole, for the sequence sampled from it
+            s, t, p = V("s"), V("t"), V("p")
+            sampled = value_expr(run_symbolic(Div(N("1"), Mul(Pw(s, N("2")), Pw(Par(Sub(s, p)), N("3"))));
+                keywords=[kw("invlaplace", s, t), kw("substitute", Eqn(t, Mul(n, c))), kw("ztrans")]))
+            @test !occursin("\"Re\"", JSON3.write(sampled)) && !occursin("\"Im\"", JSON3.write(sampled))
+            pole = Pw(V("e"), Mul(c, p))
+            at_pole = Div(Mul(Mul(pole, z), Par(Add(z, pole))), Pw(Par(Sub(z, pole)), N("3")))
+            ones, ramp = Div(z, Par(Sub(z, N("1")))), Div(z, Pw(Par(Sub(z, N("1"))), N("2")))
+            @test same(sampled, Add(Add(
+                Mul(Div(N("3"), Pw(p, N("4"))), Par(Sub(Div(z, Par(Sub(z, pole))), ones))),
+                Neg(Mul(Div(c, Pw(p, N("3"))), Par(Add(ramp, Div(Mul(Mul(N("2"), pole), z), Pw(Par(Sub(z, pole)), N("2")))))))),
+                Mul(Div(Pw(c, N("2")), Mul(N("2"), Pw(p, N("2")))), at_pole)))
+            # an exponential over a sum stays a term of the sequence
+            d, w, v = V("d"), V("w"), V("v")
+            over = Mul(Div(Mul(Par(Sub(V("a"), w)), Par(Sub(V("b"), w))), Par(Sub(Pw(w, N("2")), Mul(w, v)))), Div(z, Par(Sub(z, Pw(V("e"), Neg(Div(d, w)))))))
+            sequence = Div(Mul(Mul(Pw(V("e"), Neg(Div(Mul(d, n), w))), Par(Sub(V("a"), w))), Par(Sub(V("b"), w))), Par(Sub(Pw(w, N("2")), Mul(w, v))))
+            @test same(transform(sequence, "ztrans"), over)
+            # several different exponentials in one sequence
+            a, b = Pw(V("e"), V("a")), Pw(V("e"), V("b"))
+            several = Add(Add(grown("0"), Mul(n, Pw(V("e"), Mul(V("a"), n)))),
+                Mul(Pw(n, N("2")), Pw(V("e"), Mul(V("b"), n))))
+            @test same(transform(several, "ztrans"),
+                Add(Add(Div(z, Par(Sub(z, q))), Div(Mul(a, z), Pw(Par(Sub(z, a)), N("2")))),
+                    Div(Mul(Mul(b, z), Par(Add(z, b))), Pw(Par(Sub(z, b)), N("3")))))
+            @test same(transform(Mul(n, Φ(Sub(n, N("3")))), "ztrans"),
+                Div(Sub(Mul(N("3"), z), N("2")), Mul(Pw(z, N("2")), Pw(Par(Sub(z, N("1"))), N("2")))))
             # the impulse of a sequence is δ_ℤ; the Dirac δ_ℝ is an error
             @test same(transform(call("δ_ℤ", n), "ztrans"), N("1"))
             result = run_symbolic(δ(n); keywords=Any[kw("ztrans")])
@@ -919,7 +1029,7 @@ else
         end
 
         @testset "errors are results" begin
-            for word in ("cauchy", "decomp", "explicit", "fully", "standard", "using")
+            for word in ("cauchy", "decomp", "fully", "standard", "using")
                 result = run_symbolic(N("1"); keywords=Any[kw(word)])
                 @test result["status"] == "error" && result["error"]["category"] == "unsupported"
             end

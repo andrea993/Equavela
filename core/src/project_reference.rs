@@ -108,6 +108,9 @@ pub fn exportable(region: &DocumentRegion) -> Option<(Name, ExportKind, Option<u
     let DocumentRegion::Math(math) = region else {
         return None;
     };
+    if crate::graph::forgotten_name(&math.statement).is_some() {
+        return None;
+    }
     let target = match &math.statement.kind {
         StatementKind::Define { target, .. } | StatementKind::GlobalDefine { target, .. } => target,
         _ => return None,

@@ -1,3 +1,4 @@
 total 7 imported 5 page-breaks 0
 issue math-unsupported 5 `summation (vector sum with bounds)` is not imported
 issue math-unsupported 6 `product (vector sum)` is not imported
+note grid-step-rounded - the grid step of 2.5 mm became 6 pt, the nearest multiple of 3 pt

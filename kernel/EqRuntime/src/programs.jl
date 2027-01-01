@@ -109,7 +109,7 @@
 #
 # Error location. The generator keeps `__s = <statement id>` updated
 # before each statement of a program and wraps the body.
-#     try ... catch __e; throw(eq_locate(__e, __s)); end
+#     eq_enter(); try ... catch __e; rethrow(eq_locate(__e, __s)); end
 # `eq_locate` returns an EqError carrying the statement id (an error already
 # located is kept, so a nested program reports the statement where it
 # happened). `return` inside the `try` body is fine in Julia.
@@ -171,7 +171,7 @@ First line of the `catch` block of an inline `try`/`on error`: interrupts
 propagate, everything else is an evaluation error that the `on error` body
 handles.
 """
-eq_caught(exception) = exception isa InterruptException ? throw(exception) : nothing
+eq_caught(@nospecialize(exception)) = exception isa InterruptException ? throw(exception) : nothing
 
 """
     eq_try(body, handler)
@@ -180,6 +180,7 @@ eq_caught(exception) = exception isa InterruptException ? throw(exception) : not
 `continue` use the inline form instead (see the contract above).
 """
 function eq_try(body, handler)
+    eq_enter()
     try
         return body()
     catch exception
@@ -188,20 +189,93 @@ function eq_try(body, handler)
     handler()
 end
 
+# The stack of the task that evaluates: where it ends (it grows down to this address) and how
+# much of it a program leaves free. Both 0 until `watch_stack` is called.
+const STACK_END = Ref{UInt}(0)
+const STACK_RESERVE = Ref{UInt}(0)
+const MAX_STACK_RESERVE = UInt(1024 * 1024)
+
+"""
+    watch_stack()
+
+Makes `eq_enter` watch the stack of the current task. Called before an evaluation.
+"""
+function watch_stack()
+    first, last = _stack_bounds()
+    size = last - first
+    reserve = min(MAX_STACK_RESERVE, size ÷ 4)
+    # An evaluation starts with most of the stack free. Bounds that say otherwise are not the
+    # real ones, and watching them would stop programs that are not deep at all.
+    position = _stack_position()
+    known = first < position <= last && position - first > size ÷ 2
+    STACK_END[] = known ? first : UInt(0)
+    STACK_RESERVE[] = known ? reserve : UInt(0)
+    nothing
+end
+
+# The lowest and the highest address of the current stack.
+function _stack_bounds()
+    @static if Sys.iswindows()
+        # For the first task of a thread, Julia gives only the part that Windows has committed
+        # so far, which grows with the calls. This is the whole of it.
+        low, high = Ref(UInt(0)), Ref(UInt(0))
+        ccall((:GetCurrentThreadStackLimits, "kernel32"), stdcall, Cvoid,
+            (Ptr{UInt}, Ptr{UInt}), low, high)
+        low[] < _stack_position() <= high[] && return low[], high[]
+    end
+    # The active part of the stack, then the whole of it.
+    active_start, active_end = Ref(C_NULL), Ref(C_NULL)
+    total_start, total_end = Ref(C_NULL), Ref(C_NULL)
+    ccall(:jl_active_task_stack, Cvoid,
+        (Any, Ptr{Ptr{Cvoid}}, Ptr{Ptr{Cvoid}}, Ptr{Ptr{Cvoid}}, Ptr{Ptr{Cvoid}}),
+        current_task(), active_start, active_end, total_start, total_end)
+    UInt(total_start[]), UInt(total_end[])
+end
+
+# The address of the current stack frame.
+@inline _stack_position() = Base.llvmcall(("""
+    declare ptr @llvm.frameaddress.p0(i32)
+    define i64 @entry() alwaysinline {
+        %frame = call ptr @llvm.frameaddress.p0(i32 0)
+        %address = ptrtoint ptr %frame to i64
+        ret i64 %address
+    }
+    """, "entry"), UInt64, Tuple{}) % UInt
+
+"""
+    eq_enter()
+
+First line of a program: an error when the calls inside one another have nearly filled the
+stack. A program catches its errors to say where they happened, and at the very end of the
+stack a `catch` has no room to run: each level would overflow again, for minutes. On another
+task's stack the address is outside the watched one, and nothing is checked.
+"""
+@inline function eq_enter()
+    _stack_position() - STACK_END[] < STACK_RESERVE[] && eqerror(ENDLESS_RECURSION)
+    nothing
+end
+
 """
     eq_locate(exception, statement)
 
 The exception to throw from a program's catch-all: an `EqError` tagged with the
-statement id. Interrupts and already located errors pass unchanged.
+statement id. Interrupts, already located errors and the end of the stack pass unchanged.
 """
-eq_locate(exception::InterruptException, ::Integer) = exception
-eq_locate(exception::EqError, statement::Integer) =
+function eq_locate(@nospecialize(exception), @nospecialize(statement))
+    # One method, compiled with the package: at the end of the stack nothing may be compiled or
+    # looked up, the compiler itself would run out of stack.
+    exception isa StackOverflowError && return exception
+    _locate(exception, statement)
+end
+
+_locate(exception::InterruptException, ::Integer) = exception
+_locate(exception::EqError, statement::Integer) =
     exception.statement === nothing ? EqError(exception.message, Int(statement)) : exception
-eq_locate(exception::MethodError, statement::Integer) =
+_locate(exception::MethodError, statement::Integer) =
     !(exception.f isa Function) && !(exception.f isa Type) ?
         EqError("cannot call a value that is not a function", Int(statement)) :
         EqError(sprint(showerror, exception), Int(statement))
-eq_locate(exception::Exception, statement::Integer) =
+_locate(exception::Exception, statement::Integer) =
     EqError(sprint(showerror, exception), Int(statement))
 
 """

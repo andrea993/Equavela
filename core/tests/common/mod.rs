@@ -7,6 +7,14 @@ use equavela_core::syntax::{
     print_statement,
 };
 
+fn sx_number(number: Option<&NumberTail>) -> String {
+    match number {
+        None => String::new(),
+        Some(NumberTail { unit: None }) => " (=)".into(),
+        Some(NumberTail { unit: Some(u) }) => format!(" (= {})", sx_expr(u)),
+    }
+}
+
 pub fn sx_statement(s: &Statement) -> String {
     match &s.kind {
         StatementKind::Define { target, rhs, tail } => {
@@ -15,12 +23,13 @@ pub fn sx_statement(s: &Statement) -> String {
                 None => {}
                 Some(Tail::Eval { unit: None }) => out.push_str(" (=)"),
                 Some(Tail::Eval { unit: Some(u) }) => out.push_str(&format!(" (= {})", sx_expr(u))),
-                Some(Tail::Sym { keywords }) => {
+                Some(Tail::Sym { keywords, number }) => {
                     out.push_str(" (→");
                     for g in keywords {
                         out.push(' ');
                         out.push_str(&sx_keyword(g));
                     }
+                    out.push_str(&sx_number(number.as_ref()));
                     out.push(')');
                 }
             }
@@ -41,12 +50,17 @@ pub fn sx_statement(s: &Statement) -> String {
             None => format!("(= {})", sx_expr(expr)),
             Some(u) => format!("(= {} {})", sx_expr(expr), sx_expr(u)),
         },
-        StatementKind::Symbolic { expr, keywords } => {
+        StatementKind::Symbolic {
+            expr,
+            keywords,
+            number,
+        } => {
             let mut out = format!("(→ {}", sx_expr(expr));
             for g in keywords {
                 out.push(' ');
                 out.push_str(&sx_keyword(g));
             }
+            out.push_str(&sx_number(number.as_ref()));
             out.push(')');
             out
         }

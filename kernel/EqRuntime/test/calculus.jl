@@ -167,6 +167,31 @@ end
     @test_throws EqError eq_derivative(x -> x, 1.0; derivatives="finite-differences", tolerance=-1)
 end
 
+@testset "derivative next to a removable pole" begin
+    # `(x + 2)^2` cancels: what is left is `reduced`, whose derivatives are exact.
+    reduced(x) = (x + 4)^2 / ((x + 1) * (x + 3)^3)
+    f(x) = eq_mul(eq_pow(eq_add(x, 2.0), 2.0), (x + 4)^2 / ((x + 1) * (x + 2)^2 * (x + 3)^3))
+    for d in (1e-15, 1e-14, 1e-12, 1e-9, 1e-6, 1e-3), n in (1, 2)
+        x = -2 * (1 + d)
+        @test eq_derivative(f, x, n) ≈ eq_derivative(reduced, x, n) rtol = 1e-7
+    end
+    # With units and for a matrix.
+    speed = eq_derivative(t -> f(ustrip(t)) * u"m", -2 * (1 + 1e-15) * u"s")
+    @test unit(speed) == u"m/s"
+    @test ustrip(speed) ≈ 4.0 rtol = 1e-9
+    @test eq_derivative(x -> [f(x) x], -2 * (1 + 1e-15)) ≈ [4.0 1.0] rtol = 1e-9
+
+    # The exact value stands for a steep function, a corner, a zero derivative and a tiny x.
+    @test eq_derivative(x -> sin(1 / x), 1e-9) == EqRuntime.ad_derivative(x -> sin(1 / x), 1e-9, 1)
+    @test eq_derivative(x -> eq_abs(1 - x), 1.0) == EqRuntime.ad_derivative(x -> eq_abs(1 - x), 1.0, 1)
+    @test eq_derivative(x -> (x - 1)^2, 1.0) == 0.0
+    @test eq_derivative(eq_sin, pi / 2) == cos(pi / 2)
+    @test eq_derivative(eq_ln, 1e-300) ≈ 1e300 rtol = 1e-14
+    @test eq_derivative(x -> sqrt(x - 1), nextfloat(1.0)) == 1 / (2 * sqrt(eps()))
+    # Rounding that the finite differences cannot remove either leaves the exact method's value.
+    @test eq_derivative(x -> sin(1 / x), 1e-18) == EqRuntime.ad_derivative(x -> sin(1 / x), 1e-18, 1)
+end
+
 @testset "integrals of Dirac impulses" begin
     # ∫ x²·δ_ℝ(x − 2) dx over [0, 3] = 4; a regular part adds its integral
     @test eq_impulse_integral(nothing, 0.0, 3.0, [(x -> x^2, x -> x - 2)]) ≈ 4.0

@@ -1299,8 +1299,15 @@ function SymbolicArrow({ keywords, path, first }: { keywords: Node[]; path: Path
   );
 }
 
-/** What follows `=` or `→`: the value, a unit override or the symbolic result. */
-export type ResultSlot = ReactNode;
+/**
+ * What follows `=` or `→`: the value, a unit override or the symbolic result. A statement with both,
+ * `e → … =`, asks a function for each of its two parts.
+ */
+export type ResultSlot = ReactNode | ((part: ResultPart) => ReactNode);
+export type ResultPart = "result" | "number";
+
+const resultPart = (slot: ResultSlot, part: ResultPart): ReactNode =>
+  typeof slot === "function" ? slot(part) : part === "result" ? slot : null;
 
 /**
  * A math region's statement. `result` is drawn after the evaluation operator (`=` or
@@ -1324,7 +1331,7 @@ export function MathStatement({
 }) {
   return (
     <MathBreaksContext.Provider value={breakMap(breaks)}>
-      <N path={path} node={statement}>{statementContent(statement, result, path, unitSlot)}</N>
+      <N path={path} node={statement}>{statementContent(statement, resultPart(result, "result"), resultPart(result, "number"), path, unitSlot)}</N>
     </MathBreaksContext.Provider>
   );
 }
@@ -1346,7 +1353,13 @@ function UnitSlot({ unit, path }: { unit: Expr | null | undefined; path: Path | 
   );
 }
 
-function statementContent(statement: Stmt, result: ResultSlot, path: Path | undefined, unitSlot: boolean): ReactNode {
+function statementContent(
+  statement: Stmt,
+  result: ReactNode,
+  number: ReactNode,
+  path: Path | undefined,
+  unitSlot: boolean,
+): ReactNode {
   switch (statement.type) {
     case "Define": {
       const tail = statement.tail as Node | null;
@@ -1366,6 +1379,13 @@ function statementContent(statement: Stmt, result: ResultSlot, path: Path | unde
             <>
               <SymbolicArrow keywords={tail.keywords} path={path} first={2} />
               {result}
+              {tail.number && (
+                <>
+                  <Op glyph={GLYPH.evaluate} className="evaluate" />
+                  {number}
+                  {unitSlot && <UnitSlot unit={tail.number.unit} path={at(path, 2 + tail.keywords.length)} />}
+                </>
+              )}
             </>
           )}
         </>
@@ -1394,6 +1414,13 @@ function statementContent(statement: Stmt, result: ResultSlot, path: Path | unde
           <MathExpr expr={statement.expr} path={at(path, 0)} />
           <SymbolicArrow keywords={statement.keywords} path={path} first={1} />
           {result}
+          {statement.number && (
+            <>
+              <Op glyph={GLYPH.evaluate} className="evaluate" />
+              {number}
+              {unitSlot && <UnitSlot unit={statement.number.unit} path={at(path, 1 + statement.keywords.length)} />}
+            </>
+          )}
         </>
       );
     case "ExprRegion":
@@ -1419,6 +1446,13 @@ export function showsResult(statement: unknown): boolean {
   }
 }
 
+/** The `=` after the arrow of a symbolic evaluation (`e → … =`), when there is one. */
+export function numberTail(statement: unknown): Node | null {
+  if (!isNode(statement)) return null;
+  const symbolic = statement.type === "Define" && isNode(statement.tail) ? statement.tail : statement;
+  return (symbolic.type === "Symbolic" || symbolic.type === "Sym") && symbolic.number ? (symbolic.number as Node) : null;
+}
+
 /** The unit override of an evaluation (`e = … unit`), when there is one. */
 export function unitOverride(statement: unknown): Expr | null {
   if (!isNode(statement)) return null;
@@ -1427,7 +1461,7 @@ export function unitOverride(statement: unknown): Expr | null {
       ? statement.unit
       : statement.type === "Define" && isNode(statement.tail) && statement.tail.type === "Eval"
         ? statement.tail.unit
-        : null;
+        : numberTail(statement)?.unit;
   // The empty slot of the editor is no override.
   return isNode(unit) && unit.type !== "Placeholder" ? (unit as Expr) : null;
 }

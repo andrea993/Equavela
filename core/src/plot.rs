@@ -463,6 +463,15 @@ pub struct PlotSpec {
     /// Legend font size in points; `None` uses the default (12 pt).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub legend_font_size: Option<f64>,
+    /// Font size of the plot title in points; `None` uses the default (12 pt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title_font_size: Option<f64>,
+    /// Font size of the axis titles and units in points; `None` uses the default (8.25 pt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub axis_title_font_size: Option<f64>,
+    /// Font size of the numbers along the axes in points; `None` uses the default (8.25 pt).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tick_font_size: Option<f64>,
     pub traces: Vec<PlotTrace>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reference_lines: Vec<PlotReferenceLine>,
@@ -480,6 +489,9 @@ impl PlotSpec {
             grid_spacing: None,
             legend_position: LegendPosition::default(),
             legend_font_size: None,
+            title_font_size: None,
+            axis_title_font_size: None,
+            tick_font_size: None,
             traces: vec![PlotTrace {
                 id: "trace-1".into(),
                 x: String::new(),
@@ -596,11 +608,15 @@ impl PlotSpec {
         {
             return Err("plot grid spacing must be a finite positive number".into());
         }
-        if self
-            .legend_font_size
-            .is_some_and(|pt| !pt.is_finite() || !(6.0..=36.0).contains(&pt))
-        {
-            return Err("plot legend font size must be between 6 and 36 pt".into());
+        for (name, size) in [
+            ("legend", self.legend_font_size),
+            ("title", self.title_font_size),
+            ("axis title", self.axis_title_font_size),
+            ("axis number", self.tick_font_size),
+        ] {
+            if size.is_some_and(|pt| !(6.0..=36.0).contains(&pt)) {
+                return Err(format!("plot {name} font size must be between 6 and 36 pt"));
+            }
         }
         validate_axis("y2", &self.axes.y2)?;
         if self.traces.is_empty() {
@@ -855,6 +871,12 @@ pub fn expression_region_id(plot_id: &str, trace_id: &str, axis: TraceAxis) -> S
 /// Whether a region id (of a result key) names a hidden trace expression.
 pub fn is_expression_region_id(region_id: &str) -> bool {
     region_id.contains(EXPRESSION_SEPARATOR)
+}
+
+/// Whether a region id names the hidden y expression of a trace, whose Dirac impulses are drawn.
+pub fn is_curve_region_id(region_id: &str) -> bool {
+    let parts: Vec<&str> = region_id.split(EXPRESSION_SEPARATOR).collect();
+    matches!(parts[..], [_, trace, "y"] if !["axis-unit", "reference-line"].contains(&trace))
 }
 
 /// The id of the hidden evaluation region of one axis-limit expression. It carries the
@@ -1394,6 +1416,13 @@ pub struct ContourGrid {
     pub dimension: Vec<DimensionComponent>,
 }
 
+/// A Dirac impulse of a curve: the arrow at `x` whose height is the weight.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Impulse {
+    pub x: f64,
+    pub weight: f64,
+}
+
 /// Validated scatter coordinates or an explicit contour grid; non-finite values are gaps.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TraceData {
@@ -1403,6 +1432,9 @@ pub struct TraceData {
     /// The other end of each bar of an error trace; `y` holds the first end.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y_end: Option<Vec<f64>>,
+    /// The Dirac impulses of the curve, drawn as arrows; `y` holds the rest of the function.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub impulses: Vec<Impulse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z: Option<ContourGrid>,
     /// SI dimension of each axis; empty for a dimensionless axis.
@@ -1732,6 +1764,9 @@ fn y_columns(value: &KernelValue) -> Result<(usize, usize, Vec<Vector>), String>
         return Err(not_valid());
     };
     if *rows == 1 || *cols == 1 {
+        if curve_with_impulses(value).is_some() {
+            return Err("the Dirac impulses δ_ℝ are drawn only in an XY plot, by a trace that is not an error trace".into());
+        }
         let v = vector(value)?;
         return Ok((*rows, *cols, vec![v]));
     }
@@ -1739,6 +1774,65 @@ fn y_columns(value: &KernelValue) -> Result<(usize, usize, Vec<Vector>), String>
         return Err(not_valid());
     }
     Ok((*rows, *cols, matrix_columns(*rows, *cols, values)?))
+}
+
+/// The curve and the impulses of `[curve; impulses]`, which a y expression with Dirac impulses
+/// gives instead of its curve alone; each impulse is a position in the curve, counted from 0
+/// with a fraction between two points, and a weight.
+fn curve_with_impulses(value: &KernelValue) -> Option<(&KernelValue, Vec<[f64; 2]>)> {
+    let KernelValue::Matrix {
+        rows: 2,
+        cols: 1,
+        storage: MatrixStorage::Inline { values },
+    } = value
+    else {
+        return None;
+    };
+    let [curve @ KernelValue::Matrix { cols: 1, .. }, KernelValue::Matrix {
+        rows,
+        cols: 2,
+        storage: MatrixStorage::Inline { values: impulses },
+    }] = values.as_slice()
+    else {
+        return None;
+    };
+    if impulses.len() != rows * 2 {
+        return None;
+    }
+    let number = |value: &KernelValue| match value {
+        KernelValue::Real { value } => Some(value.as_f64()),
+        _ => None,
+    };
+    let impulses = (0..*rows)
+        .map(|row| Some([number(&impulses[row])?, number(&impulses[row + rows])?]))
+        .collect::<Option<Vec<_>>>()?;
+    Some((curve, impulses))
+}
+
+/// The columns of the y value of an XY trace, without its Dirac impulses.
+fn curve_columns(value: &KernelValue) -> Result<(usize, usize, Vec<Vector>), String> {
+    y_columns(curve_with_impulses(value).map_or(value, |(curve, _)| curve))
+}
+
+/// The Dirac impulses of an expression result, each a position in its curve and a weight.
+fn result_impulses(result: Option<&ExpressionResult>) -> Vec<[f64; 2]> {
+    match result {
+        Some(ExpressionResult::Value(value) | ExpressionResult::Stale(value)) => {
+            curve_with_impulses(value).map_or_else(Vec::new, |(_, impulses)| impulses)
+        }
+        _ => Vec::new(),
+    }
+}
+
+/// The x of a position in a curve, between two points on the straight line that joins them.
+fn x_at(x: &[f64], position: f64) -> Option<f64> {
+    let index = position.floor();
+    let fraction = position - index;
+    let start = *x.get(index as usize)?;
+    if fraction == 0.0 {
+        return Some(start);
+    }
+    Some(start + fraction * (x.get(index as usize + 1)? - start))
 }
 
 /// The two columns of an error trace's `y` matrix, the two ends of each bar, as
@@ -1750,11 +1844,41 @@ fn error_columns(value: &KernelValue) -> Result<(usize, usize, Vec<Vector>), Str
             cols: 2,
             storage: MatrixStorage::Inline { values },
         } if values.len() == rows * 2 => Ok((*rows, 2, matrix_columns(*rows, 2, values)?)),
+        // An expression with a range variable, `augment(a[i], b[i])`: one 1x2 matrix per value.
+        KernelValue::Matrix {
+            rows,
+            cols: 1,
+            storage: MatrixStorage::Inline { values },
+        } if values.len() == *rows && !values.is_empty() && values.iter().all(is_bar) => {
+            let end = |k: usize| {
+                values.iter().map(move |bar| match bar {
+                    KernelValue::Matrix {
+                        storage: MatrixStorage::Inline { values },
+                        ..
+                    } => values[k].clone(),
+                    _ => unreachable!("every element is a bar"),
+                })
+            };
+            let ends: Vec<KernelValue> = end(0).chain(end(1)).collect();
+            Ok((*rows, 2, matrix_columns(*rows, 2, &ends)?))
+        }
         _ => Err(format!(
             "an error trace needs a two-column matrix of bar ends on the y axis, got {}",
             describe_shape(value)
         )),
     }
+}
+
+/// Whether the value is the two ends of one error bar, a 1x2 matrix.
+fn is_bar(value: &KernelValue) -> bool {
+    matches!(
+        value,
+        KernelValue::Matrix {
+            rows: 1,
+            cols: 2,
+            storage: MatrixStorage::Inline { values },
+        } if values.len() == 2
+    )
 }
 
 /// The columns of a column-major real matrix, each with its one dimension.
@@ -2046,6 +2170,7 @@ impl PlotSpec {
                         x,
                         y,
                         y_end: None,
+                        impulses: Vec::new(),
                         x_dimension,
                         y_dimension,
                         z: Some(ContourGrid {
@@ -2084,6 +2209,8 @@ impl PlotSpec {
             // The type is an XY drawing rule: in a polar plot the two columns stay two traces.
             let error_bars = self.kind == PlotKind::Xy && trace.kind == TraceKind::ErrorBars;
 
+            let mut impulses: Vec<[f64; 2]> = Vec::new();
+
             let axes = trace_axes(trace, scope);
             for axis in axes {
                 match axis {
@@ -2101,7 +2228,14 @@ impl PlotSpec {
                         }
                     }
                     TraceAxis::Y => {
-                        let convert = if error_bars { error_columns } else { y_columns };
+                        let convert = if error_bars {
+                            error_columns
+                        } else if self.kind == PlotKind::Xy {
+                            impulses = result_impulses(results.get(cursor));
+                            curve_columns
+                        } else {
+                            y_columns
+                        };
                         let (was_pending, was_stale, parts) =
                             take_y_columns(results, &mut cursor, convert);
                         pending |= was_pending;
@@ -2149,6 +2283,7 @@ impl PlotSpec {
                         x: std::mem::take(x),
                         y,
                         y_end: Some(end),
+                        impulses: Vec::new(),
                         z: None,
                         x_dimension: std::mem::take(x_dimension),
                         y_dimension,
@@ -2175,6 +2310,13 @@ impl PlotSpec {
                         break;
                     }
                     let col_count = columns.len();
+                    let impulses: Vec<Impulse> = impulses
+                        .iter()
+                        .filter_map(|&[position, weight]| {
+                            let x = x_at(x, position)?;
+                            (x.is_finite() && weight.is_finite()).then_some(Impulse { x, weight })
+                        })
+                        .collect();
                     for (col_idx, (y, y_dimension)) in
                         std::mem::take(columns).into_iter().enumerate()
                     {
@@ -2198,6 +2340,7 @@ impl PlotSpec {
                             x: x_vec,
                             y,
                             y_end: None,
+                            impulses: impulses.clone(),
                             z: None,
                             x_dimension: x_dim,
                             y_dimension,
@@ -2312,6 +2455,9 @@ impl PlotSpec {
         if let Some(divisor) = divisor(AxisKind::X) {
             for trace in &mut data.traces {
                 divide(&mut trace.x, divisor);
+                for impulse in &mut trace.impulses {
+                    impulse.x /= divisor;
+                }
             }
         }
         for limit in &mut data.limits {
@@ -2335,6 +2481,9 @@ impl PlotSpec {
             };
             if let Some(divisor) = divisor(axis) {
                 divide(&mut trace.y, divisor);
+                for impulse in &mut trace.impulses {
+                    impulse.weight /= divisor;
+                }
                 // A display unit converts both ends of an error bar.
                 if let Some(end) = trace.y_end.as_mut() {
                     divide(end, divisor);
@@ -2492,6 +2641,8 @@ pub struct PlotTraceHeader {
     pub y: PlotBuffer,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub y_end: Option<PlotBuffer>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub impulses: Vec<Impulse>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub z: Option<ContourGridHeader>,
     pub x_dimension: Vec<DimensionComponent>,
@@ -2551,6 +2702,7 @@ impl PlotData {
                 x: push(&trace.x),
                 y: push(&trace.y),
                 y_end: trace.y_end.as_ref().map(|end| push(end)),
+                impulses: trace.impulses.clone(),
                 z: trace.z.as_ref().map(|z| ContourGridHeader {
                     rows: z.rows,
                     cols: z.cols,
@@ -2653,6 +2805,7 @@ impl PlotData {
                 x,
                 y,
                 y_end,
+                impulses: trace.impulses.clone(),
                 z,
                 x_dimension: trace.x_dimension.clone(),
                 y_dimension: trace.y_dimension.clone(),
@@ -2784,6 +2937,88 @@ mod matrix_trace_tests {
         assert_eq!(data.traces[0].y_end.as_deref(), Some(&[4.0][..]));
     }
 
+    /// A y expression with Dirac impulses gives `[curve; impulses]`.
+    #[test]
+    fn the_impulses_of_a_curve_become_arrows_at_their_x() {
+        let nested = |parts: Vec<KernelValue>| KernelValue::Matrix {
+            rows: parts.len(),
+            cols: 1,
+            storage: MatrixStorage::Inline { values: parts },
+        };
+        let y = || {
+            nested(vec![
+                real_mat(3, 1, &[9.0, 8.0, 7.0]),
+                real_mat(2, 2, &[0.5, 2.0, 3.0, -1.0]),
+            ])
+        };
+        let assemble = |kind: PlotKind, trace_kind: TraceKind| {
+            let scope = PlotScope::defining(["t", "E"]);
+            let mut spec = error_spec(kind);
+            spec.traces[0].kind = trace_kind;
+            let x = real_mat(3, 1, &[10.0, 20.0, 40.0]);
+            let results = vec![ExpressionResult::Value(x), ExpressionResult::Value(y())];
+            spec.assemble_in_view("p1", &results, &scope, None)
+        };
+        let data = assemble(PlotKind::Xy, TraceKind::Lines);
+        assert_eq!(data.state, PlotDataState::Ready, "{:?}", data.error);
+        let trace = &data.traces[0];
+        assert_eq!(trace.y, vec![9.0, 8.0, 7.0]);
+        let expected = [(15.0, 3.0), (40.0, -1.0)].map(|(x, weight)| Impulse { x, weight });
+        assert_eq!(trace.impulses, expected);
+        let decoded = PlotData::decode_frame(&data.encode_frame()).unwrap();
+        assert_eq!(decoded.traces[0].impulses, expected);
+
+        for (kind, trace_kind) in [
+            (PlotKind::Polar, TraceKind::Lines),
+            (PlotKind::Xy, TraceKind::ErrorBars),
+        ] {
+            assert_eq!(assemble(kind, trace_kind).state, PlotDataState::Error);
+        }
+    }
+
+    #[test]
+    fn only_the_y_expression_of_a_trace_is_a_curve() {
+        let id = |axis| expression_region_id("p", "trace-1", axis);
+        assert!(is_curve_region_id(&id(TraceAxis::Y)));
+        assert!(!is_curve_region_id(&id(TraceAxis::X)));
+        assert!(!is_curve_region_id("p"));
+        assert!(!is_curve_region_id(&unit_region_id("p", AxisKind::Y)));
+        assert!(!is_curve_region_id(&limit_region_id(
+            "p",
+            AxisKind::Y,
+            LimitBound::Min
+        )));
+    }
+
+    /// `augment(a[i], b[i])` with a range variable `i` gives one 1x2 matrix per value.
+    #[test]
+    fn a_column_of_one_row_matrices_is_one_error_bar_per_element() {
+        let column = |elements: Vec<KernelValue>| KernelValue::Matrix {
+            rows: elements.len(),
+            cols: 1,
+            storage: MatrixStorage::Inline { values: elements },
+        };
+        let x = || real_mat(3, 1, &[1.0, 3.0, 5.0]);
+        let bars = column(vec![
+            real_mat(1, 2, &[3.9, 2.5]),
+            real_mat(1, 2, &[5.2, 3.5]),
+            real_mat(1, 2, &[3.6, 1.9]),
+        ]);
+        let data = assemble_error(PlotKind::Xy, x(), bars);
+        assert_eq!(data.state, PlotDataState::Ready, "{:?}", data.error);
+        assert_eq!(data.traces.len(), 1);
+        assert_eq!(data.traces[0].y, vec![3.9, 5.2, 3.6]);
+        assert_eq!(data.traces[0].y_end.as_deref(), Some(&[2.5, 3.5, 1.9][..]));
+
+        let mixed = column(vec![
+            real_mat(1, 2, &[3.9, 2.5]),
+            real_mat(2, 1, &[5.2, 3.5]),
+            real_mat(1, 2, &[3.6, 1.9]),
+        ]);
+        let data = assemble_error(PlotKind::Xy, x(), mixed);
+        assert_eq!(data.state, PlotDataState::Error);
+    }
+
     #[test]
     fn an_error_trace_needs_a_two_column_matrix_with_a_row_per_x() {
         for y in [
@@ -2872,6 +3107,7 @@ mod matrix_trace_tests {
             x: (0..n).map(f64::from).collect(),
             y: (0..n).map(|i| f64::from(i).sin()).collect(),
             y_end: Some((0..n).map(|i| f64::from(i).cos()).collect()),
+            impulses: Vec::new(),
             z: None,
             x_dimension: vec![],
             y_dimension: vec![],

@@ -77,13 +77,25 @@ export function readClipboardFromGesture(timeoutMs = 700): Promise<string | null
   });
 }
 
-/** Reads the clipboard outside a key press (a ribbon button): needs the async API and permission. */
+let nativeReader: (() => Promise<string | null>) | null = null;
+
+/** The native reader `readClipboard` falls back to. */
+export function setNativeClipboardReader(reader: (() => Promise<string | null>) | null): void {
+  nativeReader = reader;
+}
+
+/**
+ * Reads the clipboard outside a key press (a ribbon button or a menu) with the async API. WebKitGTK
+ * refuses what another application copied: the text then comes from the native reader.
+ */
 export async function readClipboard(): Promise<string | null> {
   try {
-    return (await navigator.clipboard?.readText?.()) ?? null;
+    const text = await navigator.clipboard?.readText?.();
+    if (text !== undefined) return text;
   } catch {
-    return null;
+    /* refused: the native reader below */
   }
+  return (await nativeReader?.().catch(() => null)) ?? null;
 }
 
 /**

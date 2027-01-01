@@ -777,7 +777,8 @@ br.eq-break {
   color: var(--error);
 }
 
-/* Inline problem marks (screen only): only the failing sub-expression is underlined. */
+/* Inline problem marks: only the failing sub-expression is underlined. Error marks print, warnings
+   do not. */
 .problem-marks {
   position: absolute;
   left: 0;

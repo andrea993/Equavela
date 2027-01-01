@@ -14,6 +14,10 @@ function Base.showerror(io::IO, error::EqError)
     print(io, "EqError: ", error.message)
     error.statement === nothing || print(io, " (statement ", error.statement, ")")
 end
+# A recursion that is too deep: most often one without an end, which cannot be told apart.
+const ENDLESS_RECURSION =
+    "too many nested calls: check that the function has a case where it stops calling itself"
+
 eqerror(message::AbstractString) = throw(EqError(String(message)))
 
 "The dynamically scoped array origin."
@@ -113,6 +117,26 @@ function eq_index(matrix::AbstractMatrix, row_index, col_index)
     row <= size(matrix, 1) && col <= size(matrix, 2) || eqerror("index out of range")
     matrix[row, col]
 end
+
+"""
+A number has one element, itself, at the first position, as in Julia: `x[ORIGIN]` and
+`x[ORIGIN, ORIGIN]` are `x`. So the one element of a product such as `vᵀ·v`, which is a number,
+can be taken by its index. Any other index is an error.
+"""
+function eq_index(value::Number, index)
+    _is_first(index) || _number_index_error("$(origin())")
+    value
+end
+function eq_index(value::Number, row_index, col_index)
+    _is_first(row_index) && _is_first(col_index) || _number_index_error("$(origin()), $(origin())")
+    value
+end
+
+_is_first(index) = !(index isa EqRange) && _julia_index(index) == 1
+_number_index_error(first) =
+    eqerror("this is a number, not an array: its only index is $first")
+
+eq_index(value, indices...) = eqerror("only an array can be indexed")
 
 """
     eq_call(element, name, args...)
@@ -298,7 +322,8 @@ function eq_mul(left, right)
     isnum(left) && isnum(right) && return _scalar_mul(left, right)
     (isnum(left) || isnum(right)) && return _elementwise(_scalar_mul, left, right)
     isarr(left) && isarr(right) || eqerror("multiplication needs numbers or arrays")
-    if size(left, 2) == 1 && size(right, 2) == 1 && size(left, 1) == size(right, 1)
+    # Two 1×1 arrays are matrices: nothing is conjugated.
+    if size(left, 2) == 1 && size(right, 2) == 1 && size(left, 1) == size(right, 1) > 1
         return eq_dot(left, right)
     end
     size(left, 2) == size(right, 1) ||

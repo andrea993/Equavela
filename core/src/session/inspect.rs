@@ -390,6 +390,15 @@ impl WorksheetSession {
                 }
                 _ => continue,
             }
+            // The kernel holds no number for a symbolic result with undefined names.
+            let reason = derived
+                .keys
+                .get(&definition.region_id)
+                .and_then(|key| self.pass_state.lock().symbolic_only.get(key).cloned());
+            if let Some(reason) = reason {
+                out[index].error = Some(reason);
+                continue;
+            }
             if definition.resolved_label != Label::Var {
                 out[index].error = Some("not a variable".into());
                 continue;

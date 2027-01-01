@@ -143,7 +143,10 @@ export function childRefs(n: Node): Step[][] {
     case "Define": {
       const refs: Step[][] = [["target"], ["rhs"]];
       if (n.tail?.type === "Eval" && n.tail.unit) refs.push(["tail", "unit"]);
-      if (n.tail?.type === "Sym") n.tail.keywords.forEach((_: unknown, i: number) => refs.push(["tail", "keywords", i]));
+      if (n.tail?.type === "Sym") {
+        n.tail.keywords.forEach((_: unknown, i: number) => refs.push(["tail", "keywords", i]));
+        if (n.tail.number?.unit) refs.push(["tail", "number", "unit"]);
+      }
       return refs;
     }
     case "GlobalDefine":
@@ -151,7 +154,7 @@ export function childRefs(n: Node): Step[][] {
     case "Evaluate":
       return n.unit ? [["expr"], ["unit"]] : [["expr"]];
     case "Symbolic":
-      return [["expr"], ...list("keywords", n.keywords)];
+      return [["expr"], ...list("keywords", n.keywords), ...(n.number?.unit ? [["number", "unit"]] : [])];
     case "ExprRegion":
     case "ExprStmt":
     case "Return":
@@ -536,6 +539,13 @@ export function withUnitSlot(statement: Node): Node {
   if (statement.type === "Define" && tail?.type === "Eval" && !tail.unit) {
     return { ...statement, tail: { ...tail, unit: ph() } };
   }
+  // The number after an arrow, `e → … =`, has the same slot.
+  if (statement.type === "Symbolic" && statement.number && !statement.number.unit) {
+    return { ...statement, number: { unit: ph() } };
+  }
+  if (statement.type === "Define" && tail?.type === "Sym" && tail.number && !tail.number.unit) {
+    return { ...statement, tail: { ...tail, number: { unit: ph() } } };
+  }
   return statement;
 }
 
@@ -820,7 +830,12 @@ export function toWire(statement: Node): Node {
     case "Evaluate":
       return { type: "Evaluate", expr: toWireExpr(statement.expr), unit: wireUnit(statement.unit) };
     case "Symbolic":
-      return { type: "Symbolic", expr: toWireExpr(statement.expr), keywords: keywordGroups(statement.keywords).map(toWireAny) };
+      return {
+        type: "Symbolic",
+        expr: toWireExpr(statement.expr),
+        keywords: keywordGroups(statement.keywords).map(toWireAny),
+        ...wireNumber(statement.number),
+      };
     case "ExprRegion":
       return { type: "ExprRegion", expr: toWireExpr(statement.expr) };
     // a units row with no unit filled is neither drawn nor stored.
@@ -843,8 +858,11 @@ export function toWire(statement: Node): Node {
 
 function toWireTail(tail: Node): Node {
   if (tail.type === "Eval") return { type: "Eval", unit: wireUnit(tail.unit) };
-  return { type: "Sym", keywords: keywordGroups(tail.keywords).map(toWireAny) };
+  return { type: "Sym", keywords: keywordGroups(tail.keywords).map(toWireAny), ...wireNumber(tail.number) };
 }
+
+/** The `=` after an arrow as stored: absent when there is none. */
+const wireNumber = (number: Node | null | undefined) => (number ? { number: { unit: wireUnit(number.unit) } } : {});
 
 /** A keyword slot nothing was typed in: the editor's placeholder above the arrow. */
 export const emptyKeywordGroup = (): Node => ({ type: "KeywordGroup", keyword: ph(), args: [] });
@@ -968,9 +986,9 @@ export function sexpr(n: Node): string {
       // The empty unit slot of the editor is no unit.
       return n.unit && n.unit.type !== "Placeholder" ? `(= ${sexpr(n.expr)} ${sexpr(n.unit)})` : `(= ${sexpr(n.expr)})`;
     case "Symbolic":
-      return `(→ ${[n.expr, ...n.keywords].map(sexpr).join(" ")})`;
+      return `(→ ${[n.expr, ...n.keywords].map(sexpr).join(" ")}${n.number ? " (=)" : ""})`;
     case "Define": {
-      const tail = n.tail ? (n.tail.type === "Eval" ? " (=)" : " (→)") : "";
+      const tail = n.tail ? (n.tail.type === "Eval" ? " (=)" : n.tail.number ? " (→ =)" : " (→)") : "";
       return `(:= ${sexpr(n.target)} ${sexpr(n.rhs)}${tail})`;
     }
     case "If": {

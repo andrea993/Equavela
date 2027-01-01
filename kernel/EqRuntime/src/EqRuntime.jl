@@ -256,13 +256,17 @@ export DEFAULT_ORIGIN,
     eq_error,
     eq_local,
     eq_local_or,
+    eq_enter,
     eq_locate,
     eq_sheet_setindex!,
     eq_range,
     eq_collect,
     eq_map_range,
+    eq_plot_curve,
+    eq_impulses,
     eq_iter_setindex,
     eq_iter_setcol,
+    eq_iterate,
     eq_sum,
     eq_prod,
     eq_factorial,
@@ -876,6 +880,7 @@ include("builtins4.jl")
 include("special_functions.jl")
 include("fourier.jl")
 include("ranges.jl")
+include("plot_curve.jl")
 include("type_functions.jl")
 include("builtins5.jl")
 include("builtins6.jl")

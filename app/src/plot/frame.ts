@@ -13,12 +13,17 @@ export type PlotDataError = {
   message: string;
 };
 
+/** A Dirac impulse of a curve: the arrow at `x` whose height is the weight. */
+export type Impulse = { x: number; weight: number };
+
 export type TraceFrame = {
   id: string;
   x: Float64Array;
   y: Float64Array;
   /** The other end of each bar of an error trace; `y` holds the first end. */
   y_end?: Float64Array;
+  /** The Dirac impulses of the curve, drawn as arrows; `y` holds the rest of the function. */
+  impulses?: Impulse[];
   z?: { rows: number; cols: number; values: Float64Array; dimension: DimensionComponent[] };
   x_dimension: DimensionComponent[];
   y_dimension: DimensionComponent[];
@@ -88,6 +93,7 @@ type Header = {
     x: Buffer;
     y: Buffer;
     y_end?: Buffer;
+    impulses?: Impulse[];
     z?: { rows: number; cols: number; values: Buffer; dimension: DimensionComponent[] };
     x_dimension: DimensionComponent[];
     y_dimension: DimensionComponent[];
@@ -144,6 +150,7 @@ export function decodePlotFrame(frame: ArrayBuffer | Uint8Array): PlotFrame {
         x,
         y,
         ...(yEnd ? { y_end: yEnd } : {}),
+        ...(trace.impulses?.length ? { impulses: trace.impulses } : {}),
         ...(z ? { z } : {}),
         x_dimension: trace.x_dimension,
         y_dimension: trace.y_dimension,
@@ -180,6 +187,7 @@ export function encodePlotFrame(frame: PlotFrame): Uint8Array {
       x: push(trace.x),
       y: push(trace.y),
       ...(trace.y_end ? { y_end: push(trace.y_end) } : {}),
+      ...(trace.impulses?.length ? { impulses: trace.impulses } : {}),
       ...(trace.z ? { z: { ...trace.z, values: push(trace.z.values) } } : {}),
       x_dimension: trace.x_dimension,
       y_dimension: trace.y_dimension,

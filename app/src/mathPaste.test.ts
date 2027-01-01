@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { mathOfPaste, mathOfSnippet, rememberMathCopy } from "./mathPaste";
+import { copiedExpression, mathOfPaste, mathOfSnippet, rememberMathCopy } from "./mathPaste";
 
 describe("math on the clipboard", () => {
   beforeEach(() => rememberMathCopy("\u0000"));
@@ -25,5 +25,20 @@ describe("math on the clipboard", () => {
     expect(mathOfSnippet(text)).toBeNull();
     expect(mathOfSnippet('- id: a\n  math: "x"\n  text: "y"\n')).toBeNull();
     expect(mathOfSnippet("just some words")).toBeNull();
+  });
+});
+
+describe("the expression to substitute", () => {
+  const expr = { type: "Ident", name: "x" };
+  const parse = async (text: string) => {
+    if (text === "a b") throw new Error("no math");
+    return text.includes(":=") ? { type: "Define", rhs: expr } : { type: "ExprRegion", expr };
+  };
+  it("is a copied formula or a copied math region", async () => {
+    await expect(copiedExpression(" x ", parse)).resolves.toBe(expr);
+    await expect(copiedExpression('- id: a\n  page: 1\n  at: [1, 2]\n  math: "x"\n', parse)).resolves.toBe(expr);
+  });
+  it("is not a definition, prose, nothing or an unreadable clipboard", async () => {
+    for (const text of ["x := 2", "a b", "  ", null]) await expect(copiedExpression(text, parse)).rejects.toThrow();
   });
 });

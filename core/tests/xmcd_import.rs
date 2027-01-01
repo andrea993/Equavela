@@ -116,8 +116,8 @@ fn plots_match_the_golden_worksheet() {
 }
 
 /// two consecutive traces of the error type become one error trace whose y is the matrix of
-/// the bar ends; a pair with different x expressions, a trace with no partner and a pair that
-/// uses a range variable stay lines, each with a note.
+/// the bar ends, with a range variable too; a pair with different x expressions and a trace
+/// with no partner stay lines, each with a note.
 #[test]
 fn error_pairs_match_the_golden_worksheet() {
     let imported = import("error_bars");
@@ -144,6 +144,16 @@ fn range_definitions_match_the_golden_worksheet() {
     let id = equavela_core::project::DocumentId::new("/t.eqv").unwrap();
     equavela_core::worksheet_file::parse_document(id, &imported.text)
         .expect("the imported worksheet reads back");
+}
+
+#[test]
+fn a_variable_in_its_own_keyword_slot_belongs_to_the_keyword_before_it() {
+    let imported = import("keywords");
+    check_golden(fixtures().join("keywords.expected.eqv"), &imported.text);
+    check_golden(
+        fixtures().join("keywords.report.expected.txt"),
+        &report_text(&imported),
+    );
 }
 
 /// an `.xmcdz` is the same worksheet compressed with gzip.
@@ -612,4 +622,192 @@ fn a_region_not_calculated_is_imported_disabled() {
     assert_eq!(enabled, [true, false, false, true], "{text}");
     assert!(text.contains("t := 5·s@unit"), "{text}");
     assert!(text.contains("{disabled}$c := 7$"), "{text}");
+}
+
+/// A math region of `.xmcd` at `top`; `kind` is its content.
+fn math_at(id: u32, top: u32, content: &str) -> String {
+    format!("<region region-id=\"{id}\" left=\"0\" top=\"{top}\"><math>{content}</math></region>")
+}
+
+fn call(name: &str, args: &[&str]) -> String {
+    let args: String = args.iter().map(|a| a.to_string()).collect();
+    format!("<ml:apply><ml:id>{name}</ml:id><ml:sequence>{args}</ml:sequence></ml:apply>")
+}
+
+fn function(name: &str, params: &[&str], body: &str) -> String {
+    let params: String = params
+        .iter()
+        .map(|p| format!("<ml:id>{p}</ml:id>"))
+        .collect();
+    format!("<ml:define><ml:function><ml:id>{name}</ml:id><ml:boundVars>{params}</ml:boundVars></ml:function>{body}</ml:define>")
+}
+
+fn show(body: &str) -> String {
+    format!("<ml:eval>{body}</ml:eval>")
+}
+
+fn import_regions(regions: &[String]) -> Imported {
+    let sheet = format!(
+        "<worksheet xmlns=\"http://schemas.mathsoft.com/worksheet30\" xmlns:ml=\"http://schemas.mathsoft.com/math30\"><regions>{}</regions></worksheet>",
+        regions.concat()
+    );
+    import_xmcd_bytes(sheet.as_bytes(), "functions.xmcd").unwrap()
+}
+
+/// A function redefined from its own earlier definition takes a new name at every redefinition,
+/// and every use takes the name of the definition it reads.
+#[test]
+fn a_function_redefined_from_its_earlier_definition_takes_a_new_name() {
+    let x = "<ml:id>x</ml:id>";
+    let body = |f: &str| format!("<ml:apply><ml:plus/>{f}<ml:real>1</ml:real></ml:apply>");
+    let c_x = call("C", &[x]);
+    let imported = import_regions(&[
+        math_at(1, 0, &function("C", &["x"], &body(x))),
+        math_at(2, 20, &show(&call("C", &["<ml:real>1</ml:real>"]))),
+        math_at(3, 40, &function("C", &["x"], &body(&c_x))),
+        math_at(4, 60, &show(&call("C", &["<ml:real>2</ml:real>"]))),
+        math_at(5, 80, &function("C", &["x"], &body(&c_x))),
+        math_at(6, 100, &function("D", &["C"], "<ml:id>C</ml:id>")),
+        format!(
+            "<region region-id=\"7\" left=\"0\" top=\"120\"><text><p>Now <region region-id=\"8\"><math>{}</math></region></p></text></region>",
+            show(&call("C", &["<ml:real>3</ml:real>"]))
+        ),
+        // Defined anew, without the earlier one: the name is free again.
+        math_at(9, 140, &function("C", &["x"], x)),
+        math_at(10, 160, &show(&call("C", &["<ml:real>4</ml:real>"]))),
+    ]);
+    let text = &imported.text;
+    for expected in [
+        "C(x) := x + 1",
+        "C(1) =",
+        "C2(x) := C(x) + 1",
+        "C2(2) =",
+        "C3(x) := C2(x) + 1",
+        "D(C) := C",
+        "$C3(3) =$",
+        "C(x) := x",
+        "C(4) =",
+    ] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+    let report = report_text(&imported);
+    assert!(
+        report.contains("note function-renamed 3 `C` is redefined"),
+        "{report}"
+    );
+    assert!(
+        report.contains("note function-renamed 5 `C` is redefined"),
+        "{report}"
+    );
+    assert_eq!(report.matches("function-renamed").count(), 2, "{report}");
+}
+
+/// The new name repeats no name of the worksheet and no built-in function, and after a digit the
+/// number stands apart.
+#[test]
+fn the_new_name_of_a_redefined_function_is_free() {
+    let x = "<ml:id>x</ml:id>";
+    let twice = |name: &str, top: u32| {
+        math_at(top, top, &function(name, &["x"], x))
+            + &math_at(
+                top + 1,
+                top + 10,
+                &function(name, &["x"], &call(name, &[x])),
+            )
+    };
+    let text = import_regions(&[
+        math_at(
+            900,
+            0,
+            "<ml:define><ml:id>f2</ml:id><ml:real>1</ml:real></ml:define>",
+        ),
+        twice("f", 20),
+        twice("F1", 40),
+        twice("atan", 60),
+    ])
+    .text;
+    for expected in ["f3(x) := f(x)", "F1_2(x) := F1(x)", "atan3(x) := atan(x)"] {
+        assert!(text.contains(expected), "{expected}: {text}");
+    }
+}
+
+/// A function that calls itself without an earlier definition is a recursion and keeps its name.
+#[test]
+fn a_recursive_function_keeps_its_name() {
+    let n = "<ml:id>n</ml:id>";
+    let less = format!("<ml:apply><ml:minus/>{n}<ml:real>1</ml:real></ml:apply>");
+    let body = format!(
+        "<ml:apply><ml:id>if</ml:id><ml:sequence>{n}{}<ml:real>1</ml:real></ml:sequence></ml:apply>",
+        call("fact", &[&less])
+    );
+    let imported = import_regions(&[
+        math_at(1, 0, &function("fact", &["n"], &body)),
+        math_at(2, 20, &show(&call("fact", &["<ml:real>3</ml:real>"]))),
+    ]);
+    assert!(imported.text.contains("fact(3) ="), "{}", imported.text);
+    assert!(!imported.text.contains("fact2"), "{}", imported.text);
+    assert!(!report_text(&imported).contains("function-renamed"));
+}
+
+/// The math of a worksheet whose regions hold `content`, with its import.
+fn math_of(content: &[String]) -> (Vec<String>, equavela_core::mcdx::Imported) {
+    let regions: String = content
+        .iter()
+        .enumerate()
+        .map(|(i, math)| {
+            let (id, top) = (i + 1, 40 * i);
+            format!("<region region-id=\"{id}\" left=\"10\" top=\"{top}\" width=\"200\" height=\"20\" align-y=\"{top}\"><math>{math}</math></region>")
+        })
+        .collect();
+    let sheet = format!(
+        "<worksheet xmlns=\"http://schemas.mathsoft.com/worksheet30\" xmlns:ml=\"http://schemas.mathsoft.com/math30\"><regions>{regions}</regions></worksheet>"
+    );
+    let imported = import_xmcd_bytes(sheet.as_bytes(), "sheet.xmcd").unwrap();
+    let math = imported
+        .text
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("math: "))
+        .map(|text| text.trim_matches('"').to_owned())
+        .collect();
+    (math, imported)
+}
+
+/// An arrow and an equal sign in one region are one statement, with the unit of the number.
+#[test]
+fn an_arrow_and_a_number_are_one_statement() {
+    let both = |unit: &str| {
+        format!("<ml:eval><ml:symEval><ml:apply><ml:mult/><ml:id>k</ml:id><ml:id>x</ml:id></ml:apply><ml:command><ml:id>coeffs</ml:id></ml:command><ml:command><ml:id>x</ml:id></ml:command><ml:symResult><ml:id>k</ml:id></ml:symResult></ml:symEval>{unit}<result xmlns=\"http://schemas.mathsoft.com/math30\"><ml:real>1</ml:real></result></ml:eval>")
+    };
+    let define =
+        |name: &str, value: String| format!("<ml:define><ml:id>{name}</ml:id>{value}</ml:define>");
+    let unit = "<ml:unitOverride><ml:id>mm</ml:id></ml:unitOverride>";
+    let (math, imported) = math_of(&[define("b", both("")), define("c", both(unit)), both("")]);
+    assert_eq!(
+        math,
+        [
+            "b := k·x →[coeffs, x] =",
+            "c := k·x →[coeffs, x] = … mm",
+            "k·x →[coeffs, x] =",
+        ]
+    );
+    assert!(imported.report.issues.is_empty());
+    assert_eq!(imported.report.regions_imported, 3);
+}
+
+/// `e → [a] → [b]` is one evaluation with the keywords of both arrows.
+#[test]
+fn two_arrows_in_a_row_are_one_evaluation() {
+    let command = |items: &str| format!("<ml:command>{items}</ml:command>");
+    let id = |name: &str| format!("<ml:id>{name}</ml:id>");
+    let (math, imported) = math_of(&[format!(
+        "<ml:symEval><ml:symEval>{}{}{}<ml:symResult>{}</ml:symResult></ml:symEval>{}<ml:symResult>{}</ml:symResult></ml:symEval>",
+        id("F"),
+        command(&id("invlaplace")),
+        command(&format!("<ml:sequence>{}{}</ml:sequence>", id("explicit"), id("k"))),
+        id("g"),
+        command(&id("simplify")),
+        id("h"),
+    )]);
+    assert_eq!(math, ["F →[invlaplace][explicit, k][simplify]"]);
+    assert!(imported.report.issues.is_empty());
 }

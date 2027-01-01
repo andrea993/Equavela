@@ -839,27 +839,36 @@ html.region-capture .crosshair {
   overflow: hidden;
   white-space: nowrap;
   pointer-events: none;
-  /* An axis title and unit use the plot text size; only the plot title is larger. */
-  font-size: 11px;
-  line-height: 18px;
+  /* An axis title and unit use the size the plot stores for them (PlotLabels.tsx), and their line is
+     as tall as the band; the plot title has a size of its own. */
+  font-size: var(--axis-title-fs, 11px);
+  line-height: calc(var(--axis-title-fs, 11px) * 18 / 11);
   color: #000000;
 }
-.plot-labels.title { top: 0; font-size: 16px; }
+.plot-labels.title { top: 0; font-size: 16px; line-height: 1.125; }
+/* The descenders of the title reach into the margin below its band instead of being cut. */
+.plot-labels.title, .plot-labels.title .plot-label { overflow-x: clip; overflow-y: visible; }
 /* The x title is lifted 8 px off the bottom edge, half way between where the library used to draw it
    and the edge of the band. Its box is one text line tall, so it never
    takes a press from the x placeholder row above it. */
 .plot-labels.x { bottom: 8px; }
-.plot-labels.x .plot-label { line-height: 12px; }
+/* Its descenders are drawn below that line, not cut by it. */
+.plot-labels.x .plot-label { line-height: calc(var(--axis-title-fs, 11px) * 12 / 11); overflow-x: clip; overflow-y: visible; }
 /* A y title reads bottom to top on the left and top to bottom on the right, as an axis label does:
-   the band is one line wide and a title of any length fits it. */
-.plot-labels.y { left: 0; writing-mode: vertical-rl; transform: rotate(180deg); }
-.plot-labels.y2 { right: 0; writing-mode: vertical-rl; }
+   its line, as long as the plot area, is laid out as horizontal text and turned as a whole, so the
+   math of a unit keeps its layout. */
+.plot-labels.y { left: 0; }
+.plot-labels.y2 { right: 0; }
+.plot-label-line { flex: none; display: flex; align-items: center; justify-content: center; gap: 2px; overflow: hidden; transform: rotate(-90deg); }
+.plot-labels.y2 .plot-label-line { transform: rotate(90deg); }
 .plot-label { pointer-events: auto; cursor: text; max-width: 100%; overflow: hidden; }
-.plot-labels .plot-slot { pointer-events: auto; font-size: inherit; max-width: none; overflow: visible; }
+.plot-labels .plot-slot { pointer-events: auto; font-size: inherit; min-width: 0; max-width: none; overflow: visible; }
 .plot-labels .plot-slot .tx-inline { min-height: 0; }
 /* The unit of an axis, between drawn parentheses: math at the size of the axis title, so the
    parentheses are as tall as the title line and stay inside the band. */
-.plot-labels .unit-fence { --fs: 11px; padding: 0 5px; margin-inline-start: 3px; line-height: 12px; }
+.plot-labels .unit-fence { --fs: var(--axis-title-fs, 11px); padding: 0 5px; margin-inline-start: 3px; line-height: calc(var(--axis-title-fs, 11px) * 12 / 11); }
+/* The unit itself takes a stored size; without one it is drawn at the size of worksheet math. */
+.plot-labels .unit-fence .math { --fs: var(--axis-title-fs, calc(44px / 3)); }
 /* The title being typed is never printed and looks like the text it replaces. */
 .plot-label-input {
   pointer-events: auto;
@@ -925,7 +934,9 @@ html.region-capture .crosshair {
 .plot-slot .tx-inline { display: block; position: relative; box-sizing: border-box; min-width: 100%; min-height: 20px; cursor: text; }
 .plot-slot .tx-inline:focus { outline: none; }
 .plot-slot .tx-inline.editing { background: rgba(31, 78, 180, 0.06); }
-.plot-note { position: absolute; left: 8px; right: 8px; top: 2px; background: rgba(255, 255, 255, 0.92); padding: 1px 4px; z-index: 2; font-size: 11px; }
+/* One note under the other, each as wide as its text, so it covers as little of the plot as it can. */
+.plot-note { width: fit-content; background: rgba(255, 255, 255, 0.92); padding: 1px 4px; font-size: 11px; }
+.plot-notes { position: absolute; left: 8px; right: 8px; top: 2px; z-index: 2; }
 .plot-badge { position: absolute; left: 8px; top: 1px; font-size: 10px; color: #6b7384; z-index: 2; }
 .resize-handle.corner { right: -9px; bottom: -9px; width: 9px; height: 9px; cursor: nwse-resize; }
 @media print { .plot-slot.empty { outline: none; } .plot-slot.selected { outline: none; background: transparent; } }

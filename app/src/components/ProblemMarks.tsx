@@ -1,7 +1,8 @@
 // Inline problem marks: the kernel error span or a unit warning
 // span is mapped to the DOM node of the rendered math (`data-span`, render.tsx) and only that
 // sub-expression gets a wavy underline, drawn as an SVG over the region from the measured box of
-// the node (layout px: client rects divided by the zoom, R9). Screen only.
+// the node (layout px: client rects divided by the zoom, R9). An error mark is printed too: it is the
+// only sign that the formula has an error. A warning mark is on the screen only.
 
 import { useLayoutEffect, useState, type RefObject } from "react";
 import { unionRect } from "../editor/EditorOverlay";
@@ -60,6 +61,10 @@ export default function ProblemMarks({
   onResolved?: (errorFound: boolean) => void;
 }) {
   const [placed, setPlaced] = useState<Placed[]>([]);
+  // The effects of a child run before the element around it is in `container`: when both are drawn
+  // for the first time, as every region of the print view is, the marks are placed by a second pass.
+  const [mounted, setMounted] = useState(false);
+  useLayoutEffect(() => setMounted(true), []);
   useLayoutEffect(() => {
     const root = container.current;
     if (!root || marks.length === 0) {
@@ -89,12 +94,12 @@ export default function ProblemMarks({
     measure();
     void document.fonts?.ready.then(measure);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [container, marks, dependency]);
+  }, [container, marks, dependency, mounted]);
   if (placed.length === 0) return null;
   return (
-    <svg className="problem-marks no-print" aria-hidden="true" data-testid="problem-marks">
+    <svg className="problem-marks" aria-hidden="true" data-testid="problem-marks">
       {placed.map((p, index) => (
-        <polyline key={index} className={p.kind} points={zigzag(p.x0, p.x1, p.y)} data-message={p.message} />
+        <polyline key={index} className={p.kind === "warning" ? "warning no-print" : "error"} points={zigzag(p.x0, p.x1, p.y)} data-message={p.message} />
       ))}
     </svg>
   );

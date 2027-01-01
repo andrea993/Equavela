@@ -1615,6 +1615,39 @@ fn a_reference_line_reads_its_own_value_beside_a_sampled_x() {
     assert_eq!(data.traces[0].x.len(), 501);
 }
 
+/// The impulses of a function are arrows on the curve of its regular part, for a sampled
+/// variable and for a range variable; the bars of an error trace follow a range variable too.
+#[test]
+fn a_curve_carries_its_dirac_impulses_and_an_error_trace_its_range() {
+    let Some(kernel) = kernel() else { return };
+    let sheet = "format: equavela-worksheet/3\nregions:\n  - id: h\n    at: [0, 0]\n    math: \"h(t) := δ_ℝ(t - 1) + e^(-t)\"\n  - id: i\n    at: [0, 20]\n    math: \"i := 0..4\"\n  - id: p\n    at: [0, 40]\n    plot:\n      type: xy\n      traces:\n        - {id: a, x: \"t\", y: \"h(t)\"}\n        - {id: b, x: \"i/2\", y: \"-3·h(i)\"}\n        - {id: c, x: \"i\", y: \"augment(i, i^2)\", type: error_bars}\n";
+    let mut s = session(kernel, sheet);
+    recalc(&mut s);
+    let data = s.plot_data(&root(), "p").unwrap();
+    assert_eq!(data.state, PlotDataState::Ready, "{:?}", data.error);
+    let [a, b, c] = &data.traces[..] else {
+        panic!("three traces expected")
+    };
+    for (trace, x, weight, count) in [(a, 1.0, 1.0, 501), (b, 0.5, -3.0, 5)] {
+        assert_eq!(trace.x.len(), count);
+        let [impulse] = trace.impulses[..] else {
+            panic!("one impulse expected, got {:?}", trace.impulses)
+        };
+        assert!((impulse.x - x).abs() < 1e-9, "{impulse:?}");
+        assert!((impulse.weight - weight).abs() < 1e-9, "{impulse:?}");
+    }
+    // The rest of the function has no gap at the impulse.
+    assert!(a
+        .x
+        .iter()
+        .zip(&a.y)
+        .all(|(x, y)| (y - (-x).exp()).abs() < 1e-9 * (1.0 + y.abs())));
+    assert!((b.y[1] + 3.0 * (-1.0_f64).exp()).abs() < 1e-12);
+    assert!(c.impulses.is_empty());
+    assert_eq!(c.y, [0.0, 1.0, 2.0, 3.0, 4.0]);
+    assert_eq!(c.y_end.as_deref(), Some(&[0.0, 1.0, 4.0, 9.0, 16.0][..]));
+}
+
 #[test]
 fn kernel_evaluates_trace_expressions_and_an_edit_updates_the_plot() {
     let Some(kernel) = kernel() else { return };
@@ -2138,6 +2171,7 @@ fn long_traces_are_reduced_to_min_max_buckets_in_order() {
     use equavela_core::plot::TraceData;
     let n = 1_000;
     let mut trace = TraceData {
+        impulses: Vec::new(),
         z: None,
         y_end: None,
         id: "t".into(),

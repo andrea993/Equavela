@@ -25,6 +25,30 @@
     @test origin() == DEFAULT_ORIGIN
 end
 
+@testset "a number has one element, itself" begin
+    row, column = eq_rowvec(1, 2), eq_vec(3, 4)
+    @test eq_index(eq_mul(row, column), 0) === 11.0
+    @test eq_index(5.0, 0.0, 0.0) === 5.0
+    @test eq_index(2.0 + 1.0im, 0) == 2.0 + 1.0im
+    @test eq_index(3.0u"m", 0) == 3.0u"m"
+    @test EqRuntime.eq_index_o(5.0, 0.0, 0) === 5.0
+    with_origin(1) do
+        @test eq_index(5.0, 1.0) === 5.0
+        @test eq_index(5.0, 1.0, 1.0) === 5.0
+        @test_throws EqError eq_index(5.0, 0.0)
+    end
+    for index in (1.0, 0.5, -1.0, eq_range(0, 0), 0u"m")
+        @test_throws EqError eq_index(5.0, index)
+        @test_throws EqError eq_index(5.0, 0.0, index)
+        @test_throws EqError eq_index(5.0, index, 0.0)
+    end
+    @test_throws EqError("this is a number, not an array: its only index is 0") eq_index(5.0, 1.0)
+    for value in ("abc", sin, eq_range(0, 3))
+        @test_throws EqError eq_index(value, 0.0)
+        @test_throws EqError eq_index(value, 0.0, 0.0)
+    end
+end
+
 @testset "percent" begin
     # `x%` is x/100 with the division semantics of `/`, and it adds no unit of its own.
     @test eq_percent(3.4) === 0.034
@@ -208,6 +232,9 @@ end
     @test eq_dot(b, a) == 2 - 1im
     @test eq_dot(eq_vec(1im, 1), eq_vec(1im, 1)) == 2.0
     @test eq_mul(a, b) == eq_dot(a, b)
+    # Two 1×1 matrices have the matrix product, which conjugates nothing.
+    @test eq_mul(eq_matrix(1, 1, 2 + 1im), eq_matrix(1, 1, 3 + 2im)) == (2 + 1im) * (3 + 2im)
+    @test eq_mul(eq_matrix(1, 1, 2.0u"m"), eq_matrix(1, 1, 3.0)) == 6.0u"m"
     @test eq_dot(eq_vec(1, 2), eq_vec(3, 4)) === 11.0
     @test_throws EqError eq_dot(eq_vec(1, 2), eq_vec(1, 2, 3))
     @test_throws EqError eq_dot(eq_rowvec(1, 2), eq_rowvec(1, 2))

@@ -6,6 +6,7 @@ export const FAST_SYMBOLIC = [
   { id: "expand", key: "e", label: "Expand", needs: "expression" },
   { id: "factor", key: "f", label: "Factor", needs: "expression" },
   { id: "solve", key: "v", label: "Solve", needs: "equation" },
+  { id: "substitute", key: "t", label: "Substitute from Clipboard", needs: "selection" },
   { id: "collect", key: "c", label: "Collect", needs: "collect" },
   { id: "differentiate", key: "d", label: "Differentiate", needs: "variable" },
   { id: "integrate", key: "i", label: "Integrate", needs: "variable" },
@@ -39,6 +40,8 @@ export type FastSymbolicInput = {
   operation: FastSymbolicOperation;
   variable: FastSymbolicVariable | null;
   collectExpression?: unknown;
+  /** What Substitute replaces, and what it puts in its place. */
+  substitution?: [unknown, unknown];
   worksheetVariables: boolean;
 };
 
@@ -93,6 +96,7 @@ export function fastSymbolicContext(editor: EditorState | null) {
     equation: !!variable && equation,
     variable: scalar && !!variable,
     collect: scalar && !!collectExpression,
+    selection: !!collectExpression && !["Num", "Str", "Eq", "Matrix"].includes(unparen(collectExpression).type),
   };
   return {
     variable,

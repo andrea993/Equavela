@@ -501,6 +501,10 @@ fn keyword_group(expr: BoxedStrategy<Expr>) -> BoxedStrategy<KeywordGroup> {
         .boxed()
 }
 
+fn number_tail(e: BoxedStrategy<Expr>) -> BoxedStrategy<Option<NumberTail>> {
+    proptest::option::of(proptest::option::of(e).prop_map(|unit| NumberTail { unit })).boxed()
+}
+
 fn statement() -> BoxedStrategy<Statement> {
     let e = expr();
     let rhs = prop_oneof![
@@ -512,8 +516,11 @@ fn statement() -> BoxedStrategy<Statement> {
     .boxed();
     let tail = proptest::option::of(prop_oneof![
         proptest::option::of(e.clone()).prop_map(|unit| Tail::Eval { unit }),
-        proptest::collection::vec(keyword_group(e.clone()), 0..3)
-            .prop_map(|keywords| Tail::Sym { keywords }),
+        (
+            proptest::collection::vec(keyword_group(e.clone()), 0..3),
+            number_tail(e.clone())
+        )
+            .prop_map(|(keywords, number)| Tail::Sym { keywords, number }),
     ])
     .boxed();
     prop_oneof![
@@ -523,8 +530,8 @@ fn statement() -> BoxedStrategy<Statement> {
             .prop_map(|(target, rhs)| Statement::synth(StatementKind::GlobalDefine { target, rhs })),
         2 => (e.clone(), proptest::option::of(e.clone()))
             .prop_map(|(expr, unit)| Statement::synth(StatementKind::Evaluate { expr, unit })),
-        1 => (e.clone(), proptest::collection::vec(keyword_group(e.clone()), 0..3))
-            .prop_map(|(expr, keywords)| Statement::synth(StatementKind::Symbolic { expr, keywords })),
+        1 => (e.clone(), proptest::collection::vec(keyword_group(e.clone()), 0..3), number_tail(e.clone()))
+            .prop_map(|(expr, keywords, number)| Statement::synth(StatementKind::Symbolic { expr, keywords, number })),
         2 => e.prop_map(|expr| Statement::synth(StatementKind::ExprRegion { expr })),
     ]
     .boxed()

@@ -9,7 +9,9 @@
 use crate::ast::{JuliaBlock, StatementKind};
 use crate::graph::Region;
 use crate::layout::{PageGrid, PageSetup, TextRegion};
-use crate::plot::{AxisScale, PlotAxis, PlotRegion, PlotSpec, TraceKind, TracePresentation};
+use crate::plot::{
+    AxisScale, LegendPosition, PlotAxis, PlotRegion, PlotSpec, TraceKind, TracePresentation,
+};
 use crate::print_statement;
 use crate::project::{DocumentRegion, IncludeRegion, ProjectDocument};
 use crate::worksheet_file::FORMAT_ID;
@@ -650,6 +652,24 @@ fn write_plot(out: &mut String, region: &PlotRegion) -> Result<(), WriteError> {
     );
     if let Some(step) = plot.grid_spacing {
         let _ = writeln!(out, "      grid_spacing: {}", num(step));
+    }
+    if let Some(position) = match plot.legend_position {
+        LegendPosition::TopRight => None,
+        LegendPosition::TopLeft => Some("top-left"),
+        LegendPosition::BottomRight => Some("bottom-right"),
+        LegendPosition::BottomLeft => Some("bottom-left"),
+    } {
+        let _ = writeln!(out, "      legend_position: {position}");
+    }
+    for (key, size) in [
+        ("legend_font_size", plot.legend_font_size),
+        ("title_font_size", plot.title_font_size),
+        ("axis_title_font_size", plot.axis_title_font_size),
+        ("tick_font_size", plot.tick_font_size),
+    ] {
+        if let Some(size) = size {
+            let _ = writeln!(out, "      {key}: {}", num(size));
+        }
     }
     let axes = [
         ("x", &plot.axes.x),

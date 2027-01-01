@@ -62,6 +62,11 @@ fn r3_spacing_quoting_labels_grouping() {
     normalizes("y := `F_{a}` + F_{max}", "y := `F_{a}` + F_max");
     normalizes("y := \"a\\u{41}\\t\"", "y := \"aA\\t\"");
     normalizes("e →[ solve , k ] [simplify]", "e →[solve, k][simplify]");
+    normalizes("e→=", "e → =");
+    normalizes(
+        "b:=e →[ coeffs , z ]= ...m/s",
+        "b := e →[coeffs, z] = … m/s",
+    );
 }
 
 #[test]

@@ -127,6 +127,10 @@ function _arity_message(exception::MethodError)
     return nothing
 end
 
+"The text of an exception on one line."
+_exception_text(exception) = replace(strip(sprint(showerror, exception)), r"\s*\n\s*" => " ")
+_exception_text(::StackOverflowError) = EqRuntime.ENDLESS_RECURSION
+
 function _region_error(exception)
     missing_package = _missing_package(exception)
     if missing_package !== nothing
@@ -147,7 +151,7 @@ function _region_error(exception)
     elseif exception isa Meta.ParseError
         "Syntax error in generated code: " * sprint(showerror, exception), nothing, "ParseError"
     else
-        replace(strip(sprint(showerror, exception)), r"\s*\n\s*" => " "),
+        _exception_text(exception),
         nothing, string(nameof(typeof(exception)))
     end
     error = Dict{String,Any}(
@@ -427,7 +431,7 @@ function _include_module(mod::Module, path::AbstractString)
         end
     catch exception
         exception isa InterruptException && rethrow()
-        entry["error"] = replace(strip(sprint(showerror, exception)), r"\s*\n\s*" => " ")
+        entry["error"] = _exception_text(exception)
     end
     return entry
 end
@@ -486,7 +490,7 @@ function _import_package(mod::Module, name::AbstractString)
         mod === project || Core.eval(project, Expr(:import, Expr(:., Symbol(name))))
     catch exception
         exception isa InterruptException && rethrow()
-        entry["error"] = replace(strip(sprint(showerror, exception)), r"\s*\n\s*" => " ")
+        entry["error"] = _exception_text(exception)
         missing_package = _missing_package(exception)
         missing_package === nothing || (entry["missing"] = missing_package)
     end
@@ -740,7 +744,7 @@ function repl_request(params, context)
         "incomplete" => false,
         "output" => _limited(output),
         "value" => shown,
-        "error" => error[] === nothing ? nothing : replace(strip(sprint(showerror, error[])), r"\s*\n\s*" => " "),
+        "error" => error[] === nothing ? nothing : _exception_text(error[]),
         "trace" => trace[] === nothing ? nothing : _limited(trace[]),
         "duration" => time() - started,
     )
@@ -840,7 +844,7 @@ function install_packages_request(params, context)
         use_environment(dir)
     catch exception
         exception isa InterruptException && rethrow()
-        text = replace(strip(sprint(showerror, exception)), r"\s*\n\s*" => " ")
+        text = _exception_text(exception)
         throw(KernelFailure(-32000, "package installation failed: " * text,
             Dict{String,Any}("category" => "evaluation", "request_id" => context.id,
                 "retryable" => false,
@@ -894,7 +898,7 @@ function develop_packages_request(params, context)
         Base.invokelatest(_develop_in, Pkg, dir, folders, log)
     catch exception
         exception isa InterruptException && rethrow()
-        text = replace(strip(sprint(showerror, exception)), r"\s*\n\s*" => " ")
+        text = _exception_text(exception)
         throw(KernelFailure(-32000, "package development failed: " * text,
             Dict{String,Any}("category" => "evaluation", "request_id" => context.id,
                 "retryable" => false,
@@ -940,7 +944,7 @@ function remove_packages_request(params, context)
         Base.invokelatest(_remove_in, Pkg, dir, names, log)
     catch exception
         exception isa InterruptException && rethrow()
-        text = replace(strip(sprint(showerror, exception)), r"\s*\n\s*" => " ")
+        text = _exception_text(exception)
         throw(KernelFailure(-32000, "package removal failed: " * text,
             Dict{String,Any}("category" => "evaluation", "request_id" => context.id,
                 "retryable" => false,
@@ -988,7 +992,7 @@ function manage_environment_request(params, context)
         Base.invokelatest(_manage_environment_in, Pkg, dir, String(operation), log)
     catch exception
         exception isa InterruptException && rethrow()
-        text = replace(strip(sprint(showerror, exception)), r"\s*\n\s*" => " ")
+        text = _exception_text(exception)
         throw(KernelFailure(-32000, "environment operation failed: " * text,
             Dict{String,Any}("category" => "evaluation", "request_id" => context.id,
                 "retryable" => false,
@@ -1071,7 +1075,7 @@ function set_compatibility_request(params, context)
         Base.invokelatest(_set_compatibility_in, Pkg, dir, String(package), String(compatibility), log)
     catch exception
         (exception isa InterruptException || exception isa KernelFailure) && rethrow()
-        text = replace(strip(sprint(showerror, exception)), r"\s*\n\s*" => " ")
+        text = _exception_text(exception)
         throw(KernelFailure(-32000, "compatibility change failed: " * text,
             Dict{String,Any}("category" => "evaluation", "request_id" => context.id,
                 "retryable" => false,

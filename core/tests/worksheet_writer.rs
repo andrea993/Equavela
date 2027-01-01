@@ -1355,3 +1355,41 @@ fn write_bytes_atomic_handles_concurrent_same_process_writes() {
         .collect();
     assert_eq!(entries.len(), 1, "{entries:?}");
 }
+
+#[test]
+fn plot_legend_and_font_sizes_round_trip_and_are_limited() {
+    let text = |fields: &str| {
+        format!(
+            "format: equavela-worksheet/3\nregions:\n  - id: p\n    at: [0, 0]\n    plot:\n      type: xy\n{fields}      traces:\n        - {{id: t1, x: \"x\", y: \"a\"}}\n"
+        )
+    };
+    let first = read(&text(
+        "      legend_position: bottom-left\n      legend_font_size: 9\n      title_font_size: 16\n      axis_title_font_size: 14\n      tick_font_size: 10.5\n",
+    ));
+    let DocumentRegion::Plot(plot) = first.document.regions[0].as_ref() else {
+        panic!("plot")
+    };
+    assert_eq!(plot.plot.legend_font_size, Some(9.0));
+    assert_eq!(plot.plot.title_font_size, Some(16.0));
+    assert_eq!(plot.plot.axis_title_font_size, Some(14.0));
+    assert_eq!(plot.plot.tick_font_size, Some(10.5));
+    let once = write_document(&first.document).unwrap();
+    assert!(once.contains("legend_position: bottom-left"), "{once}");
+    assert!(once.contains("legend_font_size: 9"), "{once}");
+    assert!(once.contains("      title_font_size: 16"), "{once}");
+    assert!(once.contains("axis_title_font_size: 14"), "{once}");
+    assert!(once.contains("tick_font_size: 10.5"), "{once}");
+    assert_eq!(model(first), model(read(&once)));
+    // A plot that stores no size writes none.
+    let plain = write_document(&read(&text("")).document).unwrap();
+    assert!(!plain.contains("font_size"), "{plain}");
+    assert!(!plain.contains("legend_position"), "{plain}");
+
+    let mut spec = equavela_core::plot::PlotSpec::new_xy();
+    assert!(spec.validate().is_ok());
+    spec.tick_font_size = Some(40.0);
+    assert!(spec.validate().unwrap_err().contains("axis number"));
+    spec.tick_font_size = None;
+    spec.axis_title_font_size = Some(f64::NAN);
+    assert!(spec.validate().unwrap_err().contains("axis title"));
+}

@@ -91,6 +91,10 @@ eq_collect(range::EqRange) = narrow(reshape(Any[value for value in range], :, 1)
 eq_map_range(f, range::EqRange) =
     narrow(reshape(Any[f(value) for value in range], :, 1))
 
+"An expression of several range variables: every combination, the first range fastest."
+eq_map_range(f, ranges::EqRange...) =
+    narrow(reshape(Any[f(values...) for values in Iterators.product(ranges...)], :, 1))
+
 # ------------------------------------------------- rows, columns and elements of a range
 # A range in the row operator, the
 # column operator and the index selects a run of rows, a run of columns or a run of
@@ -201,6 +205,19 @@ function eq_iter_setcol(target, range::EqRange, f)
         target = eq_setcol!(target, f(target, value), value)
     end
     target
+end
+
+"""
+    eq_iterate(f, state, ranges...)
+
+A definition repeated for every combination of range variables, the first range outermost.
+`state` is the tuple of the values being defined, and `f(state, values...)` gives the next one.
+"""
+function eq_iterate(f, state::Tuple, ranges::EqRange...)
+    for values in Iterators.product(reverse(ranges)...)
+        state = f(state, reverse(values)...)
+    end
+    state
 end
 
 # ------------------------------------------------------------- sums, products

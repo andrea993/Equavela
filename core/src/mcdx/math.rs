@@ -1431,8 +1431,13 @@ fn eval_text(node: Node) -> Result<String, MathError> {
     let Some(first) = k.first() else {
         return unsupported("eval (empty)");
     };
-    let e = expr(*first)?;
-    let mut text = format!("{} =", fit(&e, L_RANGE, true));
+    let mut text = if name_of(*first) == "symEval" {
+        // `e → … =`: the symbolic result and its number.
+        sym_eval_text(*first)?
+    } else {
+        fit(&expr(*first)?, L_RANGE, true).to_string()
+    };
+    text.push_str(" =");
     if let Some(unit) = unit_override(&k[1..])? {
         text.push_str(" … ");
         text.push_str(&unit);
@@ -1456,14 +1461,61 @@ fn target_text(node: Node) -> Result<String, MathError> {
     Ok(expr(node)?.text)
 }
 
+/// The symbolic keywords whose first argument is a variable.
+pub(super) const VARIABLE_KEYWORDS: &[&str] = &[
+    "coeffs",
+    "collect",
+    "confrac",
+    "fourier",
+    "invfourier",
+    "invlaplace",
+    "invztrans",
+    "laplace",
+    "parfrac",
+    "series",
+    "solve",
+    "ztrans",
+];
+
+/// The other symbolic keywords: a name alone in a slot is one of these, or a variable.
+const OTHER_KEYWORDS: &[&str] = &[
+    "assume",
+    "cauchy",
+    "combine",
+    "expand",
+    "explicit",
+    "factor",
+    "float",
+    "fully",
+    "rectangular",
+    "rewrite",
+    "simplify",
+    "substitute",
+    "using",
+];
+
+/// Whether the keyword slot `items` is a variable alone, the argument of the slot before it.
+fn is_lone_variable(items: &[Node]) -> bool {
+    items.len() == 1 && name_of(items[0]) == "id" && {
+        let name = items[0].text().unwrap_or("").trim();
+        !name.is_empty() && !VARIABLE_KEYWORDS.contains(&name) && !OTHER_KEYWORDS.contains(&name)
+    }
+}
+
 /// `e → [kw, …]` of an `ml:symEval`.
 fn sym_eval_text(node: Node) -> Result<String, MathError> {
     let k = kids(node);
     let Some(first) = k.first() else {
         return unsupported("symEval (empty)");
     };
-    let e = expr(*first)?;
-    let mut text = format!("{} →", fit(&e, L_RANGE, true));
+    // Two arrows in a row, `e → [a] → [b]`, are one evaluation with the keywords of both.
+    let mut text = if name_of(*first) == "symEval" {
+        sym_eval_text(*first)?
+    } else {
+        format!("{} →", fit(&expr(*first)?, L_RANGE, true))
+    };
+    // Whether the last group is a keyword that takes a variable and has none yet.
+    let mut wants_variable = false;
     for c in &k[1..] {
         if name_of(*c) != "command" {
             continue;
@@ -1492,6 +1544,16 @@ fn sym_eval_text(node: Node) -> Result<String, MathError> {
             .iter()
             .map(|i| expr(*i).map(|e| e.text))
             .collect::<Result<_, _>>()?;
+        // `collect` in one slot and `z` in the next are the one keyword `collect, z`.
+        if wants_variable && is_lone_variable(&items) {
+            text.pop();
+            text.push_str(&format!(", {}]", rendered[0]));
+            wants_variable = false;
+            continue;
+        }
+        wants_variable = items.len() == 1
+            && name_of(items[0]) == "id"
+            && VARIABLE_KEYWORDS.contains(&items[0].text().unwrap_or("").trim());
         text.push_str(&format!("[{}]", rendered.join(", ")));
     }
     Ok(text)

@@ -18,6 +18,7 @@ export evaluate, import_sympy!, warm_up!, versions, SymbolicError
 
 const sp = PythonCall.pynew()
 const algebraic_substitute = PythonCall.pynew()
+const algebraic_replace = PythonCall.pynew()
 const algebraic_collect = PythonCall.pynew()
 
 """
@@ -44,6 +45,7 @@ function import_sympy!()
     source = getfield(parentmodule(@__MODULE__), :ALGEBRAIC_SUBSTITUTION_SOURCE)
     pyexec(source, namespace)
     PythonCall.pycopy!(algebraic_substitute, namespace["substitute_relation"])
+    PythonCall.pycopy!(algebraic_replace, namespace["algebraic_substitute"])
     PythonCall.pycopy!(algebraic_collect, namespace["collect_expression"])
     return nothing
 end
@@ -80,10 +82,11 @@ mutable struct Context
     indexed::Dict{String,Any}         # generated vector-coordinate symbols => original AST
     ranges::Dict{String,Tuple{Py,Py}} # `assume, x == RealRange(a, b)`: symbol text => (a, b)
     ascending::Any                    # the expansion variable of a last `series`: terms in rising powers
+    descending::Any                   # the variable of a last `collect`: terms in falling powers
 end
 
 Context() = Context(Dict{String,Any}(), Dict{String,Any}(), String[],
-    Dict{String,Dict{Symbol,Bool}}(), 0, Dict{String,Any}(), Dict{String,Any}(), Dict{String,Any}(), Dict{String,Tuple{Py,Py}}(), nothing)
+    Dict{String,Dict{Symbol,Bool}}(), 0, Dict{String,Any}(), Dict{String,Any}(), Dict{String,Any}(), Dict{String,Tuple{Py,Py}}(), nothing, nothing)
 
 """A result that is already an AST (a form SymPy would re-evaluate: `confrac`)."""
 struct AstValue
@@ -215,12 +218,26 @@ end
 
 _is_matrix(x) = pyhasattr(x, "rows") && pyhasattr(x, "cols")
 
-add(a, b) = _is_matrix(a) || _is_matrix(b) ? a + b : sp.Add(a, b)
-mul(a, b) = _is_matrix(a) || _is_matrix(b) ? a * b : sp.Mul(a, b)
-neg(a) = _is_matrix(a) ? -a : sp.Mul(sp.Integer(-1), a)
+"""Whether a value is a column of matrices, which SymPy's matrices cannot hold."""
+_is_nested(x) = x isa Py && pyisinstance(x, sp.Tuple)
+plain(x) = _is_nested(x) ? unsupported("arithmetic on a vector of vectors: take one of them with an index") : x
+
+"""The column matrix of some expressions: the form of every result that holds several of them."""
+column(values) = sp.ImmutableMatrix(pylist([pylist([v]) for v in values]))
+
+"""`f` of an expression, or of each element of a matrix."""
+function elementwise(f, value)
+    _is_matrix(value) || return f(value)
+    rows, cols = pyconvert(Int, value.rows), pyconvert(Int, value.cols)
+    return sp.ImmutableMatrix(pylist([pylist([f(value[i - 1, j - 1]) for j in 1:cols]) for i in 1:rows]))
+end
+
+add(a, b) = (plain(a); plain(b); _is_matrix(a) || _is_matrix(b) ? a + b : sp.Add(a, b))
+mul(a, b) = (plain(a); plain(b); _is_matrix(a) || _is_matrix(b) ? a * b : sp.Mul(a, b))
+neg(a) = _is_matrix(plain(a)) ? -a : sp.Mul(sp.Integer(-1), a)
 sub(a, b) = add(a, neg(b))
-divide(a, b) = _is_matrix(b) ? a * b^(-1) : _is_matrix(a) ? a / b : sp.Mul(a, sp.Pow(b, sp.Integer(-1)))
-power(a, b) = _is_matrix(a) ? a^b : sp.Pow(a, b)
+divide(a, b) = (plain(a); _is_matrix(plain(b)) ? a * b^(-1) : _is_matrix(a) ? a / b : sp.Mul(a, sp.Pow(b, sp.Integer(-1))))
+power(a, b) = _is_matrix(plain(a)) ? a^b : sp.Pow(a, b)
 
 function tosympy(ctx::Context, e)
     kind = e["type"]
@@ -240,7 +257,7 @@ function tosympy(ctx::Context, e)
         return sp.factorial(tosympy(ctx, e["expr"]))
     elseif kind == "Transpose"
         v = tosympy(ctx, e["expr"])
-        return _is_matrix(v) ? v.T : v
+        return _is_matrix(plain(v)) ? v.T : v
     elseif kind == "Conj"
         return sp.conjugate(tosympy(ctx, e["expr"]))
     # The real and imaginary part operators.
@@ -253,7 +270,7 @@ function tosympy(ctx::Context, e)
         return mul(tosympy(ctx, e["left"]), sp.exp(mul(sp.I, tosympy(ctx, e["right"]))))
     elseif kind == "Abs"
         v = tosympy(ctx, e["expr"])
-        return _is_matrix(v) ? v.det() : sp.Abs(v)
+        return _is_matrix(plain(v)) ? v.det() : sp.Abs(v)
     elseif kind == "Det"
         return tosympy(ctx, e["expr"]).det()
     elseif kind in ("Add", "Sub", "Mul", "InlineDiv", "Juxt", "Div", "Pow")
@@ -291,6 +308,7 @@ function tosympy(ctx::Context, e)
         cells = [tosympy(ctx, cell) for cell in e["cells"]]
         # A matrix of equations (a system for solve) is a plain list: SymPy matrices hold expressions.
         any(cell -> pytruth(pyhasattr(cell, "is_Relational") && cell.is_Relational), cells) && return pylist(cells)
+        cols == 1 && any(cell -> _is_matrix(cell) || _is_nested(cell), cells) && return sp.Tuple(cells...)
         return sp.ImmutableMatrix(pylist([pylist([cells[(i - 1) * cols + j] for j in 1:cols]) for i in 1:rows]))
     elseif kind in ("Index", "Column", "Row")
         return matrix_element(ctx, e)
@@ -346,7 +364,8 @@ function tosympy(ctx::Context, e)
         dir = direction == "left" ? "-" : direction == "right" ? "+" : "+-"
         return with_free(ctx, [key]) do
             body = tosympy(ctx, e["body"])
-            sp.limit(body, symbol(ctx, var), target, dir)
+            variable = symbol(ctx, var)
+            elementwise(part -> sp.limit(part, variable, target, dir), body)
         end
     elseif kind == "PrimeDeriv"
         unsupported("a derivative function without an argument")
@@ -374,7 +393,7 @@ end
 function matrix_element(ctx::Context, e)
     kind = e["type"]
     base = tosympy(ctx, e["base"])
-    _is_matrix(base) || unsupported("indexing a symbolic value that is not a matrix")
+    _is_matrix(base) || _is_nested(base) || unsupported("indexing a symbolic value that is not a matrix")
     function literal(index)
         value = tosympy(ctx, index)
         pytruth(value.is_Integer) || unsupported("a non-literal matrix index")
@@ -384,14 +403,18 @@ function matrix_element(ctx::Context, e)
         indices = e["indices"]
         if length(indices) == 1
             i = literal(indices[1])
+            _is_nested(base) && return base[i]
             rows, cols = pyconvert(Int, base.rows), pyconvert(Int, base.cols)
             (cols == 1 || rows == 1) || unsupported("a single index into a matrix")
             return cols == 1 ? base[i, 0] : base[0, i]
         end
+        plain(base)
         return base[literal(indices[1]), literal(indices[2])]
     elseif kind == "Column"
+        plain(base)
         return base.col(literal(e["index"]))
     end
+    plain(base)
     return base.row(literal(e["index"]))
 end
 
@@ -419,22 +442,23 @@ function bind_definition!(ctx::Context, definition)
     delete!(ctx.funs, key)
     delete!(ctx.rawfuns, key)
     captured = Context(copy(ctx.vars), copy(ctx.funs), String[], copy(ctx.assume), ctx.origin,
-        ctx.names, copy(ctx.rawfuns), ctx.indexed, copy(ctx.ranges), nothing)
+        ctx.names, copy(ctx.rawfuns), ctx.indexed, copy(ctx.ranges), nothing, nothing)
     try
         if params === nothing
-            value = tosympy(ctx, definition["body"])
-            isempty(keywords) || (value = run_keywords(ctx, value, keywords))
-            ctx.vars[key] = value
+            ctx.vars[key] = with_free(ctx, keyword_free_names(keywords, keys(ctx.vars))) do
+                body = tosympy(ctx, definition["body"])
+                isempty(keywords) ? body : run_keywords(ctx, body, keywords)
+            end
         else
-            keys = String[name_key(p) for p in params]
-            value = with_free(ctx, keys) do
+            parameters = String[name_key(p) for p in params]
+            value = with_free(ctx, [parameters; keyword_free_names(keywords, keys(ctx.vars))]) do
                 body = tosympy(ctx, definition["body"])
                 isempty(keywords) ? body : run_keywords(ctx, body, keywords)
             end
             symbols = [symbol(ctx, p) for p in params]
             # A default value is a function of the parameters before it.
             defaults = Any[default === nothing ? nothing :
-                sp.Lambda(pytuple(Tuple(symbols[1:i-1])), with_free(() -> tosympy(ctx, default), ctx, keys[1:i-1]))
+                sp.Lambda(pytuple(Tuple(symbols[1:i-1])), with_free(() -> tosympy(ctx, default), ctx, parameters[1:i-1]))
                 for (i, default) in enumerate(parameter_defaults(definition))]
             ctx.funs[key] = (sp.Lambda(pytuple(Tuple(symbols)), value), length(params), defaults)
         end
@@ -509,7 +533,7 @@ function call(ctx::Context, e)
             defaults = parameter_defaults(definition)
             check_arity(key, length(args), defaults)
             localctx = Context(copy(captured.vars), copy(captured.funs), String[], copy(captured.assume),
-                captured.origin, ctx.names, copy(captured.rawfuns), ctx.indexed, copy(captured.ranges), nothing)
+                captured.origin, ctx.names, copy(captured.rawfuns), ctx.indexed, copy(captured.ranges), nothing, nothing)
             for (i, param) in enumerate(params)
                 localctx.vars[name_key(param)] = i <= length(args) ? args[i] : tosympy(localctx, defaults[i])
             end
@@ -823,6 +847,8 @@ function add_expr(ctx::Context, e)
     terms = sympy_list(e.as_ordered_terms())
     if ctx.ascending !== nothing && pytruth(e.has(ctx.ascending))
         terms = rising_terms(terms, ctx.ascending)
+    elseif ctx.descending !== nothing && pytruth(e.has(ctx.descending))
+        terms = falling_terms(terms, ctx.descending)
     end
     result = nothing
     for term in terms
@@ -842,13 +868,18 @@ end
 The terms of a series in rising powers of its variable, as a series is written
 ; terms whose power is not a plain number keep their place after the others.
 """
-function rising_terms(terms, variable)
-    power(term) = try
-        pyconvert(Float64, sp.N(term.as_coeff_exponent(variable)[1]))
-    catch
-        Inf
-    end
-    return sort(terms; by=power)
+rising_terms(terms, variable) = sort(terms; by=term -> something(power_of(term, variable), Inf))
+
+"""
+The terms of a collected polynomial in falling powers of its variable.
+"""
+falling_terms(terms, variable) = sort(terms; by=term -> -something(power_of(term, variable), -Inf))
+
+# The plain number k of a term c·variable^k, or `nothing`.
+power_of(term, variable) = try
+    pyconvert(Float64, sp.N(term.as_coeff_exponent(variable)[1]))
+catch
+    nothing
 end
 
 function mul_expr(ctx::Context, e)
@@ -864,6 +895,10 @@ function mul_expr(ctx::Context, e)
         return neg_node(to_expr(ctx, -e))
     end
     factors = sympy_list(e.as_ordered_factors())
+    # A collected term has its coefficient before the power: `(a + b)·x^2`.
+    if ctx.descending !== nothing
+        sort!(factors; by=factor -> pytruth(factor.as_base_exp()[0] == ctx.descending))
+    end
     # `3*I` is the imaginary literal `3i`.
     if length(factors) == 2 && pytruth(factors[2] == sp.I) &&
        (pytruth(factors[1].is_Integer) || pytruth(factors[1].is_Float))
@@ -1260,7 +1295,6 @@ end
 const BACKLOG = Dict{String,String}(
     "cauchy" => "its meaning is not documented in the compatibility spec",
     "decomp" => "its meaning is not documented in the compatibility spec",
-    "explicit" => "its meaning is not documented in the compatibility spec",
     "fully" => "alone it is not documented; it is implemented as a modifier of solve",
     "standard" => "its meaning is not documented in the compatibility spec",
     "using" => "its meaning is not documented in the compatibility spec")
@@ -1318,6 +1352,8 @@ function keyword_variable_names(keyword)
             push!(names, name_key(a["name"]))
         elseif a["type"] == "Eq" && a["left"]["type"] == "Ident"
             push!(names, name_key(a["left"]["name"]))
+        elseif a["type"] == "Eq" && keyword_name(keyword) == "worksheet_substitute"
+            substitution_names!(names, a["left"])
         elseif a["type"] == "Eq" && keyword_name(keyword) == "substitute"
             substitution_names!(names, a["left"])
             left, right = a["left"], a["right"]
@@ -1370,6 +1406,47 @@ function dsolve_names(keyword)
                 x["type"] == "Expr" && x["expr"]["type"] == "Ident" && push!(names, name_key(x["expr"]["name"]))
             end
         end
+    end
+    return names
+end
+
+"""The names `syms, a, b` keeps as symbols."""
+function syms_names(keyword)
+    names = String[]
+    for arg in keyword["args"]
+        arg["type"] == "Ident" || invalid("syms takes the names to keep as symbols")
+        push!(names, name_key(arg["name"]))
+    end
+    isempty(names) && invalid("syms needs the names to keep as symbols")
+    return names
+end
+
+"""
+The names `explicit, a, b` keeps as symbols: every variable in `defined` but `a` and `b`, whose values
+are put in the expression.
+"""
+function explicit_names(keyword, defined)
+    shown = String[]
+    for arg in keyword["args"]
+        arg["type"] == "Ident" || invalid("explicit takes the names whose values are shown")
+        push!(shown, name_key(arg["name"]))
+    end
+    "ALL" in shown && unsupported("the modifier `ALL` of explicit")
+    return String[name for name in defined if !(name in shown)]
+end
+
+"""
+The names that the keywords of an evaluation keep free: their variables, those of `syms`, and with
+`explicit` the variables in `defined` that it does not list.
+"""
+function keyword_free_names(keywords, defined)
+    names = String[]
+    for keyword in keywords
+        name = keyword_name(keyword)
+        name in VARIABLE_KEYWORDS && append!(names, keyword_variable_names(keyword))
+        name == "dsolve" && append!(names, dsolve_names(keyword))
+        name == "syms" && append!(names, syms_names(keyword))
+        name == "explicit" && append!(names, explicit_names(keyword, defined))
     end
     return names
 end
@@ -1495,7 +1572,7 @@ function dsolve_keyword(ctx::Context, value, args)
     solutions = pyisinstance(solution, pybuiltins.list) ? sympy_list(solution) : Py[solution]
     if length(functions) == 1
         values = Py[s.rhs for s in solutions]
-        return length(values) == 1 ? values[1] : sp.ImmutableMatrix(pylist([pylist([v]) for v in values]))
+        return length(values) == 1 ? values[1] : column(values)
     end
     byfunction = Dict{String,Py}(pyconvert(String, pystr(s.lhs)) => s.rhs for s in solutions)
     values = Py[]
@@ -1504,7 +1581,7 @@ function dsolve_keyword(ctx::Context, value, args)
         haskey(byfunction, name) || throw(SymbolicError("symbolic", "no closed-form solution found for $name"))
         push!(values, byfunction[name])
     end
-    return sp.ImmutableMatrix(pylist([pylist([v]) for v in values]))
+    return column(values)
 end
 
 function solve_keyword(ctx::Context, value, args; selected_only=false)
@@ -1614,7 +1691,7 @@ function solve_keyword(ctx::Context, value, args; selected_only=false)
         rows = [Py[explicit_root(v) for v in row] for row in rows]
     end
     if selected_only || length(variables) == 1
-        return length(rows) == 1 ? rows[1][1] : pylist([row[1] for row in rows])
+        return length(rows) == 1 ? rows[1][1] : column([row[1] for row in rows])
     end
     return sp.ImmutableMatrix(pylist([pylist(row) for row in rows]))
 end
@@ -1638,9 +1715,10 @@ function transform_keyword(ctx::Context, value, args, name::String; automatic_ta
         source = variable_argument(ctx, args[1], "the variable of $name")
     elseif source_default in names
         source = free[findfirst(==(source_default), names)]
-    elseif length(free) == 1
+    elseif length(free) == 1 && name != "ztrans"
         source = free[1]
-    elseif isempty(free)
+    elseif isempty(free) || name == "ztrans"
+        # Any other expression is a constant sequence: `K` gives `K·z/(z - 1)`.
         source = symbol(ctx, plain_name(source_default))
     else
         invalid("$name needs the variable: write `$name, $source_default`")
@@ -1743,7 +1821,24 @@ function inverse_laplace(value, s, t)
         pytruth(result.has(sp.InverseLaplaceTransform)) && no_closed_form("inverse Laplace transform")
     end
     # The inverse is for t > 0 (unilateral transform): the step Heaviside(t) is 1.
-    return sp.simplify(result.subs(sp.Heaviside(t), 1))
+    return join_exponents(sp.simplify(join_exponents(result.subs(sp.Heaviside(t), 1))))
+end
+
+# e^(Re(p)·t + i·Im(p)·t), as SymPy writes an exponential with a symbol p, is e^(p·t).
+function join_exponents(e)
+    for power in sympy_list(e.atoms(sp.exp))
+        argument = power.args[0]
+        joined = argument
+        for part in sympy_list(argument.atoms(sp.im))
+            joined = joined.subs(part, -sp.I * (part.args[0] - sp.re(part.args[0])))
+        end
+        joined = sp.expand(joined)
+        # The parts of 1/τ are fractions over re(τ)^2 + im(τ)^2.
+        pytruth(joined.has(sp.re, sp.im)) && (joined = sp.cancel(joined))
+        pytruth(joined == argument) || pytruth(joined.has(sp.re, sp.im)) ||
+            (e = e.subs(power, sp.exp(joined)))
+    end
+    return e
 end
 
 # F(ω) = ∫ f(t) e^(-iωt) dt.
@@ -1976,7 +2071,21 @@ function z_transform(value, n, z)
         invalid("the Dirac impulse δ_ℝ has no Z transform: the impulse of a sequence is δ_ℤ(n)")
     k = sp.Dummy("n"; integer=true, nonnegative=true)
     total = sp.Integer(0)
-    for term in sympy_list(sp.Add.make_args(sp.expand(value.subs(n, k))))
+    # The terms with a real exponential, one sum for each: q => the sum, with q for the exponential.
+    exponentials = Tuple{Py,Py,Py}[]
+    for term in sequence_terms(join_exponents(value).subs(n, k), k)
+        rate = real_exponential(term, k)
+        if rate !== nothing
+            at = findfirst(entry -> pytruth(entry[2] == rate), exponentials)
+            q = at === nothing ? sp.Dummy("q") : exponentials[at][1]
+            closed = z_sum(term * sp.exp(-rate * k) * q^k, k, z)
+            if at === nothing
+                push!(exponentials, (q, rate, closed))
+            else
+                exponentials[at] = (q, rate, exponentials[at][3] + closed)
+            end
+            continue
+        end
         summed = z_sum(term, k, z)
         if pytruth(summed.has(sp.Sum))
             # cos(n), sin(n) and the hyperbolic functions sum as exponentials.
@@ -1993,7 +2102,50 @@ function z_transform(value, n, z)
     end
     total = sp.simplify(total)
     pytruth(total.has(sp.exp)) && (total = trigonometric_fraction(total, z))
+    # Simplified one at a time, as rational functions: on a sum of several exponentials
+    # `simplify` does not end.
+    for (q, rate, closed) in exponentials
+        total = total + sp.factor(closed).subs(q, sp.exp(rate))
+    end
     return total
+end
+
+# The terms of an expanded sequence. Each exponential is a symbol meanwhile: `expand` multiplies
+# e^(-a·k)/(b + c) out to 1/(b·e^(a·k) + c·e^(a·k)), which has no such term.
+function sequence_terms(value, k)
+    rates = Pair{Py,Py}[]
+    for power in sympy_list(value.atoms(sp.exp))
+        argument = power.args[0]
+        (pytruth(argument.is_polynomial(k)) && pytruth(sp.degree(argument, k) == 1)) || continue
+        rate = argument.diff(k)
+        q = sp.Dummy("q")
+        push!(rates, q => sp.exp(rate))
+        value = value.subs(power, sp.exp(sp.expand(argument - rate * k)) * q^k)
+    end
+    terms = sympy_list(sp.Add.make_args(sp.expand(value)))
+    for (q, base) in rates
+        terms = Py[term.subs(q, base) for term in terms]
+    end
+    return terms
+end
+
+# The rate a of a term c·k^m·e^(a·k) with a real form (no imaginary unit), or `nothing`.
+function real_exponential(term, k)
+    rate = sp.Integer(0)
+    for factor in sympy_list(sp.Mul.make_args(term))
+        pytruth(factor.has(k)) || continue
+        if pytruth(factor.func == sp.exp)
+            argument = factor.args[0]
+            (pytruth(argument.is_polynomial(k)) && pytruth(sp.degree(argument, k) == 1)) || return nothing
+            pytruth(argument.has(sp.I)) && return nothing
+            rate = rate + argument.diff(k)
+        else
+            base, exponent = factor.as_base_exp()
+            (pytruth(base == k) && pytruth(exponent.is_Integer) && pytruth(exponent > 0)) ||
+                pytruth(factor.func == sp.Heaviside) || return nothing
+        end
+    end
+    return pytruth(rate == sp.Integer(0)) ? nothing : rate
 end
 
 # A rational function of z with coefficients in e^(i·a) (the transform of cos(a·n)) is written
@@ -2020,6 +2172,8 @@ function z_sum(term, k, z)
                 pytruth(start == sp.Integer(0)) ? point : sp.Max(start, point)
         term = term / factor
     end
+    closed = power_sum(term, k, z, start)
+    closed === nothing || return closed
     # e^(α·k) is q^k for a symbol q: SymPy sums q^k z^(-k) but not (e^i/z)^k.
     bases = Pair{Py,Py}[]
     for factor in sympy_list(sp.Mul.make_args(term))
@@ -2039,6 +2193,39 @@ function z_sum(term, k, z)
         summed = summed.subs(q, base)
     end
     return summed
+end
+
+# Σ_{k≥start} c·k^m·r^k·z^(-k), for a whole m ≥ 0 and a ratio r free of k, or `nothing` for another
+# term. With k = start + j the sum is x^start·Σ_{j≥0} (start + j)^m·x^j at x = r/z, and each
+# Σ j^i·x^j is 1/(1 - x) after i times the operator x·d/dx.
+function power_sum(term, k, z, start)
+    coefficient, ratio, power = sp.Integer(1), sp.Integer(1), 0
+    for factor in sympy_list(sp.Mul.make_args(term))
+        if !pytruth(factor.has(k))
+            coefficient = coefficient * factor
+            continue
+        end
+        base, exponent = factor.as_base_exp()
+        if pytruth(base == k) && pytruth(exponent.is_Integer) && pytruth(exponent > 0)
+            power += pyconvert(Int, exponent)
+        elseif !pytruth(base.has(k)) && pytruth(exponent.is_polynomial(k)) &&
+               pytruth(sp.degree(exponent, k) == 1)
+            slope = exponent.diff(k)
+            ratio = ratio * base^slope
+            coefficient = coefficient * base^(exponent - slope * k)
+        else
+            return nothing
+        end
+    end
+    x = sp.Dummy("x")
+    moment = 1 / (1 - x)                # Σ_{j≥0} j^i·x^j, from i = 0
+    total = sp.Integer(0)
+    for i in 0:power
+        total = total + binomial(power, i) * start^(power - i) * moment
+        i == power || (moment = sp.factor(x * sp.diff(moment, x)))
+    end
+    # z^(-start) is written out: SymPy keeps (1/z)^c apart from z^(-c) for a symbol c.
+    return coefficient * ratio^start * z^(-start) * sp.factor(total).subs(x, ratio / z)
 end
 
 # f(n) from the poles of F(z)/z (causal sequences): c/(z-p)^m terms give
@@ -2247,7 +2434,7 @@ function series_keyword(ctx::Context, value, args)
     return sp.series(value, variable, point, order).removeO()
 end
 
-function substitute_keyword(ctx::Context, value, args)
+function substitute_keyword(ctx::Context, value, args; rule=algebraic_substitute)
     length(args) >= 1 || invalid("substitute needs `x == value`")
     for arg in args
         a = arg
@@ -2257,7 +2444,10 @@ function substitute_keyword(ctx::Context, value, args)
         a["type"] == "Eq" || invalid("substitute needs `x == value`")
         variable = tosympy(ctx, a["left"])
         replacement = tosympy(ctx, a["right"])
-        value = algebraic_substitute(value, variable, replacement)
+        # A system of equations is a list.
+        value = pyisinstance(value, pybuiltins.list) ?
+                pylist([rule(part, variable, replacement) for part in value]) :
+                rule(value, variable, replacement)
     end
     return value
 end
@@ -2270,12 +2460,103 @@ function collect_keyword(ctx::Context, value, args)
     end
     arg["type"] == "Ident" || return algebraic_collect(value, tosympy(ctx, arg))
     variable = variable_argument(ctx, args[1], "the variable of collect")
-    together = sp.together(value)
-    numerator, denominator = sp.fraction(together)
-    if pytruth(denominator == sp.Integer(1))
-        return sp.collect(sp.expand(value), variable)
+    collected = collect_powers(value, variable)
+    if collected !== nothing
+        ctx.descending = variable
+        return collected
     end
+    numerator, denominator = sp.fraction(sp.together(value))
+    # `together` takes e^(-a) for a fraction: without the variable below the line there is none.
+    pytruth(denominator.has(variable)) || return sp.collect(sp.expand(value), variable)
     return sp.collect(sp.expand(numerator), variable) / denominator
+end
+
+"""
+A polynomial or a fraction of polynomials in `x`, with one term for each power of `x`: a sum, or
+one fraction whose numerator and denominator are both collected and have no common factor. Any
+other expression gives `nothing`.
+"""
+function collect_powers(value, x)
+    parts = polynomial_parts(value, x)
+    parts === nothing && return nothing
+    sums = [sum(coefficient * x^power for (power, coefficient) in part) for part in parts]
+    return length(sums) == 1 ? sums[1] : sums[1] / sums[2]
+end
+
+"""
+The coefficients of a polynomial in `x`, or of the numerator and of the denominator of a fraction
+of polynomials: one or two lists of `power => coefficient`, highest power first. Any other
+expression gives `nothing`.
+"""
+function polynomial_parts(value, x)
+    pytruth(value.has(x)) && !pytruth(value.is_Relational) || return nothing
+    value, symbols = constant_powers(value, x)
+    numerator, denominator = sp.fraction(sp.together(value))
+    pytruth(numerator.is_polynomial(x)) && pytruth(denominator.is_polynomial(x)) || return nothing
+    # Decimals have no exact common factor to look for.
+    if pytruth(denominator.has(x)) && !pytruth(value.has(sp.Float))
+        value = sp.cancel(numerator / denominator)
+        numerator, denominator = sp.fraction(value)
+    end
+    pytruth(denominator.has(x)) || return [coefficients(value, x, symbols)]
+    if pytruth(sp.Poly(denominator, x).LC().could_extract_minus_sign())
+        numerator, denominator = -numerator, -denominator
+    end
+    return [coefficients(numerator, x, symbols), coefficients(denominator, x, symbols)]
+end
+
+# Each coefficient has its common factors taken out.
+function coefficients(polynomial, x, symbols)
+    return map(sympy_list(sp.Poly(sp.expand(polynomial), x).terms())) do term
+        coefficient = sp.factor_terms(sp.expand(term[1]))
+        for (symbol, power) in symbols
+            coefficient = coefficient.subs(symbol, power)
+        end
+        pyconvert(Int, term[0][0]) => coefficient
+    end
+end
+
+"""
+The expression with a symbol in place of each power that does not contain `x` and has a symbolic
+exponent, and the pairs to put them back. SymPy takes `e^(-a)` for the fraction `1/e^a`, and would
+give a polynomial the denominator `e^a`. Exponentials whose exponents are multiples of each other
+are powers of one symbol, so that common factors are found.
+"""
+function constant_powers(value, x)
+    written = [power => sp.exp(sp.expand(power.args[0])) for power in sympy_list(value.atoms(sp.exp)) if !pytruth(power.has(x))]
+    value = sp.expand_power_exp(value.xreplace(pydict(written)))
+    symbols = Pair{Py,Py}[]
+    groups = Tuple{Py,Vector{Pair{Py,Rational{Int}}}}[]     # an exponent, and each exponential with its multiple
+    for power in sympy_list(value.atoms(sp.exp, sp.Pow))
+        pytruth(power.has(x)) && continue
+        if pytruth(power.func == sp.exp)
+            exponent = power.args[0]
+            placed = false
+            for (unit, members) in groups
+                ratio = sp.cancel(exponent / unit)
+                pytruth(ratio.is_Rational) || continue
+                push!(members, power => pyconvert(Int, ratio.p) // pyconvert(Int, ratio.q))
+                placed = true
+                break
+            end
+            placed || push!(groups, (exponent, [power => 1 // 1]))
+        elseif !pytruth(power.exp.is_number)
+            symbol = sp.Dummy("c")
+            push!(symbols, symbol => power)
+        end
+    end
+    replaced = Pair{Py,Py}[power => symbol for (symbol, power) in symbols]
+    for (unit, members) in groups
+        multiples = last.(members)
+        # The step has the sign of most of the exponents: e^(-a) and e^(-2·a) are q and q^2.
+        step = gcd(multiples...) * (count(<(0), multiples) > length(multiples) / 2 ? -1 : 1)
+        symbol = sp.Dummy("q")
+        push!(symbols, symbol => sp.exp(unit * sp.Rational(numerator(step), denominator(step))))
+        for (power, multiple) in members
+            push!(replaced, power => symbol^Int(multiple / step))
+        end
+    end
+    return value.xreplace(pydict(replaced)), symbols
 end
 
 function float_keyword(ctx::Context, value, args)
@@ -2289,10 +2570,20 @@ end
 
 function coeffs_keyword(ctx::Context, value, args)
     length(args) == 1 || invalid("coeffs needs one variable")
+    _is_matrix(value) && unsupported("coeffs of a matrix")
     variable = variable_argument(ctx, args[1], "the variable of coeffs")
+    parts = pytruth(value.is_polynomial(variable)) ? nothing : polynomial_parts(value, variable)
+    if parts !== nothing
+        columns = map(parts) do part
+            values = Dict(part)
+            column([get(values, power, sp.Integer(0)) for power in 0:first(part)[1]])
+        end
+        # A fraction gives the column of the numerator and the one of the denominator.
+        return length(columns) == 1 ? columns[1] : sp.Tuple(columns...)
+    end
     polynomial = sp.Poly(value, variable)
     descending = sympy_list(polynomial.all_coeffs())
-    return pylist(reverse(descending))
+    return column(reverse(descending))
 end
 
 function parfrac_keyword(ctx::Context, value, args)
@@ -2310,27 +2601,33 @@ end
 
 function run_keywords(ctx::Context, value, keywords)
     for keyword in keywords
+        if _is_nested(value)
+            value = sp.Tuple([run_keywords(ctx, part, [keyword]) for part in sympy_list(value)]...)
+            continue
+        end
         name = keyword_name(keyword)
         args = keyword["args"]
         value isa AstValue && invalid("no keyword can follow confrac: its result is a fixed form")
         # Only a series that is not transformed further is written in rising powers (`float` keeps it).
-        name in ("float", "assume") || (ctx.ascending = nothing)
+        name in ("float", "assume", "syms", "explicit") || (ctx.ascending = ctx.descending = nothing)
         value = if name == "simplify"
             sp.simplify(value)
         elseif name == "expand"
             sp.expand(value)
         elseif name == "factor"
-            factor_keyword(ctx, value, args)
+            elementwise(part -> factor_keyword(ctx, part, args), value)
         elseif name == "solve" || name == "worksheet_solve_for"
             solve_keyword(ctx, value, args; selected_only=name == "worksheet_solve_for")
         elseif name == "dsolve"
             dsolve_keyword(ctx, value, args)
         elseif name == "substitute"
             substitute_keyword(ctx, value, args)
+        elseif name == "worksheet_substitute"
+            substitute_keyword(ctx, value, args; rule=algebraic_replace)
         elseif name == "series"
-            series_keyword(ctx, value, args)
+            elementwise(part -> series_keyword(ctx, part, args), value)
         elseif name == "collect"
-            collect_keyword(ctx, value, args)
+            elementwise(part -> collect_keyword(ctx, part, args), value)
         elseif name == "float"
             float_keyword(ctx, value, args)
         elseif haskey(TRANSFORM_KEYWORDS, name)
@@ -2338,19 +2635,20 @@ function run_keywords(ctx::Context, value, keywords)
         elseif startswith(name, "worksheet_") && haskey(TRANSFORM_KEYWORDS, chopprefix(name, "worksheet_"))
             transform_keyword(ctx, value, args, String(chopprefix(name, "worksheet_")); automatic_target=true)
         elseif name == "rewrite"
-            rewrite_keyword(ctx, value, args)
+            elementwise(part -> rewrite_keyword(ctx, part, args), value)
         elseif name == "combine"
-            combine_keyword(ctx, value, args)
+            elementwise(part -> combine_keyword(ctx, part, args), value)
         elseif name == "confrac"
+            _is_matrix(value) && unsupported("confrac of a matrix")
             confrac_keyword(ctx, value, args)
         elseif name == "rectangular"
-            rectangular_keyword(ctx, value, args)
-        elseif name == "assume"
+            elementwise(part -> rectangular_keyword(ctx, part, args), value)
+        elseif name in ("assume", "syms", "explicit")
             value
         elseif name == "coeffs"
             coeffs_keyword(ctx, value, args)
         elseif name in ("parfrac", "partfrac")
-            parfrac_keyword(ctx, value, args)
+            elementwise(part -> parfrac_keyword(ctx, part, args), value)
         elseif haskey(BACKLOG, name)
             throw(SymbolicError("unsupported", "the keyword `$name` is not supported: $(BACKLOG[name])"))
         else
@@ -2399,11 +2697,10 @@ function evaluate(request)
     keywords = Any[k for k in get(request, "keywords", Any[])]
     try
         register_assumptions!(ctx, keywords)
-        for keyword in keywords
-            keyword_name(keyword) in VARIABLE_KEYWORDS && append!(ctx.free, keyword_variable_names(keyword))
-            keyword_name(keyword) == "dsolve" && append!(ctx.free, dsolve_names(keyword))
-        end
-        for definition in get(request, "definitions", Any[])
+        definitions = get(request, "definitions", Any[])
+        variables = [name_key(d["name"]) for d in definitions if get(d, "params", nothing) === nothing]
+        append!(ctx.free, keyword_free_names(keywords, variables))
+        for definition in definitions
             bind_definition!(ctx, definition)
         end
         value = tosympy(ctx, request["expr"])

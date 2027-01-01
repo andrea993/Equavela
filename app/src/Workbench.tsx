@@ -127,7 +127,7 @@ import { ImageContext, imageEnv } from "./page/ImageContext";
 import { isImageFile, isImagePath, readClipboardImage } from "./page/imageFiles";
 import { copyMath, cutSelection, pasteMath } from "./editor/clipboard";
 import { mathOfPaste, mathOfSnippet, rememberMathCopy } from "./mathPaste";
-import { selectedValue, valueText, type ResultSelection } from "./results/resultSelection";
+import { numberOf, selectedValue, valueText, type ResultSelection } from "./results/resultSelection";
 import { isRegionsSnippet, regionsSnippet, withDisplayedLayout } from "./page/regionsClipboard";
 import { imagePicture } from "./page/regionPicture";
 import { regionPictures } from "./picture/regionPictures";
@@ -235,7 +235,7 @@ const NUDGE_DIRECTIONS: Record<string, Direction> = {
 /** The chrome areas whose text fields pass the window commands on. */
 const CHROME_FIELDS = ".repl-panel, .statusbar, .side-panel, .ribbon, .titlebar, .math-palette";
 /** The window commands that work from those fields: none of them edits text. */
-const FIELD_COMMANDS = new Set(["commandPalette", "newDocument", "openDocument", "save", "saveAs", "print", "closeDocument", "calculate", "calculateAll"]);
+const FIELD_COMMANDS = new Set(["commandPalette", "newDocument", "newWindow", "openDocument", "save", "saveAs", "print", "closeDocument", "calculate", "calculateAll"]);
 
 export default function Workbench({ backend }: { backend: Backend }) {
   const { settings, state, project, projectEntries, projectReferences, fileTabs, activeFile, active: activeWorksheet, actions, layoutRef, pageCountRef, recentFiles, recentProjects } = useWorkbench(backend);
@@ -461,7 +461,7 @@ export default function Workbench({ backend }: { backend: Backend }) {
   const [catalogue, setCatalogue] = useState<{ query: string; help: boolean } | null>(null);
   const [commandPalette, setCommandPalette] = useState(false);
   const [fastMenu, setFastMenu] = useState<{ anchor: DOMRectReadOnly; quick: boolean } | null>(null);
-  const [fastOptions, setFastOptions] = useState<FastSymbolicOptions>({ inPlace: false, worksheetVariables: true });
+  const [fastOptions, setFastOptions] = useState<FastSymbolicOptions>({ inPlace: false, worksheetVariables: false });
   const [fastBusy, setFastBusy] = useState<{ doc: string; region: string } | null>(null);
   const [insertSearch, setInsertSearch] = useState<{ anchor: DOMRectReadOnly; newDraft: boolean } | null>(null);
   const [projectDialog, setProjectDialog] = useState<"new" | "convert" | null>(null);
@@ -1202,7 +1202,8 @@ export default function Workbench({ backend }: { backend: Backend }) {
     const region = active.view.regions.find((candidate) => candidate.id === regionId);
     if (region?.kind !== "math") return null;
     const entry = resultEntries.get(regionId);
-    const value = entry && (entry.state === "value" || entry.state === "stale") ? entry.value : null;
+    const whole = entry && (entry.state === "value" || entry.state === "stale") ? entry.value : null;
+    const value = whole && (numberOf(whole) ?? whole);
     const statement = editingHere && editing ? editing.editor.root : region.statement;
     // A result the region does not draw, or one that is not a matrix, has no display to choose.
     if (!value || value.type !== "matrix" || !showsResult(statement)) return null;
@@ -1367,7 +1368,8 @@ export default function Workbench({ backend }: { backend: Backend }) {
         let part = selectedValue(value, selection);
         // A large matrix holds only the blocks read so far: the cells of a selection of up
         // to 10 000 of them are read from the calculation; a larger one cannot be copied.
-        const large = value.type === "matrix" && value.storage.type === "window";
+        const numeric = numberOf(value) ?? value;
+        const large = numeric.type === "matrix" && numeric.storage.type === "window";
         if (!part && large && selection.kind === "cells" && selection.matrix.length === 0) {
           const { r1, c1, r2, c2 } = selection;
           const rows = r2 - r1 + 1;
@@ -1458,7 +1460,7 @@ export default function Workbench({ backend }: { backend: Backend }) {
           })();
           return;
         }
-        const globalCommands = new Set(["toggleRepl", "restartRepl", "newDocument", "openDocument", "newProject", "openProject", "closeProject", "projectSettings", "projectImageUsage", "textRecoveries", "packProject", "extractProject", "importMcdx", "options", "shortcutSheet", "openManual", "commandPalette", "toggleCompactRibbon", "toggleSmartGuides", "toggleGuidesOutsideMargins", "importReport"]);
+        const globalCommands = new Set(["toggleRepl", "restartRepl", "newDocument", "newWindow", "openDocument", "newProject", "openProject", "closeProject", "projectSettings", "projectImageUsage", "textRecoveries", "packProject", "extractProject", "importMcdx", "options", "shortcutSheet", "openManual", "commandPalette", "toggleCompactRibbon", "toggleSmartGuides", "toggleGuidesOutsideMargins", "importReport"]);
         if (!globalCommands.has(cmd)) return;
       }
       if ((cmd === "undo" || cmd === "redo") && editing && editing.docId === active?.id) {
@@ -1916,6 +1918,9 @@ export default function Workbench({ backend }: { backend: Backend }) {
           return;
         case "newDocument":
           if (await actions.commitEdit()) void actions.create();
+          return;
+        case "newWindow":
+          void actions.newWindow();
           return;
         case "newFromTemplate":
           if (await actions.commitEdit()) void actions.createFromTemplate();
